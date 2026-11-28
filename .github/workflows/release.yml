@@ -18,6 +18,10 @@ jobs:
   release:
     name: 'Release'
     runs-on: ubuntu-latest
+    # GITHUB_TOKEN is read-only by default in the vesa-gg org; creating the
+    # tag + release needs write access to repo contents.
+    permissions:
+      contents: write
     steps:
       - name: 'Checkout source code'
         uses: actions/checkout@v4
