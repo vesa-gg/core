@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "prepare": "husky",
+    "prepare": "husky || true && npm run build",
     "prepack": "npm run build",
     "test": "jest",
     "test:watch": "jest --watch",
