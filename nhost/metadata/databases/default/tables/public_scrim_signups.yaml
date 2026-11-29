@@ -1,0 +1,42 @@
+table:
+  name: scrim_signups
+  schema: public
+object_relationships:
+  - name: player
+    using:
+      manual_configuration:
+        column_mapping:
+          signup_player_id: id
+        insertion_order: null
+        remote_table:
+          name: players
+          schema: public
+select_permissions:
+  - role: public
+    permission:
+      columns:
+        - id
+        - scrim_id
+        - date_time
+        - team_name
+        - player_one_id
+        - player_two_id
+        - player_three_id
+        - combined_elo
+        - signup_player_id
+      filter: {}
+      allow_aggregations: true
+  - role: user
+    permission:
+      columns:
+        - id
+        - scrim_id
+        - date_time
+        - team_name
+        - player_one_id
+        - player_two_id
+        - player_three_id
+        - combined_elo
+        - signup_player_id
+      filter: {}
+      allow_aggregations: true
