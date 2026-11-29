@@ -8,13 +8,13 @@
 
 | Phase | Status |
 |---|---|
-| 1. Reconcile production Nhost schema | Not started — approach revised, see §3 |
-| 2. Create `core` repo, move framework-agnostic code out of scrim-bot | Done — `src/db`, `src/services`, `src/models`, `src/repositories` moved, tests moved and passing. `nhost/` project not yet moved (see §3) |
+| 1. Reconcile production Nhost schema | In progress — production pulled into `core/nhost/` with `nhost init --remote` on `feature/nhost` (`nhost config pull` matches it); local replica check against production next. Findings in §3 |
+| 2. Create `core` repo, move framework-agnostic code out of scrim-bot | Done — `src/db`, `src/services`, `src/models`, `src/repositories` moved, tests moved and passing. The `nhost/` project wasn't moved — it was pulled fresh from production instead (see §3) |
 | 3. Decouple `AuthService`, introduce `Actor` | Done — `roleIds: string[]` plumbing and `Actor` (identity + roleIds) built. The admin/trusted-caller kind is deliberately deferred until a real caller needs it, see §2 |
 | 4. Add user-actor support (JWT verification, Discord role lookup) | Not started |
 | 5. Wire scrim-bot to consume the package | Done — core released as `v0.1.0`; scrim-bot 2.0.0 (#194) pins `github:vesa-gg/core#v0.1.0`, duplicated source and tests deleted, deployed to production. scrim-bot's `nhost/` stays until §3 |
 | 6. Wire VESAWeb's Worker | Not started |
-| 7. Turn on Nhost's Git integration | Not started — tied to §3, now planned after step 5 |
+| 7. Turn on Nhost's Git integration | Not started — waits on the §3 replica check |
 | 8. Cleanup | Not started |
 
 Other decisions locked in along the way: the package ships as `@vesa-gg/core` via git-tag dependency (§1, §4); `DB` stays abstract-class-plus-mock rather than becoming provider-agnostic (§5); the domain-scoped repository split beyond League is deferred (§5); the GraphQL-injection issue in `db.ts` is still open (§5). See "Divergences and concerns since implementation started" at the end of this document for gaps that surfaced during the move that this plan didn't anticipate.
@@ -67,13 +67,28 @@ Practically: the Worker validates the incoming JWT + fetches roles, builds a `us
 
 ## 3. Getting the Nhost connection clean
 
-**Decided — not yet implemented.** Planned to happen after step 5 (scrim-bot wired to consume `core`), not before it — reversing the original de-risk-first sequencing this section used to recommend. The approach has also changed from what this plan originally proposed: rather than moving scrim-bot's tracked `nhost/nhost/` project into this repo and reconciling it by hand against production, the decision is to initialize a fresh Nhost CLI project inside `core`, connect it to the production project, and let the CLI pull the live schema down directly.
+**Decided — in progress.** Planned to happen after step 5 (scrim-bot wired to consume `core`), not before it — reversing the original de-risk-first sequencing this section used to recommend. The approach has also changed from what this plan originally proposed: rather than moving scrim-bot's tracked `nhost/nhost/` project into this repo and reconciling it by hand against production, the decision is to initialize a fresh Nhost CLI project inside `core`, connect it to the production project, and let the CLI pull the live schema down directly.
 
 That doesn't remove the underlying risk: production has never actually been driven by what's in git, and the tracked migrations in scrim-bot are a *reconstruction*, not a true history — there's no guarantee they'd produce an identical schema if replayed from scratch (manual tweaks made directly in the Hasura console wouldn't be captured). Confirming the freshly-pulled schema actually matches what's live is still a necessary step before turning on automatic deploys, whichever way it's pulled down.
 
+**Done so far (on `feature/nhost`):**
+
+- `nhost login`, then `nhost init --remote` from the `core` repo root, picking the production **VESA-apex** project (subdomain `bsgzgiiagytbnyqsvebl`, us-east-1). This pulled the config, a single `nhost/migrations/default/<ts>_init/up.sql` schema dump, Hasura metadata, and email templates. A follow-up `nhost config pull` produced a byte-identical `nhost.toml`, so the pulled config is the real cloud config, not CLI defaults.
+- Layout: the Nhost project root is the `core` repo root — `nhost/` (config, migrations, metadata, seeds, emails) and `functions/` (empty stub) are tracked; `.nhost/` and `.secrets` are gitignored. `.secrets` holds the CLI's local-dev default values, not production secrets. `npm run nhost` runs `nhost up --apply-seeds` from the root (scrim-bot's double-nested `nhost/nhost/` layout is not carried over).
+- **`nhost init` overwrites `.gitignore`** (down to `.nhost` and `.secrets`). It was restored by hand; watch for this if init is ever re-run.
+- Seeds: scrim-bot's three non-empty seed files (static values, admin roles, Google Sheets ids, a league season) copied into `nhost/seeds/default/`. Seeds are local-dev only — Git-integration deploys apply migrations and metadata, not seeds; only `nhost up cloud --apply-seeds` would push them to a cloud project.
+
+**Findings from the pull:**
+
+- **Discord OAuth is off in production** (`[auth.method.oauth.discord] enabled = false`), along with `auth.redirections.clientUrl = 'http://localhost:3000'` and `hasura.settings.devMode = true`. VESAWeb's Discord login (its `docs/auth-setup.md`, "Epic 4") was never applied: its `add_admin_role_sync` migration, `admin_users`/`admin_discord_ids` tables, and `is-admin` custom claim exist only on scrim-bot's unmerged `feature/discord-auth` branch. That work now needs porting into `core/nhost/` as new migrations on top of the pulled init before step 4/6 can rely on it. `clientUrl` and `devMode` should be reviewed before prod deploys are driven from git.
+- **Schema vs scrim-bot's tracked copy:** production tracks 30 tables; scrim-bot's metadata has 32 files. `admin_key_value` is a stale metadata file (the table was renamed to `static_key_value`). `scrim_player_stats` doesn't exist in production but is still listed in core's `DbTable` enum — unused, safe to remove.
+- Versions pinned by the pulled config: Hasura `v2.38.0-ce`, Auth `0.33.0`, Postgres `14.13-20240909-1`, Storage `0.6.1`.
+
+**Still to do:** run the local replica (`npm run nhost`) and compare it against production in the Hasura console — tables, relationships, permissions, auth settings — before step 7. Do **not** run `nhost up cloud` against production: it re-applies the full local project state to the cloud project.
+
 **Automatic deploys, once the schema is pulled down:**
 
-- **Decided:** use Nhost's built-in Git integration (connect the Nhost project to `core` + branch in the Nhost dashboard), not a hand-rolled GitHub Action — it's built for exactly this, and the subdirectory the project lives in is configurable, so nesting it under `/nhost` next to the package source is fine.
+- **Decided:** use Nhost's built-in Git integration (connect the Nhost project to `core` + branch in the Nhost dashboard), not a hand-rolled GitHub Action — it's built for exactly this, and the base directory is configurable — here it's the repo root, which contains the `nhost/` folder next to the package source.
 - Mirror VESAWeb's existing promotion ritual rather than inventing a new one: point the **dev** Nhost environment at `core`'s `main` (auto-deploy on every merge, matching `dev.vesa.gg`), and **prod** at a `release` branch promoted via `git merge --ff-only main` (matching how `vesa.gg` is promoted today). One mental model for both app code and schema changes.
 - Add a PR check that validates migrations before merge (dry-run apply against a staging project) — the same "catch it in CI, not in prod" principle scrim-bot's `pr-check.yml` already applies to app code.
 
@@ -98,14 +113,14 @@ Two follow-on items from this decision:
 
 ## Suggested phased sequence
 
-1. **Reconcile production schema** (§3) — a fresh Nhost CLI project connected to production, pulling the live schema down directly. **Status: not started.** No longer planned first — see §3 for the revised sequencing (now after step 5) and approach.
-2. **Create the new repo** (`core`, per §4); move the framework-agnostic pieces out of scrim-bot — `src/db`, `src/services`, `src/models`. Leave Discord-specific glue (`Client.ts`, commands, events, the `discord.js` dependency itself) in scrim-bot. **Status: done**, except the `nhost/` project — that's deferred along with step 1, see §3.
+1. **Reconcile production schema** (§3) — a fresh Nhost CLI project connected to production, pulling the live schema down directly. **Status: in progress** — pulled into `core/nhost/` on `feature/nhost`; local replica check against production next. See §3 for what was pulled and what it turned up.
+2. **Create the new repo** (`core`, per §4); move the framework-agnostic pieces out of scrim-bot — `src/db`, `src/services`, `src/models`. Leave Discord-specific glue (`Client.ts`, commands, events, the `discord.js` dependency itself) in scrim-bot. **Status: done.** The `nhost/` project was not moved; step 1 pulls it fresh from production instead, see §3.
 3. **Decouple `AuthService`** from `discord.js`'s `GuildMember` → plain `roleIds: string[]`; introduce the `Actor` type from §2. **Status: done** — the `roleIds: string[]` plumbing and `Actor` (identity + roleIds) are in; the admin/trusted-caller kind is deferred until a caller needs it, see §2.
 4. **Add user-actor support**: JWT verification against Nhost's JWKS, plus the Discord role-lookup path VESAWeb's Worker will call over REST using its existing bot token. **Status: not started.**
 5. **Wire scrim-bot** to consume the package (git-tag dependency), delete the now-duplicated source, run the existing Jest suite as a regression check (it's already fairly thorough per CLAUDE.md — good safety net for this step specifically). **Status: done** — `core` tagged `v0.1.0`; scrim-bot 2.0.0 (#194) depends on `github:vesa-gg/core#v0.1.0`, its duplicated `src/db`, `src/models`, `src/repositories`, services, and their tests are deleted, and commands build an `Actor` from the `GuildMember` via `toActor()`. Regression check: test count matches pre-migration main (314 = core 172 + scrim-bot 142), slash-command definitions are byte-identical, smoke-tested on the dev bot before deploying. scrim-bot's `nhost/` project was intentionally left in place for §3.
 6. **Wire VESAWeb's Worker** to import the same package and expose the specific user-authorized actions the site needs. This is also the natural point to retire the transitional Google-Sheets league-signup path in `worker/index.js` (explicitly marked transitional in `DEPLOYMENT.md`, waiting on "the Nhost migration") — once the site can write to Nhost through properly authorized actions instead of a Sheets side-channel, that workaround goes away. **Status: not started.**
-7. **Turn on Nhost's Git integration** against the new repo (dev → `main`, prod → `release`), now that step 1 has made the migration history trustworthy. **Status: not started** — tied to step 1's now-later-planned Nhost work.
-8. **Cleanup**: remove `nhost/` from scrim-bot, remove the dead local scaffold from VESAWeb, update both repos' `CLAUDE.md`/`README.md`/`DEPLOYMENT.md` to point at the new repo as the source of truth for DB/domain logic. **Status: not started.**
+7. **Turn on Nhost's Git integration** against the new repo (dev → `main`, prod → `release`), now that step 1 has made the migration history trustworthy. **Status: not started** — waits on step 1's replica check.
+8. **Cleanup**: remove `nhost/` from scrim-bot, remove the dead local scaffold from VESAWeb, update both repos' `CLAUDE.md`/`README.md`/`DEPLOYMENT.md` to point at the new repo as the source of truth for DB/domain logic. Drop `scrim_player_stats` from `DbTable`. **Status: not started** (scrim-bot's `CLAUDE.md` already points at core for domain/DB code).
 
 Steps 2–6 can happen on a branch without touching production; nothing user-facing changes until step 6 actually lands new routes, and step 7 is the only step that changes how the database itself gets deployed. With step 1 now planned after step 5 instead of before it, that de-risking rationale no longer applies in the same way — worth keeping in mind when step 1 actually comes up.
 
