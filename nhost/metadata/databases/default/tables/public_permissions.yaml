@@ -1,0 +1,4 @@
+table:
+  name: permissions
+  schema: public
+is_enum: true
