@@ -20,6 +20,10 @@ jobs:
   version-bump:
     name: "Bump version"
     runs-on: ubuntu-latest
+    # GITHUB_TOKEN is read-only by default in the vesa-gg org; pushing the
+    # version-bump commit back to the PR branch needs write access.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
