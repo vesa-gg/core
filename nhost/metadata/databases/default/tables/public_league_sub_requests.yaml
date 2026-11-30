@@ -1,0 +1,19 @@
+table:
+  name: league_sub_requests
+  schema: public
+object_relationships:
+  - name: league_season
+    using:
+      foreign_key_constraint_on: season_id
+  - name: league_team
+    using:
+      foreign_key_constraint_on: team_id
+  - name: player_in
+    using:
+      foreign_key_constraint_on: player_in_id
+  - name: player_out
+    using:
+      foreign_key_constraint_on: player_out_id
+  - name: requested_by_player
+    using:
+      foreign_key_constraint_on: requested_by_id

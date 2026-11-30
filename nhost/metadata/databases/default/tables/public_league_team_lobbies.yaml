@@ -1,0 +1,10 @@
+table:
+  name: league_team_lobbies
+  schema: public
+object_relationships:
+  - name: league_lobby
+    using:
+      foreign_key_constraint_on: lobby_id
+  - name: league_team
+    using:
+      foreign_key_constraint_on: team_id
