@@ -17,7 +17,7 @@
 | 7. Turn on Nhost's Git integration | Ready — decided to connect production to `main` (no `release` branch), see §3 for the trade-offs accepted |
 | 8. Cleanup | Not started |
 
-Other decisions locked in along the way: the package ships as `@vesa-gg/core` via git-tag dependency (§1, §4); `DB` stays abstract-class-plus-mock rather than becoming provider-agnostic (§5); the domain-scoped repository split beyond League is deferred (§5); the GraphQL-injection issue in `db.ts` is still open (§5). See "Divergences and concerns since implementation started" at the end of this document for gaps that surfaced during the move that this plan didn't anticipate.
+Other decisions locked in along the way: the package ships as `@vesa-gg/core` via git-tag dependency (§1, §4); `DB` stays abstract-class-plus-mock rather than becoming provider-agnostic (§5); the domain-scoped repository split beyond League is deferred (§5); the GraphQL-injection issue in `db.ts` is fixed (§5). See "Divergences and concerns since implementation started" at the end of this document for gaps that surfaced during the move that this plan didn't anticipate.
 
 ## What the current codebases actually tell us
 
@@ -117,7 +117,7 @@ That doesn't remove the underlying risk: production has never actually been driv
 Two follow-on items from this decision:
 
 - **Deferred, not a current priority.** Splitting the monolithic `DB` class into domain-scoped repositories (`ScrimRepository`, `PlayerRepository`, `LeagueRepository`, …), as ADR-0007 and CLAUDE.md suggest. Only `League` ended up with its own repository split so far, driven by the Sheets integration rather than this general pattern.
-- **Open, not yet fixed.** The GraphQL-injection issue ADR-0010/CLAUDE.md flag: `db.ts` still builds several queries via unescaped string interpolation (e.g. `insertPlayerIfNotExists` does `discord_id: "${discordId}"` directly) — low cost to fix now, much higher cost once two production surfaces depend on the shared query builder instead of one.
+- **Fixed (`feature/worker-compatible-sheets`).** Every value interpolated into a query now goes through `gqlString()` (`src/db/graphql-string.ts`, a `JSON.stringify` string literal); `test/db/graphql-string.test.ts` parses the generated queries and checks injection payloads stay a single string. Original note: the GraphQL-injection issue ADR-0010/CLAUDE.md flag: `db.ts` still builds several queries via unescaped string interpolation (e.g. `insertPlayerIfNotExists` does `discord_id: "${discordId}"` directly) — low cost to fix now, much higher cost once two production surfaces depend on the shared query builder instead of one.
 
 ---
 

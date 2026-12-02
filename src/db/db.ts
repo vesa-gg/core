@@ -1,3 +1,4 @@
+import { gqlString } from "./graphql-string";
 import { Player, PlayerInsert } from "../models/Player";
 import {
   LeagueRosterChangeInsert,
@@ -216,13 +217,13 @@ export abstract class DB {
     overstatId?: string,
   ): Promise<Player> {
     const overstatLinkObjectSuffix = overstatId
-      ? `, overstat_id: "${overstatId}"`
+      ? `, overstat_id: ${gqlString(overstatId)}`
       : "";
     const overstatLinkColumn = overstatId ? `\n              overstat_id` : "";
     const query = `
       mutation upsertPlayer {
         insert_players_one(
-          object: {discord_id: "${discordId}", display_name: "${displayName}"${overstatLinkObjectSuffix}}
+          object: {discord_id: ${gqlString(discordId)}, display_name: ${gqlString(displayName)}${overstatLinkObjectSuffix}}
           on_conflict: {
             constraint: players_discord_id_key,  # Unique constraint on discord_id
             update_columns: [
@@ -273,7 +274,7 @@ export abstract class DB {
       .join("\n\n");
     const playerInsert = `
       insert_players(objects: [
-        ${nonDuplicatePlayers.map((player) => `{discord_id: "${player.discordId}", display_name: "${player.displayName}"}`).join("\n")}
+        ${nonDuplicatePlayers.map((player) => `{discord_id: ${gqlString(player.discordId)}, display_name: ${gqlString(player.displayName)}}`).join("\n")}
       ]
         on_conflict: {
           constraint: players_discord_id_key,   # Unique constraint on discord_id
@@ -492,7 +493,7 @@ export abstract class DB {
   ): Promise<ScrimSignupsWithPlayers[]> {
     const query = `
       query GetScrimSignupsWithPlayers {
-        get_scrim_signups_with_players(args: { scrim_id_search: "${scrimId}" }) {
+        get_scrim_signups_with_players(args: { scrim_id_search: ${gqlString(scrimId)} }) {
           scrim_id
           date_time
           team_name
@@ -762,9 +763,9 @@ export abstract class DB {
       query GetLeagueTeamSignupNumber {
         league_teams_aggregate(
           where: {
-            season_id: { _eq: "${seasonId}" }
+            season_id: { _eq: ${gqlString(seasonId)} }
             status: { _neq: "dropped" }
-            submitted_at: { _lte: "${submittedAt.toISOString()}" }
+            submitted_at: { _lte: ${gqlString(submittedAt.toISOString())} }
           }
         ) {
           aggregate {
@@ -842,7 +843,7 @@ export abstract class DB {
   async getLeagueRosterMap(seasonId: string): Promise<Map<string, string>> {
     const query = `
       query GetLeagueRoster {
-        league_teams(where: {season_id: {_eq: "${seasonId}"}}) {
+        league_teams(where: {season_id: {_eq: ${gqlString(seasonId)}}}) {
           team_name
           league_team_players {
             player {
@@ -876,14 +877,14 @@ export abstract class DB {
     uniqueQueryName: string,
   ) {
     const overstatSet = player.overstatId
-      ? `overstat_id: "${player.overstatId}"`
+      ? `overstat_id: ${gqlString(player.overstatId)}`
       : "";
     const eloSet = player.elo ? `elo: ${player.elo}` : "";
     return `
       update_player_${uniqueQueryName}: update_players(
-         where: {discord_id: {_eq: "${player.discordId}"}},
+         where: {discord_id: {_eq: ${gqlString(player.discordId)}}},
           _set: {
-            display_name: "${player.displayName}",
+            display_name: ${gqlString(player.displayName)},
             ${overstatSet}${overstatSet && eloSet ? "," : ""}
             ${eloSet}
           }
