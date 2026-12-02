@@ -1,0 +1,6 @@
+-- Local dev only (seeds never deploy). Migrations run before seeds, so the
+-- migration's copy from scrim_admin_roles finds nothing locally; map the seeded
+-- "Scrim admin" role here instead.
+INSERT INTO public.role_permissions (discord_role_id, role_name, permission)
+VALUES ('1324920593258250271', 'Scrim admin', 'scrim_admin')
+ON CONFLICT (discord_role_id, permission) DO NOTHING;
