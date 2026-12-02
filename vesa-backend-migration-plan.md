@@ -13,7 +13,7 @@
 | 3. Decouple `AuthService`, introduce `Actor` | Done — `roleIds: string[]` plumbing and `Actor` (identity + roleIds) built. The admin/trusted-caller kind is deliberately deferred until a real caller needs it, see §2 |
 | 4. Add user-actor support (JWT verification, Discord role lookup) | Not started |
 | 5. Wire scrim-bot to consume the package | Done — core released as `v0.1.0`; scrim-bot 2.0.0 (#194) pins `github:vesa-gg/core#v0.1.0`, duplicated source and tests deleted, deployed to production. scrim-bot's `nhost/` stays until §3 |
-| 6. Wire VESAWeb's Worker | Not started |
+| 6. Wire VESAWeb's Worker | In progress — core side: `@vesa-gg/core/web` entry point and a fetch-based Sheets client (`feature/worker-compatible-sheets`); VESAWeb's league signup moves onto `LeagueService` next |
 | 7. Turn on Nhost's Git integration | Ready — decided to connect production to `main` (no `release` branch), see §3 for the trade-offs accepted |
 | 8. Cleanup | Not started |
 
@@ -147,6 +147,10 @@ Steps 2–6 can happen on a branch without touching production; nothing user-fac
 - **`src/services/mmr.ts`** — caches API responses to a local file via `node:fs`. Needs a Workers-compatible cache (KV, Cache API) instead of the filesystem.
 - **`src/services/hugging-face.ts`** — uses `undici`'s `Agent` for a custom-timeout fetch dispatcher. `undici` is Node-only; the Worker's native `fetch` already supports comparable timeout options and should be used instead.
 - **`src/repositories/league-sheet.repository.ts`** — authenticates with `google-auth-library` against a service-account key read from a local file path (`service-account-key.json`), which is both Node-only (`fs`) and Heroku-deployment-specific (scrim-bot's `scripts/create-config.sh` writes that file at build time). Needs the key material injected via config instead of a static file path — the same approach the Worker already uses to hand-sign its own Google JWTs with Web Crypto (see `worker/index.js`, referenced in §1 above).
+
+  **Resolved (`feature/worker-compatible-sheets`):** `LeagueSheetRepository` now takes a `SheetsClient`; core's `GoogleSheetsClient` implements it with `fetch` + Web Crypto (ported from VESAWeb's Worker), and callers pass the parsed key JSON instead of a file path. `@googleapis/sheets`, `google-auth-library` and `googleapis-common` are no longer dependencies.
+
+**Worker-safe entry point.** `@vesa-gg/core/web` exports everything except `MmrService` and `HuggingFaceService`, which stay Node-only and are exported from the root entry point only (scrim-bot's imports are unchanged). CI runs `npm run check:web`, which bundles `dist/web.js` for a non-Node target and fails on any Node built-in. `mmr.ts` and `hugging-face.ts` below can move behind the same pattern when a non-Node caller needs them.
 
 ### `@googleapis/sheets` and `@huggingface/hub` ended up in the package anyway
 
