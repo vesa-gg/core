@@ -12,28 +12,12 @@ import {
   VesaDivision,
 } from "../../src/models/league-models";
 import { DiscordUserRef } from "../../src/types/discord-ref";
-import * as GoogleSheets from "@googleapis/sheets";
-import { GaxiosResponseWithHTTP2, GoogleAuth } from "googleapis-common";
-import { Readable } from "stream";
+import { SheetsClient } from "../../src/google/sheets-client";
 import { DbMock } from "../mocks/db.mock";
 import SpyInstance = jest.SpyInstance;
-import Resource$Spreadsheets = GoogleSheets.sheets_v4.Resource$Spreadsheets;
-import Sheets = GoogleSheets.sheets_v4.Sheets;
-import Params$Resource$Spreadsheets$Values$Append = GoogleSheets.sheets_v4.Params$Resource$Spreadsheets$Values$Append;
-
-class MockGoogleAuth {
-  getClient() {
-    return undefined;
-  }
-}
 
 describe("LeagueSheetRepository", () => {
-  let googleSheetsRequestSpy: SpyInstance<
-    Promise<GaxiosResponseWithHTTP2<Readable>>,
-    [request: Params$Resource$Spreadsheets$Values$Append],
-    string
-  >;
-  let googleSheetsSpy: SpyInstance;
+  let sheetsClient: jest.Mocked<SheetsClient>;
   let dbGetActiveLeagueSeasonSpy: SpyInstance;
   let mockDb: DbMock;
   let repo: LeagueSheetRepository;
@@ -70,30 +54,12 @@ describe("LeagueSheetRepository", () => {
 
   beforeAll(() => {
     mockDb = new DbMock();
-    repo = new LeagueSheetRepository(mockDb);
-
-    const googleValuesMethods = {
-      append: (
-        request: Params$Resource$Spreadsheets$Values$Append,
-      ): Promise<GaxiosResponseWithHTTP2<Readable>> =>
-        Promise.resolve({
-          data: {
-            updates: {
-              updatedRange: "'Discord Submittals'!A1:Y1",
-            },
-            request: "Request data " + request.key,
-          },
-        } as GaxiosResponseWithHTTP2),
+    sheetsClient = {
+      appendRow: jest.fn(),
+      getValues: jest.fn(),
+      getSheetTitles: jest.fn(),
     };
-    googleSheetsRequestSpy = jest.spyOn(googleValuesMethods, "append");
-    googleSheetsSpy = jest.spyOn(GoogleSheets, "sheets").mockReturnValue({
-      spreadsheets: {
-        values: googleValuesMethods,
-      } as unknown as Resource$Spreadsheets,
-    } as Sheets);
-    jest
-      .spyOn(GoogleSheets.auth, "GoogleAuth")
-      .mockReturnValue(new MockGoogleAuth() as unknown as GoogleAuth);
+    repo = new LeagueSheetRepository(mockDb, sheetsClient);
 
     dbGetActiveLeagueSeasonSpy = jest.spyOn(mockDb, "getActiveLeagueSeason");
     dbGetActiveLeagueSeasonSpy.mockReturnValue(
@@ -126,9 +92,12 @@ describe("LeagueSheetRepository", () => {
   });
 
   beforeEach(() => {
-    googleSheetsRequestSpy.mockClear();
+    sheetsClient.appendRow
+      .mockReset()
+      .mockResolvedValue({ updatedRange: "'Discord Submittals'!A1:Y1" });
+    sheetsClient.getValues.mockReset();
+    sheetsClient.getSheetTitles.mockReset();
     dbGetActiveLeagueSeasonSpy.mockClear();
-    googleSheetsSpy.mockClear();
   });
 
   describe("writeSignup", () => {
@@ -150,54 +119,45 @@ describe("LeagueSheetRepository", () => {
       const result = await repo.writeSignup(signupData);
 
       expect(result?.rowNumber).toBe(0); // Assuming the row number mock returns 1 - 1 = 0
-      expect(googleSheetsRequestSpy).toHaveBeenCalledWith({
-        auth: undefined,
-        range: "tab_name!A1",
-        requestBody: {
-          values: [
-            [
-              date.toISOString(),
-              "team name",
-              "Mondays",
-              "2 days a week, 2 years, EEC",
-              "2 returning players",
-              player1.name,
-              player1.discordId,
-              player1.overstatLink,
-              "Division1",
-              "Bronze",
-              "pc",
-              "No elo on record",
-              player2.name,
-              player2.discordId,
-              player2.overstatLink,
-              "Division2",
-              "Silver",
-              "playstation",
-              "No elo on record",
-              player3.name,
-              player3.discordId,
-              "No overstat",
-              "None",
-              "Gold",
-              "xbox",
-              "No elo on record",
-              "Additional comments provided by the user",
-            ],
-          ],
-        },
-        spreadsheetId: "google_sheet_id",
-        valueInputOption: "USER_ENTERED",
-        insertDataOption: "INSERT_ROWS",
-      });
+      expect(sheetsClient.appendRow).toHaveBeenCalledWith(
+        "google_sheet_id",
+        "tab_name!A1",
+        [
+          date.toISOString(),
+          "team name",
+          "Mondays",
+          "2 days a week, 2 years, EEC",
+          "2 returning players",
+          player1.name,
+          player1.discordId,
+          player1.overstatLink,
+          "Division1",
+          "Bronze",
+          "pc",
+          "No elo on record",
+          player2.name,
+          player2.discordId,
+          player2.overstatLink,
+          "Division2",
+          "Silver",
+          "playstation",
+          "No elo on record",
+          player3.name,
+          player3.discordId,
+          "No overstat",
+          "None",
+          "Gold",
+          "xbox",
+          "No elo on record",
+          "Additional comments provided by the user",
+        ],
+      );
 
       jest.useRealTimers();
     });
 
     it("Should throw error if google did a bad", async () => {
-      googleSheetsRequestSpy.mockImplementationOnce(async () => {
-        throw Error("Sheets Failure");
-      });
+      sheetsClient.appendRow.mockRejectedValueOnce(Error("Sheets Failure"));
 
       await expect(repo.writeSignup(signupData)).rejects.toThrow(
         "Sheets Failure",
@@ -212,24 +172,9 @@ describe("LeagueSheetRepository", () => {
     });
 
     it("Should return null if response can't be parsed", async () => {
-      const localGoogleValueMethods = {
-        append: (
-          request: Params$Resource$Spreadsheets$Values$Append,
-        ): Promise<GaxiosResponseWithHTTP2<Readable>> =>
-          Promise.resolve({
-            data: {
-              updates: {
-                updatedRange: "weird unparseable string",
-              },
-              request: "Request data " + request.key,
-            },
-          } as GaxiosResponseWithHTTP2),
-      };
-      googleSheetsSpy.mockReturnValueOnce({
-        spreadsheets: {
-          values: localGoogleValueMethods,
-        } as unknown as Resource$Spreadsheets,
-      } as Sheets);
+      sheetsClient.appendRow.mockResolvedValueOnce({
+        updatedRange: "weird unparseable string",
+      });
 
       const result = await repo.writeSignup(signupData);
       expect(result).toBeNull();
@@ -277,38 +222,29 @@ describe("LeagueSheetRepository", () => {
         url: "https://docs.google.com/spreadsheets/d/sub_sheet_id",
         tabName: "DIV 4 Log",
       });
-      expect(googleSheetsRequestSpy).toHaveBeenCalledWith({
-        auth: undefined,
-        range: "DIV 4 Log!A1",
-        requestBody: {
-          values: [
-            [
-              date.toISOString(),
-              "Division4",
-              "Dude Cube",
-              "Week1",
-              `${playerOut.name} (${playerOut.discordId})`,
-              playerOut.overstatLink,
-              `${playerIn.name} (${playerIn.discordId})`,
-              "No overstat",
-              "Division2",
-              "Some comments",
-              `${commandUser.displayName} (${commandUser.id})`,
-            ],
-          ],
-        },
-        spreadsheetId: "sub_sheet_id",
-        valueInputOption: "USER_ENTERED",
-        insertDataOption: "INSERT_ROWS",
-      });
+      expect(sheetsClient.appendRow).toHaveBeenCalledWith(
+        "sub_sheet_id",
+        "DIV 4 Log!A1",
+        [
+          date.toISOString(),
+          "Division4",
+          "Dude Cube",
+          "Week1",
+          `${playerOut.name} (${playerOut.discordId})`,
+          playerOut.overstatLink,
+          `${playerIn.name} (${playerIn.discordId})`,
+          "No overstat",
+          "Division2",
+          "Some comments",
+          `${commandUser.displayName} (${commandUser.id})`,
+        ],
+      );
 
       jest.useRealTimers();
     });
 
     it("Should throw error if google did a bad", async () => {
-      googleSheetsRequestSpy.mockImplementationOnce(async () => {
-        throw Error("Sheets Failure");
-      });
+      sheetsClient.appendRow.mockRejectedValueOnce(Error("Sheets Failure"));
 
       await expect(repo.writeSubRequest(subRequestData)).rejects.toThrow(
         "Sheets Failure",
@@ -324,24 +260,9 @@ describe("LeagueSheetRepository", () => {
     });
 
     it("Should return null rowNumber if response can't be parsed", async () => {
-      const localGoogleValueMethods = {
-        append: (
-          request: Params$Resource$Spreadsheets$Values$Append,
-        ): Promise<GaxiosResponseWithHTTP2<Readable>> =>
-          Promise.resolve({
-            data: {
-              updates: {
-                updatedRange: "weird unparseable string",
-              },
-              request: "Request data " + request.key,
-            },
-          } as GaxiosResponseWithHTTP2),
-      };
-      googleSheetsSpy.mockReturnValueOnce({
-        spreadsheets: {
-          values: localGoogleValueMethods,
-        } as unknown as Resource$Spreadsheets,
-      } as Sheets);
+      sheetsClient.appendRow.mockResolvedValueOnce({
+        updatedRange: "weird unparseable string",
+      });
 
       const result = await repo.writeSubRequest(subRequestData);
       expect(result).toEqual({
@@ -391,36 +312,27 @@ describe("LeagueSheetRepository", () => {
         url: "https://docs.google.com/spreadsheets/d/roster_sheet_id",
         tabName: "roster_tab_name",
       });
-      expect(googleSheetsRequestSpy).toHaveBeenCalledWith({
-        auth: undefined,
-        range: "roster_tab_name!A1",
-        requestBody: {
-          values: [
-            [
-              date.toISOString(),
-              "Division4",
-              "Dude Cube",
-              `${playerOut.name} (${playerOut.discordId})`,
-              playerOut.overstatLink,
-              `${playerIn.name} (${playerIn.discordId})`,
-              "No overstat",
-              "Some comments",
-              `${commandUser.displayName} (${commandUser.id})`,
-            ],
-          ],
-        },
-        spreadsheetId: "roster_sheet_id",
-        valueInputOption: "USER_ENTERED",
-        insertDataOption: "INSERT_ROWS",
-      });
+      expect(sheetsClient.appendRow).toHaveBeenCalledWith(
+        "roster_sheet_id",
+        "roster_tab_name!A1",
+        [
+          date.toISOString(),
+          "Division4",
+          "Dude Cube",
+          `${playerOut.name} (${playerOut.discordId})`,
+          playerOut.overstatLink,
+          `${playerIn.name} (${playerIn.discordId})`,
+          "No overstat",
+          "Some comments",
+          `${commandUser.displayName} (${commandUser.id})`,
+        ],
+      );
 
       jest.useRealTimers();
     });
 
     it("Should throw error if google did a bad", async () => {
-      googleSheetsRequestSpy.mockImplementationOnce(async () => {
-        throw Error("Sheets Failure");
-      });
+      sheetsClient.appendRow.mockRejectedValueOnce(Error("Sheets Failure"));
 
       await expect(repo.writeRosterChange(rosterChangeData)).rejects.toThrow(
         "Sheets Failure",
@@ -436,24 +348,9 @@ describe("LeagueSheetRepository", () => {
     });
 
     it("Should return null rowNumber if response can't be parsed", async () => {
-      const localGoogleValueMethods = {
-        append: (
-          request: Params$Resource$Spreadsheets$Values$Append,
-        ): Promise<GaxiosResponseWithHTTP2<Readable>> =>
-          Promise.resolve({
-            data: {
-              updates: {
-                updatedRange: "weird unparseable string",
-              },
-              request: "Request data " + request.key,
-            },
-          } as GaxiosResponseWithHTTP2),
-      };
-      googleSheetsSpy.mockReturnValueOnce({
-        spreadsheets: {
-          values: localGoogleValueMethods,
-        } as unknown as Resource$Spreadsheets,
-      } as Sheets);
+      sheetsClient.appendRow.mockResolvedValueOnce({
+        updatedRange: "weird unparseable string",
+      });
 
       const result = await repo.writeRosterChange(rosterChangeData);
       expect(result).toEqual({
@@ -466,78 +363,55 @@ describe("LeagueSheetRepository", () => {
 
   describe("getRosterDiscordIds", () => {
     it("Should return roster map built from all DIV tabs", async () => {
-      const mockGetSpreadsheet = jest.fn().mockResolvedValue({
-        data: {
-          sheets: [
-            { properties: { title: "DIV 1" } },
-            { properties: { title: "DIV 2" } },
-            { properties: { title: "Not a div" } },
+      sheetsClient.getSheetTitles.mockResolvedValueOnce([
+        "DIV 1",
+        "DIV 2",
+        "Not a div",
+      ]);
+      sheetsClient.getValues
+        .mockResolvedValueOnce([
+          [
+            "Team Alpha",
+            "captainDiscord",
+            "P1Name",
+            "alpha1",
+            "os1",
+            "P2Name",
+            "alpha2",
+            "os2",
+            "P3Name",
+            "alpha3",
+            "os3",
           ],
-        },
-      });
-      const mockGetValues = jest
-        .fn()
-        .mockResolvedValueOnce({
-          data: {
-            values: [
-              [
-                "Team Alpha",
-                "captainDiscord",
-                "P1Name",
-                "alpha1",
-                "os1",
-                "P2Name",
-                "alpha2",
-                "os2",
-                "P3Name",
-                "alpha3",
-                "os3",
-              ],
-              [
-                "Team Beta",
-                "captainDiscord2",
-                "P4Name",
-                "beta1",
-                "os4",
-                "P5Name",
-                "beta2",
-                "os5",
-                "P6Name",
-                "beta3",
-                "os6",
-              ],
-            ],
-          },
-        })
-        .mockResolvedValueOnce({
-          data: {
-            values: [
-              [
-                "Team Gamma",
-                "captainDiscord3",
-                "P7Name",
-                "gamma1",
-                "os7",
-                "P8Name",
-                "gamma2",
-                "os8",
-                "P9Name",
-                "gamma3",
-                "os9",
-              ],
-            ],
-          },
-        });
-      googleSheetsSpy.mockReturnValueOnce({
-        spreadsheets: {
-          get: mockGetSpreadsheet,
-          values: {
-            append: googleSheetsRequestSpy,
-            get: mockGetValues,
-          },
-        } as unknown as Resource$Spreadsheets,
-      } as Sheets);
-
+          [
+            "Team Beta",
+            "captainDiscord2",
+            "P4Name",
+            "beta1",
+            "os4",
+            "P5Name",
+            "beta2",
+            "os5",
+            "P6Name",
+            "beta3",
+            "os6",
+          ],
+        ])
+        .mockResolvedValueOnce([
+          [
+            "Team Gamma",
+            "captainDiscord3",
+            "P7Name",
+            "gamma1",
+            "os7",
+            "P8Name",
+            "gamma2",
+            "os8",
+            "P9Name",
+            "gamma3",
+            "os9",
+          ],
+        ]);
       const result = await repo.getRosterDiscordIds();
 
       expect(result.get("alpha1")).toBe("Team Alpha");
@@ -550,21 +424,18 @@ describe("LeagueSheetRepository", () => {
       expect(result.get("gamma2")).toBe("Team Gamma");
       expect(result.get("gamma3")).toBe("Team Gamma");
       expect(result.size).toBe(9);
-      expect(mockGetSpreadsheet).toHaveBeenCalledWith({
-        spreadsheetId: "league_roster_sheet_id",
-        auth: undefined,
-        fields: "sheets.properties.title",
-      });
-      expect(mockGetValues).toHaveBeenCalledWith({
-        spreadsheetId: "league_roster_sheet_id",
-        range: "DIV 1!A2:J",
-        auth: undefined,
-      });
-      expect(mockGetValues).toHaveBeenCalledWith({
-        spreadsheetId: "league_roster_sheet_id",
-        range: "DIV 2!A2:J",
-        auth: undefined,
-      });
+      expect(sheetsClient.getSheetTitles).toHaveBeenCalledWith(
+        "league_roster_sheet_id",
+      );
+      expect(sheetsClient.getValues).toHaveBeenCalledTimes(2);
+      expect(sheetsClient.getValues).toHaveBeenCalledWith(
+        "league_roster_sheet_id",
+        "DIV 1!A2:J",
+      );
+      expect(sheetsClient.getValues).toHaveBeenCalledWith(
+        "league_roster_sheet_id",
+        "DIV 2!A2:J",
+      );
     });
 
     it("Should return empty map when no roster sheet configured", async () => {
@@ -594,7 +465,7 @@ describe("LeagueSheetRepository", () => {
 
       const result = await repo.getRosterDiscordIds();
       expect(result.size).toBe(0);
-      expect(googleSheetsSpy).not.toHaveBeenCalled();
+      expect(sheetsClient.getSheetTitles).not.toHaveBeenCalled();
     });
 
     it("Should return empty map when no active season", async () => {
