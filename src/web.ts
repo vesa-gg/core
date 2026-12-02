@@ -31,6 +31,7 @@ export * from "./models/overstatModels";
 export * from "./services/auth";
 export * from "./services/ban";
 export * from "./services/league";
+export * from "./services/league-season";
 export * from "./services/overstat";
 export * from "./services/prio";
 export * from "./services/rosters";
@@ -38,8 +39,10 @@ export * from "./services/scrim-service";
 export * from "./services/signups";
 export * from "./services/static-values";
 
-// Google Sheets (fetch + Web Crypto)
+// Google APIs (fetch + Web Crypto)
+export * from "./google/auth";
 export * from "./google/sheets-client";
+export * from "./google/drive-client";
 
 // Repositories
 export * from "./repositories/league-data.repository";

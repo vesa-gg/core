@@ -137,3 +137,86 @@ describe("NhostDb queries resist injection", () => {
     }
   });
 });
+
+describe("league season queries", () => {
+  const db = new NhostDb("secret", "region", "subdomain");
+  const sheet = (name: string) => ({
+    name,
+    spreadsheetId: `id-${name}`,
+    tabName: "Discord Submittals",
+    rangeStart: "A1",
+  });
+
+  it("insertLeagueSeason sends one nested insert with all four sheets", async () => {
+    mockResponse = { data: { insert_league_seasons_one: { id: "s16" } } };
+    const id = await db.insertLeagueSeason({
+      name: 'S16", start_date: "1999',
+      signupStartDate: new Date("2026-12-13T05:00:00Z"),
+      signupPrioEndDate: new Date("2026-12-27T05:00:00Z"),
+      signupEndDate: new Date("2026-12-28T05:00:00Z"),
+      startDate: new Date("2027-01-04T05:00:00Z"),
+      signupSheet: sheet("signup"),
+      subSheet: sheet("sub"),
+      rosterChangeSheet: sheet("roster change"),
+      rosterSheet: sheet("roster"),
+    });
+
+    expect(id).toBe("s16");
+    const field = firstField(lastQuery);
+    expect(field.name.value).toBe("insert_league_seasons_one");
+    const object = argument(field, "object").value as ObjectValueNode;
+    expect(object.fields.map((f) => f.name.value)).toEqual([
+      "name",
+      "signup_start_date",
+      "signup_prio_end_date",
+      "signup_end_date",
+      "start_date",
+      "signup_sheet",
+      "sub_sheet",
+      "roster_change_sheet",
+      "roster_sheet",
+    ]);
+    expect((object.fields[0].value as StringValueNode).value).toBe(
+      'S16", start_date: "1999',
+    );
+    const rosterChange = object.fields[7].value as ObjectValueNode;
+    const data = rosterChange.fields[0].value as ObjectValueNode;
+    expect(objectFields(data)).toEqual({
+      name: "roster change",
+      sheet_id: "id-roster change",
+      tab_name: "Discord Submittals",
+      range_start: "A1",
+    });
+  });
+
+  it("getLeagueSeasons maps rows and a missing roster sheet", async () => {
+    const row = { sheet_id: "x", tab_name: "t", range_start: "A1" };
+    mockResponse = {
+      data: {
+        league_seasons: [
+          {
+            id: "s15",
+            name: "S15",
+            signup_start_date: "2026-07-22T04:00:00+00:00",
+            signup_prio_end_date: "2026-08-05T04:00:00+00:00",
+            signup_end_date: "2026-08-06T04:00:00+00:00",
+            start_date: "2026-08-10T04:00:00+00:00",
+            signup_sheet: row,
+            sub_sheet: row,
+            roster_change_sheet: row,
+            roster_sheet: null,
+          },
+        ],
+      },
+    };
+    const [season] = await db.getLeagueSeasons();
+    expect(() => parse(lastQuery)).not.toThrow();
+    expect(season).toMatchObject({
+      id: "s15",
+      name: "S15",
+      signupEndDate: "2026-08-06T04:00:00+00:00",
+      signupSheet: { spreadsheetId: "x", tabName: "t", rangeStart: "A1" },
+      rosterSheet: null,
+    });
+  });
+});
