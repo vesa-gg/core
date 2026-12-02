@@ -1,9 +1,5 @@
 export type JSONValue =
-  | string
-  | number
-  | boolean
-  | { [x: string]: JSONValue }
-  | Array<JSONValue>;
+  string | number | boolean | { [x: string]: JSONValue } | Array<JSONValue>;
 
 export type DbValue = string | number | boolean | Date | JSON | null;
 export type Comparator = "eq" | "gte" | "lte" | "gt" | "lt";
@@ -21,7 +17,7 @@ export type LogicalExpression = CompoundExpression | Expression;
 
 export enum DbTable {
   scrims = "scrims",
-  scrimAdminRoles = "scrim_admin_roles",
+  rolePermissions = "role_permissions",
   players = "players",
   scrimPlayerStats = "scrim_player_stats",
   scrimSignups = "scrim_signups",

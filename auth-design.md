@@ -8,11 +8,11 @@ How the Discord bot (scrim-bot) and the website (VESAWeb) decide who someone is 
 |---|---|
 | 1. Discord login on Nhost, drop the admin allowlist | Built on `feature/discord-auth` (core 0.3.0) |
 | 2. `permissions` and `role_permissions` tables | Built on `feature/discord-auth` (core 0.3.0) |
-| 3. `can()` / `permissionsFor()` in core, bot uses them | Not started |
+| 3. `can()` / `permissionsFor()` in core, bot uses them | Core built on `feature/permissions` (core 0.4.0); bot switch on discord-bot `feature/permissions` |
 | 4. Worker verifies the Nhost JWT and looks up roles | Not started |
 | 5. Worker `/me`, admin dashboard on `/me`, lock down `/discord-api` | Not started |
 | 6. `auth.users` → `players` relationship, display-name refresh | Not started |
-| 7. Retire `scrim_admin_roles` | Not started |
+| 7. Retire `scrim_admin_roles` | Code no longer reads it (core 0.4.0); dropping the table is still to do |
 
 ## The model in one paragraph
 
@@ -47,18 +47,28 @@ Planned, not built: `lobby_hosts(lobby_id, player_id)`, `league_staff(season_id,
 
 ### Transition: two tables for a while
 
-Until rollout step 3, the bot still reads `scrim_admin_roles` through `AuthService.memberIsAdmin`, and the bot's admin-role commands (`AuthService.addAdminRoles` / `removeAdminRoles`) still write to it. **A role added or removed with those commands after the migration deploys does not reach `role_permissions`.** Step 3 should move those commands to `role_permissions` at the same time as `memberIsAdmin`, and should re-copy any `scrim_admin_roles` rows that changed in between. Until then, avoid changing admin roles, or change both tables via a migration.
+Bots on core 0.3.0 or older read `scrim_admin_roles` through `AuthService.memberIsAdmin`, and their `/add-admin-role` / `/remove-admin-role` write to it. Core 0.4.0 removed `memberIsAdmin`, `addAdminRoles` / `removeAdminRoles` and the `scrim_admin_roles` DB queries outright (pre-release, so no deprecation period): use `can(actor, "scrim_admin")`, `grantPermission(roles, "scrim_admin")` and `revokePermission(roleIds, "scrim_admin")`. No code reads `scrim_admin_roles` any more; only the table remains, for a later migration to drop.
+
+Migration `1796181328517_resync_scrim_admin_role_permissions` (ships with 0.4.0) makes the `scrim_admin` rows of `role_permissions` match `scrim_admin_roles` once more, picking up any admin-role changes made since the first copy. **Between that migration deploying and the bot running core 0.4.0, don't use `/add-admin-role` or `/remove-admin-role`**: the old bot would write only to `scrim_admin_roles`, and the new bot would not see it.
 
 ## Enforcement
 
 ```ts
-interface Actor { discordId: string; roleIds: string[]; nhostUserId?: string }
-
-authService.can(actor, "lobby_host", { lobbyId })  // role_permissions, then lobby_hosts
-authService.permissionsFor(actor)                  // Set<Permission>, for building UI
+authService.can(actor, "scrim_admin")              // Promise<boolean>
+authService.can(actor, "lobby_host", { lobbyId })  // scope accepted, not read yet
+authService.permissionsFor(actor)                  // Promise<Set<Permission>>, for building UI
+authService.grantPermission([{ discordRoleId, roleName, guildId }], "lobby_host")
+authService.revokePermission([discordRoleId], "lobby_host")
 ```
 
-(Today's `Actor` is `DiscordUserRef & { roleIds }`, i.e. `id` + `displayName` + `roleIds`; step 3 reconciles the two shapes.)
+As built (core 0.4.0):
+
+- `actor` is anything with `roleIds`: the bot's full `Actor` (`id` + `displayName` + `roleIds`), or `{ roleIds }`. The design's `discordId` / `nhostUserId` fields aren't needed for role checks, so `Actor` keeps its current shape until per-record checks or the Worker need them.
+- `Permission` is a string union exported from core (`PERMISSIONS`), mirroring the `permissions` enum table. Adding a permission is a migration plus an entry in `src/models/Permission.ts`. Rows with a permission core doesn't know yet are ignored, so a migration can ship ahead of the code.
+- `scope` (`{ lobbyId?, seasonId? }`) is accepted but not read: `lobby_hosts` and `league_staff` don't exist yet, so every check is role-level.
+- No cache: each check reads `role_permissions` (one small query), the same cost as the old `memberIsAdmin`, so a granted or revoked role applies on the next command.
+- `permission` is a Hasura enum (`permissions_enum`), so the queries write it as a bare GraphQL literal, after checking it against `PERMISSIONS`.
+- Granting is an upsert on `(discord_role_id, permission)`: re-granting refreshes `role_name` instead of failing on the unique constraint.
 
 - **Discord bot:** builds the `Actor` from `interaction.member.roles` (roles from the server the command was run in only) and calls `can()` before acting. Discord's command permission settings only hide commands; they are not the security check.
 - **Website:** the browser sends its Nhost access token to the Worker. The Worker verifies it, resolves the Discord ID, fetches roles from both servers, and calls `can()`. `/me` returns `{ discordId, displayName, permissions[] }` so VESAWeb can decide which UI to show.
