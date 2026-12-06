@@ -49,7 +49,7 @@ Planned, not built: `lobby_hosts(lobby_id, player_id)`, `league_staff(season_id,
 
 Bots on core 0.3.0 or older read `scrim_admin_roles` through `AuthService.memberIsAdmin`, and their `/add-admin-role` / `/remove-admin-role` write to it. Core 0.4.0 removed `memberIsAdmin`, `addAdminRoles` / `removeAdminRoles` and the `scrim_admin_roles` DB queries outright (pre-release, so no deprecation period): use `can(actor, "scrim_admin")`, `grantPermission(roles, "scrim_admin")` and `revokePermission(roleIds, "scrim_admin")`. No code reads `scrim_admin_roles` any more; only the table remains, for a later migration to drop.
 
-Migration `1796181328517_resync_scrim_admin_role_permissions` (ships with 0.4.0) makes the `scrim_admin` rows of `role_permissions` match `scrim_admin_roles` once more, picking up any admin-role changes made since the first copy. **Between that migration deploying and the bot running core 0.4.0, don't use `/add-admin-role` or `/remove-admin-role`**: the old bot would write only to `scrim_admin_roles`, and the new bot would not see it.
+No admin roles were changed with the old commands after `add_role_permissions` deployed, so its one-time copy is still accurate and no re-sync is needed. **Between core 0.4.0 merging and the bot running it, don't use `/add-admin-role` or `/remove-admin-role`**: the old bot would write only to `scrim_admin_roles`, and the new bot would not see it. If that happens anyway, copy the change into `role_permissions` with a migration.
 
 ## Enforcement
 
