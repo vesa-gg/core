@@ -5,7 +5,11 @@ import { Scrims } from "../src/db/table.interfaces";
 // nhost.db.ts no longer exports a side-effecting singleton (consumers must
 // instantiate with their own config) — so tests construct their own instance
 // with throwaway credentials; the graphql/storage calls are mocked below.
-const nhostDb = new NhostDb("test-admin-secret", "test-region", "test-subdomain");
+const nhostDb = new NhostDb(
+  "test-admin-secret",
+  "test-region",
+  "test-subdomain",
+);
 
 let mockRequest: (query: string) => Promise<object> = jest.fn();
 let mockDownload: (params: {
@@ -1119,72 +1123,6 @@ describe("DB connection", () => {
     ]);
   });
 
-  it("Should add admin role", async () => {
-    const voidAdminRole = {
-      discordRoleId: "1060737998423072778",
-      roleName: "VESA Admin",
-    };
-
-    mockRequest = (query) => {
-      const expected = `
-      mutation {
-        insert_scrim_admin_roles(objects: [{ discord_role_id: "1060737998423072778", role_name: "VESA Admin" }]) {
-          returning {
-            id
-          }
-        }
-      }
-    `;
-      expect(query).toEqual(expected);
-      return Promise.resolve({
-        data: {
-          insert_scrim_admin_roles: {
-            returning: [
-              {
-                id: "1a8740fc-dfc1-4f94-8c3f-04177656ceef",
-              },
-            ],
-          },
-        },
-      });
-    };
-    const newId = await nhostDb.addAdminRoles([voidAdminRole]);
-    expect(newId).toEqual(["1a8740fc-dfc1-4f94-8c3f-04177656ceef"]);
-    expect.assertions(2);
-  });
-
-  it("Should get admin roles", async () => {
-    mockRequest = (query) => {
-      const expected = `
-      query {
-        scrim_admin_roles {
-          discord_role_id
-          role_name
-        }
-      }
-    `;
-      expect(query).toEqual(expected);
-      return Promise.resolve({
-        data: {
-          scrim_admin_roles: [
-            {
-              discord_role_id: "1060737998423072778",
-              role_name: "VESA Admin",
-            },
-          ],
-        },
-      });
-    };
-    const adminRoles = await nhostDb.getAdminRoles();
-    expect(adminRoles).toEqual([
-      {
-        discordRoleId: "1060737998423072778",
-        roleName: "VESA Admin",
-      },
-    ]);
-    expect.assertions(2);
-  });
-
   describe("downloadFileById()", () => {
     it("should call storage.download with the correct fileId and return the blob", async () => {
       const fileId = "182bfcb2-ccad-436f-8fb4-2d2bb3cbc57c";
@@ -1307,32 +1245,162 @@ describe("DB connection", () => {
     });
   });
 
-  it("Should remove admin roles", async () => {
-    mockRequest = (query) => {
-      const expected = `
+  describe("role permissions", () => {
+    it("Should get role permissions", async () => {
+      mockRequest = (query) => {
+        const expected = `
+      query {
+        role_permissions {
+          discord_role_id
+          role_name
+          permission
+          guild_id
+        }
+      }
+    `;
+        expect(query).toEqual(expected);
+        return Promise.resolve({
+          data: {
+            role_permissions: [
+              {
+                discord_role_id: "1060737998423072778",
+                role_name: "VESA Admin",
+                permission: "scrim_admin",
+                guild_id: null,
+              },
+              {
+                discord_role_id: "1060737998423072779",
+                role_name: "Lobby Host",
+                permission: "lobby_host",
+                guild_id: "1043350338574495764",
+              },
+              {
+                discord_role_id: "1060737998423072780",
+                role_name: "Future",
+                permission: "not_in_core_yet",
+                guild_id: null,
+              },
+            ],
+          },
+        });
+      };
+      const rows = await nhostDb.getRolePermissions();
+      expect(rows).toEqual([
+        {
+          discordRoleId: "1060737998423072778",
+          roleName: "VESA Admin",
+          permission: "scrim_admin",
+          guildId: null,
+        },
+        {
+          discordRoleId: "1060737998423072779",
+          roleName: "Lobby Host",
+          permission: "lobby_host",
+          guildId: "1043350338574495764",
+        },
+      ]);
+      expect.assertions(2);
+    });
+
+    it("Should upsert role permissions with the permission as an enum literal", async () => {
+      mockRequest = (query) => {
+        const expected = `
       mutation {
-        delete_scrim_admin_roles(where: { _or: [{ discord_role_id: { _eq: "1060737998423072778" } }] }) {
+        insert_role_permissions(
+          objects: [{ discord_role_id: "1060737998423072778", role_name: "VESA \\"Admin\\"", permission: scrim_admin }, { discord_role_id: "1060737998423072779", role_name: "Lobby Host", permission: lobby_host, guild_id: "1043350338574495764" }]
+          on_conflict: {
+            constraint: role_permissions_discord_role_id_permission_key
+            update_columns: [role_name]
+          }
+        ) {
           returning {
             id
           }
         }
       }
     `;
-      expect(query).toEqual(expected);
-      return Promise.resolve({
-        data: {
-          delete_scrim_admin_roles: {
-            returning: [
-              {
-                id: "1a8740fc-dfc1-4f94-8c3f-04177656ceef",
-              },
-            ],
+        expect(query).toEqual(expected);
+        return Promise.resolve({
+          data: {
+            insert_role_permissions: {
+              returning: [{ id: "id-1" }, { id: "id-2" }],
+            },
           },
+        });
+      };
+      const ids = await nhostDb.addRolePermissions([
+        {
+          discordRoleId: "1060737998423072778",
+          roleName: 'VESA "Admin"',
+          permission: "scrim_admin",
+          guildId: null,
         },
-      });
-    };
-    const deletedIds = await nhostDb.removeAdminRoles(["1060737998423072778"]);
-    expect(deletedIds).toEqual(["1a8740fc-dfc1-4f94-8c3f-04177656ceef"]);
-    expect.assertions(2);
+        {
+          discordRoleId: "1060737998423072779",
+          roleName: "Lobby Host",
+          permission: "lobby_host",
+          guildId: "1043350338574495764",
+        },
+      ]);
+      expect(ids).toEqual(["id-1", "id-2"]);
+      expect.assertions(2);
+    });
+
+    it("Should reject an unknown permission without querying", async () => {
+      mockRequest = jest.fn();
+      await expect(
+        nhostDb.addRolePermissions([
+          {
+            discordRoleId: "1",
+            roleName: "x",
+            permission: "owner } evil" as never,
+          },
+        ]),
+      ).rejects.toThrow("Unknown permission");
+      await expect(
+        nhostDb.removeRolePermissions(["1"], "owner" as never),
+      ).rejects.toThrow("Unknown permission");
+      expect(mockRequest).not.toHaveBeenCalled();
+    });
+
+    it("Should not query when there is nothing to add or remove", async () => {
+      mockRequest = jest.fn();
+      expect(await nhostDb.addRolePermissions([])).toEqual([]);
+      expect(await nhostDb.removeRolePermissions([], "scrim_admin")).toEqual(
+        [],
+      );
+      expect(mockRequest).not.toHaveBeenCalled();
+    });
+
+    it("Should remove only the given permission from the given roles", async () => {
+      mockRequest = (query) => {
+        const expected = `
+      mutation {
+        delete_role_permissions(
+          where: {
+            discord_role_id: { _in: ["1060737998423072778","1060737998423072779"] }
+            permission: { _eq: scrim_admin }
+          }
+        ) {
+          returning {
+            id
+          }
+        }
+      }
+    `;
+        expect(query).toEqual(expected);
+        return Promise.resolve({
+          data: {
+            delete_role_permissions: { returning: [{ id: "id-1" }] },
+          },
+        });
+      };
+      const ids = await nhostDb.removeRolePermissions(
+        ["1060737998423072778", "1060737998423072779"],
+        "scrim_admin",
+      );
+      expect(ids).toEqual(["id-1"]);
+      expect.assertions(2);
+    });
   });
 });

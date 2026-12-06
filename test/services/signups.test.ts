@@ -95,9 +95,9 @@ describe("Signups", () => {
       ]),
     );
     jest
-      .spyOn(authServiceMock, "memberIsAdmin")
-      .mockImplementation((roleIds: string[]) =>
-        Promise.resolve(roleIds.includes("admin-role")),
+      .spyOn(authServiceMock, "can")
+      .mockImplementation((actor: { roleIds: string[] }) =>
+        Promise.resolve(actor.roleIds.includes("admin-role")),
       );
 
     jest.spyOn(scrimServiceMock, "getScrim").mockReturnValue(
