@@ -3,6 +3,14 @@ import { DiscordUserRef } from "../types/discord-ref";
 import { Scrim } from "../models/Scrims";
 import { Player } from "../models/Player";
 
+export interface BannedPlayerSignup {
+  scrimId: string;
+  discordChannel: string;
+  scrimDate: Date;
+  teamName: string;
+  bannedPlayers: DiscordUserRef[];
+}
+
 export class BanService {
   constructor(private db: DB) {}
 
@@ -38,6 +46,47 @@ export class BanService {
       };
     }
     return { hasBan: false, reason: "" };
+  }
+
+  /**
+   * Bans are checked when a team signs up or subs, so a team that signed up
+   * before a ban was issued keeps the banned player. This finds those teams:
+   * signups for active scrims inside the ban window that include a banned
+   * player, so admins can deal with them.
+   */
+  async findSignupsWithBannedPlayers(
+    bannedUsers: DiscordUserRef[],
+    startDate: Date,
+    endDate: Date,
+  ): Promise<BannedPlayerSignup[]> {
+    const bannedById = new Map(bannedUsers.map((user) => [user.id, user]));
+    const scrims = (await this.db.getActiveScrims()).filter((scrim) => {
+      const scrimDate = new Date(scrim.dateTimeField);
+      return scrimDate >= startDate && scrimDate <= endDate;
+    });
+    const affected: BannedPlayerSignup[] = [];
+    for (const scrim of scrims) {
+      const signups = await this.db.getScrimSignupsWithPlayers(scrim.id);
+      for (const signup of signups) {
+        const bannedPlayers = [
+          signup.player_one_discord_id,
+          signup.player_two_discord_id,
+          signup.player_three_discord_id,
+        ]
+          .map((discordId) => bannedById.get(discordId))
+          .filter((user): user is DiscordUserRef => !!user);
+        if (bannedPlayers.length > 0) {
+          affected.push({
+            scrimId: scrim.id,
+            discordChannel: scrim.discordChannel,
+            scrimDate: new Date(scrim.dateTimeField),
+            teamName: signup.team_name,
+            bannedPlayers,
+          });
+        }
+      }
+    }
+    return affected;
   }
 
   private async getPlayerIds(prioUsers: DiscordUserRef[]): Promise<string[]> {
