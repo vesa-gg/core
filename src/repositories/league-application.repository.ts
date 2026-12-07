@@ -1,0 +1,358 @@
+import { DB } from "../db/db";
+import { GqlInput, gqlLiteral } from "../db/graphql-literal";
+import {
+  ApplicationQuestion,
+  ApplicationQuestionInput,
+  ApplicationReviewStatus,
+  LeagueApplicationAnswers,
+  LeagueApplicationForm,
+  LeagueApplicationReview,
+  LeagueApplicationReviewView,
+} from "../models/league-application";
+
+/** An application plus what the edit rules need to know about its team and season. */
+export interface StoredLeagueApplication extends LeagueApplicationReviewView {
+  seasonId: string;
+  seasonSignupEndDate: string;
+  teamName: string;
+  /** Discord IDs of the team's three players. */
+  playerDiscordIds: string[];
+}
+
+interface QuestionRow {
+  id: string;
+  position: number;
+  key: string;
+  section: ApplicationQuestion["section"];
+  type: ApplicationQuestion["type"];
+  label: string;
+  help: string | null;
+  required: boolean;
+  max_length: number | null;
+  options: ApplicationQuestion["options"];
+  show_if: ApplicationQuestion["showIf"];
+}
+
+interface ApplicationRow {
+  team_id: string;
+  form_id: string;
+  answers: LeagueApplicationAnswers;
+  submitted_by_player_id: string;
+  submitted_at: string;
+  updated_at: string;
+  review_status: ApplicationReviewStatus;
+  vesa_affinity_score: number | string | null;
+  review_notes: string | null;
+  reviewed_by_player_id: string | null;
+  reviewed_at: string | null;
+  league_team: {
+    team_name: string;
+    season_id: string;
+    league_season: { signup_end_date: string };
+    league_team_players: { player: { discord_id: string } }[];
+  };
+}
+
+const QUESTION_FIELDS = `
+  id position key section type label help required max_length options show_if
+`;
+
+const APPLICATION_FIELDS = `
+  team_id form_id answers submitted_by_player_id submitted_at updated_at
+  review_status vesa_affinity_score review_notes reviewed_by_player_id reviewed_at
+  league_team {
+    team_name
+    season_id
+    league_season { signup_end_date }
+    league_team_players { player { discord_id } }
+  }
+`;
+
+/**
+ * Nhost access for league applications and their forms. Every value goes
+ * through gqlLiteral: answers and questions are free text from the website,
+ * and these queries run with the admin secret. Who may call what is decided
+ * by LeagueApplicationService, not here.
+ */
+export class LeagueApplicationRepository {
+  constructor(private db: DB) {}
+
+  async getForm(formId: string): Promise<LeagueApplicationForm | null> {
+    const result = (await this.db.customQuery(`
+      query GetLeagueApplicationForm {
+        league_application_forms_by_pk(id: ${gqlLiteral(formId)}) {
+          id
+          name
+          locked_at
+          questions(order_by: { position: asc }) { ${QUESTION_FIELDS} }
+        }
+      }
+    `)) as unknown as {
+      league_application_forms_by_pk: {
+        id: string;
+        name: string;
+        locked_at: string | null;
+        questions: QuestionRow[];
+      } | null;
+    };
+    const form = result.league_application_forms_by_pk;
+    if (!form) {
+      return null;
+    }
+    return {
+      id: form.id,
+      name: form.name,
+      lockedAt: form.locked_at,
+      questions: form.questions.map(toQuestion),
+    };
+  }
+
+  /** Creates a form with its questions in one transaction. Returns the form id. */
+  async createForm(
+    name: string,
+    createdByPlayerId: string | null,
+    questions: ApplicationQuestionInput[],
+  ): Promise<string> {
+    const result = (await this.db.customQuery(`
+      mutation CreateLeagueApplicationForm {
+        insert_league_application_forms_one(
+          object: {
+            name: ${gqlLiteral(name)}
+            created_by_player_id: ${gqlLiteral(createdByPlayerId)}
+            questions: { data: ${gqlLiteral(questions.map(toQuestionRow))} }
+          }
+        ) {
+          id
+        }
+      }
+    `)) as unknown as { insert_league_application_forms_one: { id: string } };
+    return result.insert_league_application_forms_one.id;
+  }
+
+  /**
+   * Replaces an unlocked form's name and questions in one transaction. The
+   * delete only matches questions of an unlocked form; callers check the lock
+   * first (LeagueApplicationService) so a locked form isn't half-edited.
+   */
+  async replaceFormQuestions(
+    formId: string,
+    name: string,
+    questions: ApplicationQuestionInput[],
+  ): Promise<void> {
+    const rows = questions.map((question, position) => ({
+      ...toQuestionRow(question, position),
+      form_id: formId,
+    }));
+    await this.db.customQuery(`
+      mutation ReplaceLeagueApplicationQuestions {
+        update_league_application_forms(
+          where: { id: { _eq: ${gqlLiteral(formId)} }, locked_at: { _is_null: true } }
+          _set: { name: ${gqlLiteral(name)} }
+        ) {
+          affected_rows
+        }
+        delete_league_application_questions(
+          where: {
+            form_id: { _eq: ${gqlLiteral(formId)} }
+            form: { locked_at: { _is_null: true } }
+          }
+        ) {
+          affected_rows
+        }
+        insert_league_application_questions(objects: ${gqlLiteral(rows)}) {
+          affected_rows
+        }
+      }
+    `);
+  }
+
+  async setSeasonForm(seasonId: string, formId: string | null): Promise<void> {
+    await this.db.customQuery(`
+      mutation SetLeagueSeasonApplicationForm {
+        update_league_seasons_by_pk(
+          pk_columns: { id: ${gqlLiteral(seasonId)} }
+          _set: { application_form_id: ${gqlLiteral(formId)} }
+        ) {
+          id
+        }
+      }
+    `);
+  }
+
+  /** Stores a new application and locks its form, in one transaction. */
+  async insertApplication(
+    teamId: string,
+    formId: string,
+    answers: LeagueApplicationAnswers,
+    submittedByPlayerId: string,
+  ): Promise<void> {
+    await this.db.customQuery(`
+      mutation InsertLeagueApplication {
+        insert_league_team_applications_one(
+          object: {
+            team_id: ${gqlLiteral(teamId)}
+            form_id: ${gqlLiteral(formId)}
+            answers: ${gqlLiteral(answers as GqlInput)}
+            submitted_by_player_id: ${gqlLiteral(submittedByPlayerId)}
+          }
+        ) {
+          team_id
+        }
+        update_league_application_forms(
+          where: { id: { _eq: ${gqlLiteral(formId)} }, locked_at: { _is_null: true } }
+          _set: { locked_at: "now" }
+        ) {
+          affected_rows
+        }
+      }
+    `);
+  }
+
+  async getApplication(
+    teamId: string,
+  ): Promise<StoredLeagueApplication | null> {
+    const result = (await this.db.customQuery(`
+      query GetLeagueApplication {
+        league_team_applications_by_pk(team_id: ${gqlLiteral(teamId)}) {
+          ${APPLICATION_FIELDS}
+        }
+      }
+    `)) as unknown as { league_team_applications_by_pk: ApplicationRow | null };
+    const row = result.league_team_applications_by_pk;
+    return row ? toStoredApplication(row) : null;
+  }
+
+  /** Applications for every team that signed up for a season, oldest first. */
+  async listSeasonApplications(
+    seasonId: string,
+  ): Promise<StoredLeagueApplication[]> {
+    const result = (await this.db.customQuery(`
+      query ListLeagueApplications {
+        league_team_applications(
+          where: { league_team: { season_id: { _eq: ${gqlLiteral(seasonId)} } } }
+          order_by: { submitted_at: asc }
+        ) {
+          ${APPLICATION_FIELDS}
+        }
+      }
+    `)) as unknown as { league_team_applications: ApplicationRow[] };
+    return result.league_team_applications.map(toStoredApplication);
+  }
+
+  /**
+   * Replaces the answers while the application is still pending. Returns
+   * false when nothing was updated (it was reviewed in the meantime).
+   */
+  async updateAnswers(
+    teamId: string,
+    answers: LeagueApplicationAnswers,
+  ): Promise<boolean> {
+    const result = (await this.db.customQuery(`
+      mutation UpdateLeagueApplicationAnswers {
+        update_league_team_applications(
+          where: {
+            team_id: { _eq: ${gqlLiteral(teamId)} }
+            review_status: { _eq: "pending" }
+          }
+          _set: { answers: ${gqlLiteral(answers as GqlInput)}, updated_at: "now" }
+        ) {
+          affected_rows
+        }
+      }
+    `)) as unknown as {
+      update_league_team_applications: { affected_rows: number };
+    };
+    return result.update_league_team_applications.affected_rows === 1;
+  }
+
+  async setReview(
+    teamId: string,
+    review: LeagueApplicationReview,
+    reviewedByPlayerId: string,
+  ): Promise<void> {
+    await this.db.customQuery(`
+      mutation SetLeagueApplicationReview {
+        update_league_team_applications_by_pk(
+          pk_columns: { team_id: ${gqlLiteral(teamId)} }
+          _set: {
+            review_status: ${gqlLiteral(review.reviewStatus)}
+            vesa_affinity_score: ${gqlLiteral(review.vesaAffinityScore)}
+            review_notes: ${gqlLiteral(review.reviewNotes)}
+            reviewed_by_player_id: ${gqlLiteral(reviewedByPlayerId)}
+            reviewed_at: "now"
+          }
+        ) {
+          team_id
+        }
+      }
+    `);
+  }
+}
+
+function toQuestion(row: QuestionRow): ApplicationQuestion {
+  return {
+    id: row.id,
+    position: row.position,
+    key: row.key,
+    section: row.section,
+    type: row.type,
+    label: row.label,
+    help: row.help,
+    required: row.required,
+    maxLength: row.max_length,
+    options: row.options,
+    showIf: row.show_if,
+  };
+}
+
+function toQuestionRow(
+  question: ApplicationQuestionInput,
+  position: number,
+): { [key: string]: GqlInput } {
+  const isText = question.type === "text";
+  return {
+    position,
+    key: question.key,
+    section: question.section,
+    type: question.type,
+    label: question.label.trim(),
+    help: question.help?.trim() || null,
+    required: question.required,
+    max_length: isText ? (question.maxLength ?? null) : null,
+    options: isText
+      ? null
+      : (question.options ?? []).map((o) => ({
+          value: o.value.trim(),
+          label: o.label.trim(),
+        })),
+    show_if: question.showIf
+      ? {
+          questionKey: question.showIf.questionKey,
+          anyOf: question.showIf.anyOf,
+        }
+      : null,
+  };
+}
+
+function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
+  return {
+    teamId: row.team_id,
+    formId: row.form_id,
+    answers: row.answers,
+    submittedAt: row.submitted_at,
+    updatedAt: row.updated_at,
+    reviewStatus: row.review_status,
+    submittedByPlayerId: row.submitted_by_player_id,
+    vesaAffinityScore:
+      row.vesa_affinity_score === null ? null : Number(row.vesa_affinity_score),
+    reviewNotes: row.review_notes,
+    reviewedByPlayerId: row.reviewed_by_player_id,
+    reviewedAt: row.reviewed_at,
+    seasonId: row.league_team.season_id,
+    seasonSignupEndDate: row.league_team.league_season.signup_end_date,
+    teamName: row.league_team.team_name,
+    playerDiscordIds: row.league_team.league_team_players.map(
+      (p) => p.player.discord_id,
+    ),
+  };
+}

@@ -3,6 +3,10 @@ import {
   sheetText,
 } from "../../src/repositories/league-sheet.repository";
 import {
+  applicationForm,
+  validAnswers,
+} from "../mocks/league-application-form.mock";
+import {
   SignupData,
   SubRequestData,
   RosterChangeData,
@@ -89,7 +93,9 @@ describe("LeagueSheetRepository", () => {
           rangeStart: "A2",
         },
         signupPrioEndDate: "2025-12-25T00:00:00Z",
+        signupEndDate: "2025-12-31T00:00:00Z",
         startDate: "2026-01-01T00:00:00Z",
+        applicationFormId: null,
       }),
     );
   });
@@ -150,6 +156,7 @@ describe("LeagueSheetRepository", () => {
           player1.discordId,
           player1.overstatLink,
           "Division1",
+          "",
           "Bronze",
           "pc",
           "No elo on record",
@@ -157,6 +164,7 @@ describe("LeagueSheetRepository", () => {
           player2.discordId,
           player2.overstatLink,
           "Division2",
+          "",
           "Silver",
           "playstation",
           "No elo on record",
@@ -164,6 +172,7 @@ describe("LeagueSheetRepository", () => {
           player3.discordId,
           "No overstat",
           "None",
+          "",
           "Gold",
           "xbox",
           "No elo on record",
@@ -193,6 +202,30 @@ describe("LeagueSheetRepository", () => {
       expect(row[6]).toBe(player1.discordId);
       expect(row[7]).toBe(`'${formula}`);
       expect(row[row.length - 1]).toBe(`'${formula}`);
+    });
+
+    it("Should add the previous team name and each application answer as columns", async () => {
+      await repo.writeSignup({
+        ...signupData,
+        player1: { ...player1, previous_season_team_name: "=Old Team" },
+        application: {
+          form: applicationForm(),
+          answers: { ...validAnswers(), howFoundVesa: "+A friend" },
+        },
+        submittedByDiscordId: player1.discordId,
+      });
+
+      const row = sheetsClient.appendRow.mock.calls[0][2];
+      expect(row[9]).toBe("'=Old Team");
+      expect(row.slice(-7)).toEqual([
+        "Additional comments provided by the user",
+        "Compete in VESA League; Practice and improve",
+        "",
+        "Play it out as a duo",
+        "",
+        "'+A friend",
+        "9 PM Eastern",
+      ]);
     });
 
     it("Should throw error if google did a bad", async () => {

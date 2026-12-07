@@ -1,5 +1,6 @@
 import { DiscordUserRef } from "../types/discord-ref";
 import { LeaguePlayer, SheetsPlayer } from "../models/league-models";
+import { PreparedLeagueApplication } from "../models/league-application";
 
 export interface SignupData {
   teamName: string;
@@ -9,6 +10,14 @@ export interface SignupData {
   player2: SheetsPlayer;
   player3: SheetsPlayer;
   additionalComments: string;
+  /**
+   * The team's league application, from
+   * LeagueApplicationService.prepareSignupApplication. Required when the
+   * season has an application form.
+   */
+  application?: PreparedLeagueApplication;
+  /** Discord ID of the signed-in player who submitted; must be one of the three. */
+  submittedByDiscordId?: string;
 }
 
 export interface SignupResult {

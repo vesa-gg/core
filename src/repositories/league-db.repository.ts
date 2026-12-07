@@ -1,6 +1,7 @@
 import { DB } from "../db/db";
 import { Platform, PlayerRank, VesaDivision } from "../models/league-models";
 import { OverstatService } from "../services/overstat";
+import { LeagueApplicationRepository } from "./league-application.repository";
 import {
   LeagueDataRepository,
   RosterChangeData,
@@ -11,15 +12,43 @@ import {
 } from "./league-data.repository";
 
 export class LeagueDbRepository implements LeagueDataRepository {
+  private applicationRepository: LeagueApplicationRepository;
+
   constructor(
     private db: DB,
     private overstatService: OverstatService,
-  ) {}
+    applicationRepository?: LeagueApplicationRepository,
+  ) {
+    this.applicationRepository =
+      applicationRepository ?? new LeagueApplicationRepository(db);
+  }
 
   async writeSignup(data: SignupData): Promise<SignupResult | null> {
     const activeSeason = await this.db.getActiveLeagueSeason();
     if (!activeSeason) {
       throw new Error("No season found with active signups.");
+    }
+    const { application } = data;
+    if (activeSeason.applicationFormId) {
+      if (!application) {
+        throw new Error("This season's signup needs a league application.");
+      }
+      if (application.form.id !== activeSeason.applicationFormId) {
+        throw new Error(
+          "The application was answered on a different form than this season's.",
+        );
+      }
+    }
+    const playerDiscordIds = [data.player1, data.player2, data.player3].map(
+      (player) => player.discordId,
+    );
+    if (
+      application &&
+      !playerDiscordIds.includes(data.submittedByDiscordId ?? "")
+    ) {
+      throw new Error(
+        "The application must be submitted by one of the team's three players.",
+      );
     }
 
     const [dbPlayer1, dbPlayer2, dbPlayer3] = await this.db.insertPlayers([
@@ -48,7 +77,7 @@ export class LeagueDbRepository implements LeagueDataRepository {
       );
     }
 
-    const { signupNumber } = await this.db.insertLeagueSignup(
+    const { teamId, signupNumber } = await this.db.insertLeagueSignup(
       activeSeason.id,
       {
         teamName: data.teamName,
@@ -64,6 +93,8 @@ export class LeagueDbRepository implements LeagueDataRepository {
           platform: Platform[data.player1.platform],
           prevSeasonDivision:
             VesaDivision[data.player1.previous_season_vesa_division],
+          prevSeasonTeamName:
+            data.player1.previous_season_team_name?.trim() || null,
           elo: data.player1.elo ?? null,
         },
         {
@@ -73,6 +104,8 @@ export class LeagueDbRepository implements LeagueDataRepository {
           platform: Platform[data.player2.platform],
           prevSeasonDivision:
             VesaDivision[data.player2.previous_season_vesa_division],
+          prevSeasonTeamName:
+            data.player2.previous_season_team_name?.trim() || null,
           elo: data.player2.elo ?? null,
         },
         {
@@ -82,10 +115,24 @@ export class LeagueDbRepository implements LeagueDataRepository {
           platform: Platform[data.player3.platform],
           prevSeasonDivision:
             VesaDivision[data.player3.previous_season_vesa_division],
+          prevSeasonTeamName:
+            data.player3.previous_season_team_name?.trim() || null,
           elo: data.player3.elo ?? null,
         },
       ],
     );
+
+    if (application) {
+      const submitter = [dbPlayer1, dbPlayer2, dbPlayer3][
+        playerDiscordIds.indexOf(data.submittedByDiscordId!)
+      ];
+      await this.applicationRepository.insertApplication(
+        teamId,
+        application.form.id,
+        application.answers,
+        submitter.id,
+      );
+    }
 
     return {
       rowNumber: signupNumber,

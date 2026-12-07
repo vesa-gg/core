@@ -1,0 +1,307 @@
+import { DB } from "../db/db";
+import {
+  ApplicationQuestionInput,
+  APPLICATION_REVIEW_STATUSES,
+  findQuestionProblems,
+  LeagueApplicationForm,
+  LeagueApplicationReview,
+  LeagueApplicationReviewView,
+  LeagueApplicationValidationError,
+  LeagueApplicationView,
+  PreparedLeagueApplication,
+  validateLeagueApplication,
+} from "../models/league-application";
+import {
+  LeagueApplicationRepository,
+  StoredLeagueApplication,
+} from "../repositories/league-application.repository";
+import { Actor, DiscordUserRef } from "../types/discord-ref";
+import { AuthService, PermissionSubject } from "./auth";
+
+/** The caller may not do this (not on the team, or not a reviewer). */
+export class LeagueApplicationAccessError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LeagueApplicationAccessError";
+  }
+}
+
+/** The request is fine but the application or form can't change right now. */
+export class LeagueApplicationStateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LeagueApplicationStateError";
+  }
+}
+
+const MAX_NOTES_LENGTH = 5000;
+
+/**
+ * League application rules:
+ * - Anyone can read the active season's form.
+ * - A team's three players can read their application and its review status
+ *   (not the score or notes), and edit it until the season's signup_end_date
+ *   while it is still pending.
+ * - league_application_reviewer can edit forms, read every application and
+ *   record a review.
+ * - A form locks at its first submission; to change questions, copy it.
+ */
+export class LeagueApplicationService {
+  private repository: LeagueApplicationRepository;
+
+  constructor(
+    private db: DB,
+    private authService: AuthService,
+    repository?: LeagueApplicationRepository,
+  ) {
+    this.repository = repository ?? new LeagueApplicationRepository(db);
+  }
+
+  /** The form teams fill in for the season whose signups are open, if it has one. */
+  async getActiveSeasonForm(
+    now: Date = new Date(),
+  ): Promise<LeagueApplicationForm | null> {
+    const season = await this.db.getActiveLeagueSeason(now);
+    if (!season?.applicationFormId) {
+      return null;
+    }
+    return this.repository.getForm(season.applicationFormId);
+  }
+
+  /**
+   * Checks a new team's answers against the active season's form, before
+   * signup. Returns undefined when the season has no form.
+   */
+  async prepareSignupApplication(
+    rawAnswers: unknown,
+    now: Date = new Date(),
+  ): Promise<PreparedLeagueApplication | undefined> {
+    const form = await this.getActiveSeasonForm(now);
+    if (!form) {
+      return undefined;
+    }
+    return {
+      form,
+      answers: validateLeagueApplication(form.questions, rawAnswers),
+    };
+  }
+
+  /** A team's own application, for one of its three players. */
+  async getTeamApplication(
+    actor: DiscordUserRef,
+    teamId: string,
+  ): Promise<LeagueApplicationView> {
+    const application = await this.requireTeamApplication(actor, teamId);
+    return toTeamView(application);
+  }
+
+  async editTeamApplication(
+    actor: DiscordUserRef,
+    teamId: string,
+    rawAnswers: unknown,
+    now: Date = new Date(),
+  ): Promise<LeagueApplicationView> {
+    const application = await this.requireTeamApplication(actor, teamId);
+    if (now > new Date(application.seasonSignupEndDate)) {
+      throw new LeagueApplicationStateError(
+        "Signups for this season have closed, so the application can't be edited",
+      );
+    }
+    if (application.reviewStatus !== "pending") {
+      throw new LeagueApplicationStateError(
+        "This application has already been reviewed, so it can't be edited",
+      );
+    }
+    const form = await this.requireForm(application.formId);
+    const answers = validateLeagueApplication(form.questions, rawAnswers);
+    const updated = await this.repository.updateAnswers(teamId, answers);
+    if (!updated) {
+      throw new LeagueApplicationStateError(
+        "This application was reviewed while you were editing, so it can't be changed",
+      );
+    }
+    return {
+      ...toTeamView(application),
+      answers,
+      updatedAt: now.toISOString(),
+    };
+  }
+
+  async listApplicationsForReview(
+    actor: PermissionSubject,
+    seasonId: string,
+  ): Promise<StoredLeagueApplication[]> {
+    await this.requireReviewer(actor);
+    return this.repository.listSeasonApplications(seasonId);
+  }
+
+  async getApplicationForReview(
+    actor: PermissionSubject,
+    teamId: string,
+  ): Promise<StoredLeagueApplication> {
+    await this.requireReviewer(actor);
+    const application = await this.repository.getApplication(teamId);
+    if (!application) {
+      throw new LeagueApplicationStateError("No application for this team");
+    }
+    return application;
+  }
+
+  async reviewApplication(
+    actor: Actor,
+    teamId: string,
+    review: LeagueApplicationReview,
+  ): Promise<LeagueApplicationReviewView> {
+    await this.requireReviewer(actor);
+    checkReview(review);
+    const application = await this.repository.getApplication(teamId);
+    if (!application) {
+      throw new LeagueApplicationStateError("No application for this team");
+    }
+    const reviewer = await this.db.insertPlayerIfNotExists(
+      actor.id,
+      actor.displayName,
+    );
+    await this.repository.setReview(teamId, review, reviewer.id);
+    return {
+      ...application,
+      ...review,
+      reviewedByPlayerId: reviewer.id,
+      reviewedAt: new Date().toISOString(),
+    };
+  }
+
+  async getForm(
+    actor: PermissionSubject,
+    formId: string,
+  ): Promise<LeagueApplicationForm> {
+    await this.requireReviewer(actor);
+    return this.requireForm(formId);
+  }
+
+  async createForm(
+    actor: Actor,
+    name: string,
+    questions: ApplicationQuestionInput[],
+  ): Promise<string> {
+    await this.requireReviewer(actor);
+    checkForm(name, questions);
+    const creator = await this.db.insertPlayerIfNotExists(
+      actor.id,
+      actor.displayName,
+    );
+    return this.repository.createForm(name.trim(), creator.id, questions);
+  }
+
+  /** Copies a form, locked or not, into a new editable one. */
+  async copyForm(actor: Actor, formId: string, name: string): Promise<string> {
+    const form = await this.getForm(actor, formId);
+    return this.createForm(actor, name, form.questions);
+  }
+
+  async updateForm(
+    actor: PermissionSubject,
+    formId: string,
+    name: string,
+    questions: ApplicationQuestionInput[],
+  ): Promise<void> {
+    const form = await this.getForm(actor, formId);
+    if (form.lockedAt) {
+      throw new LeagueApplicationStateError(
+        "Teams have already applied with this form, so it can't be changed. Copy it and edit the copy.",
+      );
+    }
+    checkForm(name, questions);
+    await this.repository.replaceFormQuestions(formId, name.trim(), questions);
+  }
+
+  async setSeasonForm(
+    actor: PermissionSubject,
+    seasonId: string,
+    formId: string | null,
+  ): Promise<void> {
+    await this.requireReviewer(actor);
+    if (formId) {
+      await this.requireForm(formId);
+    }
+    await this.repository.setSeasonForm(seasonId, formId);
+  }
+
+  private async requireReviewer(actor: PermissionSubject): Promise<void> {
+    if (!(await this.authService.can(actor, "league_application_reviewer"))) {
+      throw new LeagueApplicationAccessError(
+        "Only league application reviewers can do this",
+      );
+    }
+  }
+
+  private async requireTeamApplication(
+    actor: DiscordUserRef,
+    teamId: string,
+  ): Promise<StoredLeagueApplication> {
+    const application = await this.repository.getApplication(teamId);
+    // Same answer for "no application" and "not your team", so the endpoint
+    // doesn't reveal which team IDs have applied.
+    if (!application || !application.playerDiscordIds.includes(actor.id)) {
+      throw new LeagueApplicationAccessError(
+        "Only the team's players can see this application",
+      );
+    }
+    return application;
+  }
+
+  private async requireForm(formId: string): Promise<LeagueApplicationForm> {
+    const form = await this.repository.getForm(formId);
+    if (!form) {
+      throw new LeagueApplicationStateError("Application form not found");
+    }
+    return form;
+  }
+}
+
+function toTeamView(
+  application: StoredLeagueApplication,
+): LeagueApplicationView {
+  return {
+    teamId: application.teamId,
+    formId: application.formId,
+    answers: application.answers,
+    submittedAt: application.submittedAt,
+    updatedAt: application.updatedAt,
+    reviewStatus: application.reviewStatus,
+  };
+}
+
+function checkForm(name: string, questions: ApplicationQuestionInput[]): void {
+  const problems = findQuestionProblems(questions);
+  if (!name?.trim()) {
+    problems.unshift("The form needs a name");
+  }
+  if (questions.length === 0) {
+    problems.push("The form needs at least one question");
+  }
+  if (problems.length > 0) {
+    throw new LeagueApplicationValidationError(problems);
+  }
+}
+
+function checkReview(review: LeagueApplicationReview): void {
+  const problems: string[] = [];
+  if (!APPLICATION_REVIEW_STATUSES.includes(review.reviewStatus)) {
+    problems.push("Unknown review status");
+  }
+  if (
+    review.vesaAffinityScore !== null &&
+    !Number.isFinite(review.vesaAffinityScore)
+  ) {
+    problems.push("The VESA affinity score must be a number");
+  }
+  if ((review.reviewNotes?.length ?? 0) > MAX_NOTES_LENGTH) {
+    problems.push(
+      `Review notes are longer than ${MAX_NOTES_LENGTH} characters`,
+    );
+  }
+  if (problems.length > 0) {
+    throw new LeagueApplicationValidationError(problems);
+  }
+}

@@ -1,0 +1,29 @@
+table:
+  name: league_application_forms
+  schema: public
+object_relationships:
+  - name: created_by
+    using:
+      foreign_key_constraint_on: created_by_player_id
+array_relationships:
+  - name: questions
+    using:
+      foreign_key_constraint_on:
+        column: form_id
+        table:
+          name: league_application_questions
+          schema: public
+  - name: applications
+    using:
+      foreign_key_constraint_on:
+        column: form_id
+        table:
+          name: league_team_applications
+          schema: public
+  - name: league_seasons
+    using:
+      foreign_key_constraint_on:
+        column: application_form_id
+        table:
+          name: league_seasons
+          schema: public

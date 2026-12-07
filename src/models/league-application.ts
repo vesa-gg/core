@@ -1,0 +1,296 @@
+/**
+ * League applications: the questions a team answers when it signs up for a
+ * season. Questions live in Nhost (league_application_forms and
+ * league_application_questions) so admins can change them on the website
+ * without a release. This file holds the shapes and the rules every app
+ * shares: which questions show, how answers are checked, and how they're
+ * written to the Sheets backup.
+ */
+
+export type ApplicationSection = "team" | "rules";
+export type ApplicationQuestionType = "text" | "choice" | "multi";
+
+export const APPLICATION_REVIEW_STATUSES = [
+  "pending",
+  "accepted",
+  "waitlisted",
+  "rejected",
+] as const;
+export type ApplicationReviewStatus =
+  (typeof APPLICATION_REVIEW_STATUSES)[number];
+
+export interface ApplicationOption {
+  value: string;
+  label: string;
+}
+
+/** Show a question only when an earlier question's answer includes one of these values. */
+export interface ApplicationCondition {
+  questionKey: string;
+  anyOf: string[];
+}
+
+/** A question as admins write it. Position is its index in the form's list. */
+export interface ApplicationQuestionInput {
+  key: string;
+  section: ApplicationSection;
+  type: ApplicationQuestionType;
+  label: string;
+  help?: string | null;
+  required: boolean;
+  /** Text questions only. */
+  maxLength?: number | null;
+  /** Choice and multi questions only. */
+  options?: ApplicationOption[] | null;
+  showIf?: ApplicationCondition | null;
+}
+
+export interface ApplicationQuestion extends ApplicationQuestionInput {
+  id: string;
+  position: number;
+}
+
+export interface LeagueApplicationForm {
+  id: string;
+  name: string;
+  /** Set when the first team submits; a locked form is never edited. */
+  lockedAt: string | null;
+  /** In position order. */
+  questions: ApplicationQuestion[];
+}
+
+/** Answers keyed by question key: text and single choice are strings, multi choice is a string[]. */
+export type LeagueApplicationAnswers = Record<string, string | string[]>;
+
+/** A team's answers, checked against the form they answered. Passed with a signup. */
+export interface PreparedLeagueApplication {
+  form: LeagueApplicationForm;
+  answers: LeagueApplicationAnswers;
+}
+
+/** What a team's own players may see. */
+export interface LeagueApplicationView {
+  teamId: string;
+  formId: string;
+  answers: LeagueApplicationAnswers;
+  submittedAt: string;
+  updatedAt: string;
+  reviewStatus: ApplicationReviewStatus;
+}
+
+/** What reviewers see: the team's view plus the review. */
+export interface LeagueApplicationReviewView extends LeagueApplicationView {
+  submittedByPlayerId: string;
+  vesaAffinityScore: number | null;
+  reviewNotes: string | null;
+  reviewedByPlayerId: string | null;
+  reviewedAt: string | null;
+}
+
+export interface LeagueApplicationReview {
+  reviewStatus: ApplicationReviewStatus;
+  vesaAffinityScore: number | null;
+  reviewNotes: string | null;
+}
+
+export class LeagueApplicationValidationError extends Error {
+  constructor(public readonly problems: string[]) {
+    super(`Invalid league application: ${problems.join("; ")}`);
+    this.name = "LeagueApplicationValidationError";
+  }
+}
+
+const KEY_PATTERN = /^[a-z][A-Za-z0-9_]*$/;
+const MAX_TEXT_LENGTH = 5000;
+
+/** Whether a question is shown, given the answers so far. */
+export function isQuestionVisible(
+  question: ApplicationQuestionInput,
+  answers: LeagueApplicationAnswers,
+): boolean {
+  const condition = question.showIf;
+  if (!condition) {
+    return true;
+  }
+  const answer = answers[condition.questionKey];
+  const picked = Array.isArray(answer) ? answer : answer ? [answer] : [];
+  return picked.some((value) => condition.anyOf.includes(value));
+}
+
+/**
+ * Checks a form's questions before they're saved. Returns the list of
+ * problems; empty means the form is valid.
+ */
+export function findQuestionProblems(
+  questions: ApplicationQuestionInput[],
+): string[] {
+  const problems: string[] = [];
+  const seen = new Map<string, ApplicationQuestionInput>();
+
+  questions.forEach((question, index) => {
+    const name = `Question ${index + 1} (${question.key || "no key"})`;
+    if (!KEY_PATTERN.test(question.key)) {
+      problems.push(
+        `${name}: key must start with a lowercase letter and use only letters, digits and _`,
+      );
+    } else if (seen.has(question.key)) {
+      problems.push(`${name}: key is used twice`);
+    }
+    if (!question.label?.trim()) {
+      problems.push(`${name}: label is empty`);
+    }
+    if (question.section !== "team" && question.section !== "rules") {
+      problems.push(`${name}: unknown section`);
+    }
+
+    if (question.type === "text") {
+      const max = question.maxLength;
+      if (!Number.isInteger(max) || max! < 1 || max! > MAX_TEXT_LENGTH) {
+        problems.push(
+          `${name}: text questions need a max length from 1 to ${MAX_TEXT_LENGTH}`,
+        );
+      }
+    } else if (question.type === "choice" || question.type === "multi") {
+      const options = question.options ?? [];
+      const values = options.map((option) => option.value);
+      if (options.length < 2) {
+        problems.push(`${name}: needs at least two options`);
+      }
+      if (new Set(values).size !== values.length) {
+        problems.push(`${name}: two options share a value`);
+      }
+      if (options.some((o) => !o.value?.trim() || !o.label?.trim())) {
+        problems.push(`${name}: every option needs a value and a label`);
+      }
+    } else {
+      problems.push(`${name}: unknown type`);
+    }
+
+    if (question.showIf) {
+      const parent = seen.get(question.showIf.questionKey);
+      if (!parent) {
+        problems.push(
+          `${name}: shows only after "${question.showIf.questionKey}", which must be an earlier question`,
+        );
+      } else if (parent.type === "text") {
+        problems.push(`${name}: can only depend on a choice question`);
+      } else {
+        const values = (parent.options ?? []).map((option) => option.value);
+        if (
+          question.showIf.anyOf.length === 0 ||
+          question.showIf.anyOf.some((value) => !values.includes(value))
+        ) {
+          problems.push(
+            `${name}: condition must name options of "${parent.key}"`,
+          );
+        }
+      }
+    }
+
+    if (KEY_PATTERN.test(question.key) && !seen.has(question.key)) {
+      seen.set(question.key, question);
+    }
+  });
+
+  return problems;
+}
+
+/**
+ * Checks untrusted answers against a form's questions and returns a clean
+ * copy: trimmed text, known option values only, unknown keys and answers to
+ * hidden questions dropped. Throws LeagueApplicationValidationError listing
+ * every problem.
+ */
+export function validateLeagueApplication(
+  questions: ApplicationQuestionInput[],
+  input: unknown,
+): LeagueApplicationAnswers {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new LeagueApplicationValidationError(["answers must be an object"]);
+  }
+  const raw = input as Record<string, unknown>;
+  const clean: LeagueApplicationAnswers = {};
+  const problems: string[] = [];
+
+  // A question only depends on earlier ones (findQuestionProblems), so one
+  // pass in order sees every condition's answer already cleaned.
+  for (const question of questions) {
+    if (!isQuestionVisible(question, clean)) {
+      continue;
+    }
+    const value = raw[question.key];
+
+    if (question.type === "text") {
+      if (value !== undefined && typeof value !== "string") {
+        problems.push(`${question.key} must be text`);
+        continue;
+      }
+      const text = (value ?? "").trim();
+      const max = question.maxLength ?? MAX_TEXT_LENGTH;
+      if (text.length > max) {
+        problems.push(`${question.key} is longer than ${max} characters`);
+      } else if (text) {
+        clean[question.key] = text;
+      } else if (question.required) {
+        problems.push(`${question.key} is required`);
+      }
+      continue;
+    }
+
+    const allowed = (question.options ?? []).map((option) => option.value);
+    if (question.type === "choice") {
+      if (value === undefined || value === "") {
+        if (question.required) problems.push(`${question.key} is required`);
+      } else if (typeof value !== "string" || !allowed.includes(value)) {
+        problems.push(`${question.key} has an unknown option`);
+      } else {
+        clean[question.key] = value;
+      }
+      continue;
+    }
+
+    if (value === undefined || (Array.isArray(value) && value.length === 0)) {
+      if (question.required) problems.push(`${question.key} is required`);
+    } else if (
+      !Array.isArray(value) ||
+      value.some((v) => typeof v !== "string" || !allowed.includes(v))
+    ) {
+      problems.push(`${question.key} has an unknown option`);
+    } else {
+      // Keep the options' own order and drop duplicates.
+      clean[question.key] = allowed.filter((option) => value.includes(option));
+    }
+  }
+
+  if (problems.length > 0) {
+    throw new LeagueApplicationValidationError(problems);
+  }
+  return clean;
+}
+
+/**
+ * One Sheets cell per question, in the form's order, with option labels
+ * instead of values. Hidden or unanswered questions get an empty cell so the
+ * columns stay aligned. The text is as typed: LeagueSheetRepository makes it
+ * formula-safe with sheetText.
+ */
+export function leagueApplicationSheetCells(
+  questions: ApplicationQuestionInput[],
+  answers: LeagueApplicationAnswers,
+): string[] {
+  return questions.map((question) => {
+    const answer = answers[question.key];
+    if (answer === undefined) {
+      return "";
+    }
+    if (question.type === "text") {
+      return answer as string;
+    }
+    const labelFor = (value: string) =>
+      question.options?.find((option) => option.value === value)?.label ??
+      value;
+    return Array.isArray(answer)
+      ? answer.map(labelFor).join("; ")
+      : labelFor(answer);
+  });
+}

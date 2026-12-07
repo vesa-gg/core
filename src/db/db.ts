@@ -429,7 +429,10 @@ export abstract class DB {
     rosterChangeSheet: GoogleSheetConfig;
     rosterSheet: GoogleSheetConfig | null;
     signupPrioEndDate: string;
+    signupEndDate: string;
     startDate: string;
+    /** The season's league application form, if it has one. */
+    applicationFormId: string | null;
   } | null> {
     const dbData = await this.get(
       DbTable.leagueSeasons,
@@ -451,7 +454,9 @@ export abstract class DB {
       [
         "id",
         "signup_prio_end_date",
+        "signup_end_date",
         "start_date",
+        "application_form_id",
         { signup_sheet: ["sheet_id", "tab_name", "range_start"] },
         { sub_sheet: ["sheet_id", "tab_name", "range_start"] },
         { roster_change_sheet: ["sheet_id", "tab_name", "range_start"] },
@@ -464,7 +469,9 @@ export abstract class DB {
       return {
         id: row.id as string,
         signupPrioEndDate: row.signup_prio_end_date as string,
+        signupEndDate: row.signup_end_date as string,
         startDate: row.start_date as string,
+        applicationFormId: (row.application_form_id as string | null) ?? null,
         signupSheet: {
           spreadsheetId: row.signup_sheet.sheet_id as string,
           tabName: row.signup_sheet.tab_name as string,
@@ -813,6 +820,7 @@ export abstract class DB {
         apex_rank: p.apexRank,
         platform: p.platform,
         prev_season_division: p.prevSeasonDivision,
+        prev_season_team_name: p.prevSeasonTeamName ?? null,
         elo: p.elo,
       })),
     );

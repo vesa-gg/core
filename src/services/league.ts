@@ -4,6 +4,7 @@ import {
   SheetsPlayer,
   VesaDivision,
 } from "../models/league-models";
+import { PreparedLeagueApplication } from "../models/league-application";
 import {
   LeagueDataRepository,
   SignupResult,
@@ -66,6 +67,9 @@ export class LeagueService {
     player3: SheetsPlayer,
     additionalComments: string,
     signedUpBy: DiscordUserRef,
+    // From the website: the team's application, checked with
+    // LeagueApplicationService.prepareSignupApplication.
+    application?: PreparedLeagueApplication,
   ): Promise<LeagueSignupResult | null> {
     if (
       ![player1, player2, player3].some(
@@ -88,6 +92,10 @@ export class LeagueService {
       player2: resolved2,
       player3: resolved3,
       additionalComments,
+      ...(application && {
+        application,
+        submittedByDiscordId: signedUpBy.id,
+      }),
     });
     if (!result || result.rowNumber === null) {
       return null;

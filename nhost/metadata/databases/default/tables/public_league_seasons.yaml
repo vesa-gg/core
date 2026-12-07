@@ -2,6 +2,9 @@ table:
   name: league_seasons
   schema: public
 object_relationships:
+  - name: application_form
+    using:
+      foreign_key_constraint_on: application_form_id
   - name: roster_change_sheet
     using:
       foreign_key_constraint_on: roster_change_sheet_id

@@ -1,4 +1,5 @@
 import { SheetsClient } from "../google/sheets-client";
+import { leagueApplicationSheetCells } from "../models/league-application";
 import { SheetHelper } from "../utility/sheet-helper";
 import { DB } from "../db/db";
 import {
@@ -74,6 +75,12 @@ export class LeagueSheetRepository implements LeagueDataRepository {
         ...this.convertSheetsPlayer(player2),
         ...this.convertSheetsPlayer(player3),
         sheetText(additionalComments),
+        ...(data.application
+          ? leagueApplicationSheetCells(
+              data.application.form.questions,
+              data.application.answers,
+            ).map(sheetText)
+          : []),
       ],
     ];
 
@@ -233,6 +240,7 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       player.discordId,
       sheetText(player.overstatLink ?? "No overstat"),
       VesaDivision[player.previous_season_vesa_division],
+      sheetText(player.previous_season_team_name?.trim() ?? ""),
       PlayerRank[player.rank],
       Platform[player.platform],
       player.elo ?? "No elo on record",

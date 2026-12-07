@@ -18,6 +18,7 @@ export const PERMISSIONS = [
   // Not checked by any code yet.
   "lobby_host",
   "moderator",
+  "league_application_reviewer",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
