@@ -49,7 +49,7 @@ describe("LeagueApplicationService", () => {
       reviewedByPlayerId: null,
       reviewedAt: null,
       seasonId: "season-uuid",
-      seasonSignupEndDate: "2026-12-20T00:00:00Z",
+      signupEndDate: "2026-12-20T00:00:00Z",
       teamName: "Night Owls",
       playerDiscordIds: ["d1", "d2", "d3"],
       ...overrides,
@@ -104,14 +104,32 @@ describe("LeagueApplicationService", () => {
 
       expect(view).toEqual({
         teamId: "team-uuid",
+        teamName: "Night Owls",
         formId: "form-uuid",
         answers: validAnswers(),
         submittedAt: "2026-12-01T00:00:00Z",
         updatedAt: "2026-12-01T00:00:00Z",
         reviewStatus: "pending",
+        signupEndDate: "2026-12-20T00:00:00Z",
       });
       expect(view).not.toHaveProperty("vesaAffinityScore");
       expect(view).not.toHaveProperty("reviewNotes");
+    });
+
+    it("lists a player's applications with their forms, without the review", async () => {
+      const listSpy = jest
+        .spyOn(repo, "listPlayerApplications")
+        .mockResolvedValue([stored(), stored({ teamId: "older-team" })]);
+
+      const result = await service.listOwnApplications(player);
+
+      expect(listSpy).toHaveBeenCalledWith("d1");
+      expect(result.map((r) => r.application.teamId)).toEqual([
+        "team-uuid",
+        "older-team",
+      ]);
+      expect(result[0].form.id).toBe("form-uuid");
+      expect(result[0].application).not.toHaveProperty("reviewNotes");
     });
 
     it("hides it from anyone not on the team", async () => {

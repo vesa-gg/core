@@ -13,8 +13,6 @@ import {
 /** An application plus what the edit rules need to know about its team and season. */
 export interface StoredLeagueApplication extends LeagueApplicationReviewView {
   seasonId: string;
-  seasonSignupEndDate: string;
-  teamName: string;
   /** Discord IDs of the team's three players. */
   playerDiscordIds: string[];
 }
@@ -239,6 +237,29 @@ export class LeagueApplicationRepository {
     return result.league_team_applications.map(toStoredApplication);
   }
 
+  /** Every application a player is on, newest first. */
+  async listPlayerApplications(
+    discordId: string,
+  ): Promise<StoredLeagueApplication[]> {
+    const result = (await this.db.customQuery(`
+      query ListPlayerLeagueApplications {
+        league_team_applications(
+          where: {
+            league_team: {
+              league_team_players: {
+                player: { discord_id: { _eq: ${gqlLiteral(discordId)} } }
+              }
+            }
+          }
+          order_by: { submitted_at: desc }
+        ) {
+          ${APPLICATION_FIELDS}
+        }
+      }
+    `)) as unknown as { league_team_applications: ApplicationRow[] };
+    return result.league_team_applications.map(toStoredApplication);
+  }
+
   /**
    * Replaces the answers while the application is still pending. Returns
    * false when nothing was updated (it was reviewed in the meantime).
@@ -349,7 +370,7 @@ function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
     reviewedByPlayerId: row.reviewed_by_player_id,
     reviewedAt: row.reviewed_at,
     seasonId: row.league_team.season_id,
-    seasonSignupEndDate: row.league_team.league_season.signup_end_date,
+    signupEndDate: row.league_team.league_season.signup_end_date,
     teamName: row.league_team.team_name,
     playerDiscordIds: row.league_team.league_team_players.map(
       (p) => p.player.discord_id,

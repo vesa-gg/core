@@ -86,6 +86,26 @@ export class LeagueApplicationService {
     };
   }
 
+  /**
+   * Every application the actor is one of the three players on, newest
+   * first, each with the form it answered.
+   */
+  async listOwnApplications(
+    actor: DiscordUserRef,
+  ): Promise<
+    { application: LeagueApplicationView; form: LeagueApplicationForm }[]
+  > {
+    const applications = await this.repository.listPlayerApplications(actor.id);
+    const forms = new Map<string, LeagueApplicationForm>();
+    for (const formId of new Set(applications.map((a) => a.formId))) {
+      forms.set(formId, await this.requireForm(formId));
+    }
+    return applications.map((application) => ({
+      application: toTeamView(application),
+      form: forms.get(application.formId)!,
+    }));
+  }
+
   /** A team's own application, for one of its three players. */
   async getTeamApplication(
     actor: DiscordUserRef,
@@ -102,7 +122,7 @@ export class LeagueApplicationService {
     now: Date = new Date(),
   ): Promise<LeagueApplicationView> {
     const application = await this.requireTeamApplication(actor, teamId);
-    if (now > new Date(application.seasonSignupEndDate)) {
+    if (now > new Date(application.signupEndDate)) {
       throw new LeagueApplicationStateError(
         "Signups for this season have closed, so the application can't be edited",
       );
@@ -264,11 +284,13 @@ function toTeamView(
 ): LeagueApplicationView {
   return {
     teamId: application.teamId,
+    teamName: application.teamName,
     formId: application.formId,
     answers: application.answers,
     submittedAt: application.submittedAt,
     updatedAt: application.updatedAt,
     reviewStatus: application.reviewStatus,
+    signupEndDate: application.signupEndDate,
   };
 }
 

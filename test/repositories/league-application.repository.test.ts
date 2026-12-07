@@ -176,9 +176,17 @@ describe("LeagueApplicationRepository", () => {
       teamId: "team-uuid",
       vesaAffinityScore: 7.5,
       teamName: "Night Owls",
-      seasonSignupEndDate: "2026-12-20T00:00:00Z",
+      signupEndDate: "2026-12-20T00:00:00Z",
       playerDiscordIds: ["d1", "d2", "d3"],
     });
+  });
+
+  it("finds a player's applications by Discord ID", async () => {
+    customQuerySpy.mockResolvedValue({ league_team_applications: [] });
+    await repo.listPlayerApplications('d1"');
+
+    expect(lastQuery()).toContain('discord_id: { _eq: "d1\\"" }');
+    expect(lastQuery()).toContain("order_by: { submitted_at: desc }");
   });
 
   it("writes a review", async () => {

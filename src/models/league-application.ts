@@ -71,11 +71,14 @@ export interface PreparedLeagueApplication {
 /** What a team's own players may see. */
 export interface LeagueApplicationView {
   teamId: string;
+  teamName: string;
   formId: string;
   answers: LeagueApplicationAnswers;
   submittedAt: string;
   updatedAt: string;
   reviewStatus: ApplicationReviewStatus;
+  /** Edits are allowed until then, while the review status is pending. */
+  signupEndDate: string;
 }
 
 /** What reviewers see: the team's view plus the review. */
