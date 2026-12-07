@@ -6,7 +6,7 @@ import { Scrim, ScrimSignup } from "../models/Scrims";
 import { PrioService } from "./prio";
 import { AuthService } from "./auth";
 import { ScrimNotifier, AlertSink } from "../types/notifications";
-import { BanService } from "./ban";
+import { BannedPlayerSignup, BanService } from "./ban";
 import { ScrimService } from "./scrim-service";
 import { StaticValueService } from "./static-values";
 import { OVERSTAT_LINK_CHANNEL_URL } from "../utility/utility";
@@ -90,6 +90,45 @@ export class SignupService {
     scrimSignups.push(scrimSignup);
     this.updateScrimSignupCount(scrim);
     return scrimSignup;
+  }
+
+  /**
+   * Bans are checked at signup and sub time, so a team that signed up before
+   * a ban was issued keeps the banned player. Called when a ban is added, this
+   * removes every signup for an active scrim inside the ban window that has a
+   * banned player on its roster. One failed removal doesn't stop the rest.
+   */
+  async removeSignupsWithBannedPlayers(
+    bannedUsers: DiscordUserRef[],
+    startDate: Date,
+    endDate: Date,
+  ): Promise<{
+    removed: BannedPlayerSignup[];
+    failed: { signup: BannedPlayerSignup; error: string }[];
+  }> {
+    const affected = await this.banService.findSignupsWithBannedPlayers(
+      bannedUsers,
+      startDate,
+      endDate,
+    );
+    const removed: BannedPlayerSignup[] = [];
+    const failed: { signup: BannedPlayerSignup; error: string }[] = [];
+    for (const signup of affected) {
+      try {
+        await this.db.removeScrimSignup(signup.teamName, signup.scrimId);
+        removed.push(signup);
+      } catch (e) {
+        failed.push({ signup, error: String(e) });
+      }
+    }
+    const channels = new Set(removed.map((signup) => signup.discordChannel));
+    for (const channel of channels) {
+      const scrim = await this.scrimService.getScrim(channel);
+      if (scrim) {
+        await this.updateScrimSignupCount(scrim);
+      }
+    }
+    return { removed, failed };
   }
 
   private async checkForMissingOverstat(players: Player[], roleIds: string[]) {
