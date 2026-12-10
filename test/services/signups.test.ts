@@ -627,4 +627,117 @@ describe("Signups", () => {
       );
     });
   });
+  describe("removeSignupsWithBannedPlayers()", () => {
+    const startDate = new Date("2026-12-07T15:00:00-05:00");
+    const endDate = new Date("2026-12-10T23:59:59-05:00");
+    const affectedSignup = (scrimId: string, teamName: string) => ({
+      scrimId,
+      discordChannel: correctDiscordChannelId,
+      scrimDate: new Date("2026-12-08T01:00:00Z"),
+      teamName,
+      bannedPlayers: [zboy],
+    });
+
+    it("Should remove each affected signup and update the signup count once per scrim", async () => {
+      const findSpy = jest
+        .spyOn(mockBanService, "findSignupsWithBannedPlayers")
+        .mockResolvedValue([
+          affectedSignup(correctScrimId, "Team A"),
+          affectedSignup(correctScrimId, "Team B"),
+        ]);
+      const removeSpy = jest
+        .spyOn(dbMock, "removeScrimSignup")
+        .mockResolvedValue("removed");
+      jest.spyOn(dbMock, "getScrimSignupsWithPlayers").mockResolvedValue([]);
+
+      const result = await signups.removeSignupsWithBannedPlayers(
+        [zboy],
+        startDate,
+        endDate,
+      );
+
+      expect(findSpy).toHaveBeenCalledWith([zboy], startDate, endDate);
+      expect(removeSpy.mock.calls).toEqual([
+        ["Team A", correctScrimId],
+        ["Team B", correctScrimId],
+      ]);
+      expect(result.removed.map((s) => s.teamName)).toEqual([
+        "Team A",
+        "Team B",
+      ]);
+      expect(result.failed).toEqual([]);
+      expect(
+        scrimNotifierMock.updateSignupPostDescription,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it("Should keep going and report a signup it could not remove", async () => {
+      jest
+        .spyOn(mockBanService, "findSignupsWithBannedPlayers")
+        .mockResolvedValue([
+          affectedSignup(correctScrimId, "Team A"),
+          affectedSignup(correctScrimId, "Team B"),
+        ]);
+      jest
+        .spyOn(dbMock, "removeScrimSignup")
+        .mockRejectedValueOnce(new Error("db down"))
+        .mockResolvedValueOnce("removed");
+      jest.spyOn(dbMock, "getScrimSignupsWithPlayers").mockResolvedValue([]);
+
+      const result = await signups.removeSignupsWithBannedPlayers(
+        [zboy],
+        startDate,
+        endDate,
+      );
+
+      expect(result.removed.map((s) => s.teamName)).toEqual(["Team B"]);
+      expect(result.failed).toEqual([
+        {
+          signup: affectedSignup(correctScrimId, "Team A"),
+          error: "Error: db down",
+        },
+      ]);
+    });
+
+    it("Should still report removed signups when the signup count update fails", async () => {
+      jest
+        .spyOn(mockBanService, "findSignupsWithBannedPlayers")
+        .mockResolvedValue([affectedSignup(correctScrimId, "Team A")]);
+      jest.spyOn(dbMock, "removeScrimSignup").mockResolvedValue("removed");
+      jest
+        .spyOn(scrimServiceMock, "getScrim")
+        .mockRejectedValue(new Error("cache down"));
+
+      const result = await signups.removeSignupsWithBannedPlayers(
+        [zboy],
+        startDate,
+        endDate,
+      );
+
+      expect(result.removed.map((s) => s.teamName)).toEqual(["Team A"]);
+      expect(result.failed).toEqual([]);
+      expect(alertServiceMock.warn).toHaveBeenCalledWith(
+        expect.stringContaining("cache down"),
+      );
+    });
+
+    it("Should do nothing when no signups have a banned player", async () => {
+      jest
+        .spyOn(mockBanService, "findSignupsWithBannedPlayers")
+        .mockResolvedValue([]);
+      const removeSpy = jest.spyOn(dbMock, "removeScrimSignup");
+
+      const result = await signups.removeSignupsWithBannedPlayers(
+        [zboy],
+        startDate,
+        endDate,
+      );
+
+      expect(removeSpy).not.toHaveBeenCalled();
+      expect(result).toEqual({ removed: [], failed: [] });
+      expect(
+        scrimNotifierMock.updateSignupPostDescription,
+      ).not.toHaveBeenCalled();
+    });
+  });
 });
