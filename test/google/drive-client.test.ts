@@ -1,5 +1,4 @@
-import { OAuthUserTokenProvider } from "../../src/google/auth";
-import { GoogleDriveClient } from "../../src/google/drive-client";
+import { DRIVE_SCOPE, GoogleDriveClient } from "../../src/google/drive-client";
 
 type FetchCall = { url: string; init: RequestInit };
 
@@ -7,62 +6,64 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
 }
 
-describe("OAuthUserTokenProvider", () => {
-  let calls: FetchCall[];
-  let responses: Response[];
-  const fetchMock = (async (
-    input: string | URL | Request,
-    init?: RequestInit,
-  ) => {
-    calls.push({ url: String(input), init: init ?? {} });
-    return responses.shift()!;
-  }) as typeof fetch;
-
-  const creds = {
-    clientId: "client-id",
-    clientSecret: "client-secret",
-    refreshToken: "refresh-token",
-  };
-
-  beforeEach(() => {
-    calls = [];
-    responses = [];
-  });
-
-  it("exchanges the refresh token and caches the access token", async () => {
-    const tokens = new OAuthUserTokenProvider(creds, fetchMock);
-    responses.push(
-      jsonResponse({ access_token: "user-tok", expires_in: 3599 }),
+describe("GoogleDriveClient.fromServiceAccount", () => {
+  it("authenticates as the service account with the Drive scope", async () => {
+    const pair = await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
     );
+    const pkcs8 = await crypto.subtle.exportKey("pkcs8", pair.privateKey);
+    const privateKey = `-----BEGIN PRIVATE KEY-----
+${btoa(String.fromCharCode(...new Uint8Array(pkcs8)))}
+-----END PRIVATE KEY-----
+`;
 
-    expect(await tokens.getAccessToken()).toBe("user-tok");
-    expect(await tokens.getAccessToken()).toBe("user-tok");
+    const calls: FetchCall[] = [];
+    const responses = [
+      jsonResponse({ access_token: "tok", expires_in: 3600 }),
+      jsonResponse({ id: "f", name: "n", mimeType: "x" }),
+    ];
+    const fetchMock = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return responses.shift()!;
+    }) as typeof fetch;
 
-    expect(calls).toHaveLength(1);
+    const drive = GoogleDriveClient.fromServiceAccount(
+      {
+        client_email: "svc@project.iam.gserviceaccount.com",
+        private_key: privateKey,
+      },
+      fetchMock,
+    );
+    await drive.getFile("f");
+
     expect(calls[0].url).toBe("https://oauth2.googleapis.com/token");
-    expect(
-      Object.fromEntries(new URLSearchParams(String(calls[0].init.body))),
-    ).toEqual({
-      grant_type: "refresh_token",
-      client_id: "client-id",
-      client_secret: "client-secret",
-      refresh_token: "refresh-token",
-    });
-  });
-
-  it("rejects incomplete credentials", () => {
-    expect(
-      () =>
-        new OAuthUserTokenProvider({ ...creds, refreshToken: "" }, fetchMock),
-    ).toThrow("clientId, clientSecret and refreshToken");
-  });
-
-  it("surfaces a revoked refresh token clearly", async () => {
-    const tokens = new OAuthUserTokenProvider(async () => creds, fetchMock);
-    responses.push(jsonResponse({ error: "invalid_grant" }, 400));
-    await expect(tokens.getAccessToken()).rejects.toThrow(
-      /Google token exchange failed \(400\).*invalid_grant/,
+    const assertion = new URLSearchParams(String(calls[0].init.body)).get(
+      "assertion",
+    )!;
+    const claimsPart = assertion
+      .split(".")[1]
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+    const claims = JSON.parse(
+      atob(claimsPart + "=".repeat((4 - (claimsPart.length % 4)) % 4)),
     );
+    expect(claims).toMatchObject({
+      iss: "svc@project.iam.gserviceaccount.com",
+      scope: DRIVE_SCOPE,
+    });
+    expect(calls[1].init.headers).toMatchObject({
+      Authorization: "Bearer tok",
+    });
   });
 });
 
@@ -124,6 +125,9 @@ describe("GoogleDriveClient", () => {
     expect(first.searchParams.get("q")).toBe(
       "'it\\'s' in parents and trashed = false",
     );
+    expect(first.searchParams.get("corpora")).toBe("allDrives");
+    expect(first.searchParams.get("supportsAllDrives")).toBe("true");
+    expect(first.searchParams.get("includeItemsFromAllDrives")).toBe("true");
     expect(first.searchParams.get("pageToken")).toBeNull();
     expect(new URL(calls[1].url).searchParams.get("pageToken")).toBe("p2");
   });

@@ -2,13 +2,10 @@
  * Google OAuth2 access tokens, built on `fetch` and Web Crypto only so it runs
  * in Node and in Cloudflare Workers.
  *
- * Two ways to authenticate:
- * - `ServiceAccountTokenProvider`: a service account signs its own JWT. Used
- *   for reading and writing sheet rows.
- * - `OAuthUserTokenProvider`: acts as a real Google account through a
- *   long-lived refresh token from a one-time consent. Needed to create files
- *   (copying season templates), because Google no longer lets service
- *   accounts own new files in a personal Drive.
+ * Everything authenticates as the service account (`ServiceAccountTokenProvider`
+ * signs its own JWT): sheet rows and season template copies alike. Copies work
+ * because the league files live in a Shared Drive the service account is a
+ * member of; a service account can't own new files in a personal Drive.
  */
 
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -25,13 +22,6 @@ export interface AccessTokenProvider {
 export interface ServiceAccountCredentials {
   client_email: string;
   private_key: string;
-}
-
-/** An OAuth client plus a refresh token granted by one Google account. */
-export interface OAuthUserCredentials {
-  clientId: string;
-  clientSecret: string;
-  refreshToken: string;
 }
 
 /**
@@ -183,38 +173,6 @@ export class ServiceAccountTokenProvider extends CachingTokenProvider<ServiceAcc
         });
     }
     return this.cryptoKey;
-  }
-}
-
-export class OAuthUserTokenProvider extends CachingTokenProvider<OAuthUserCredentials> {
-  constructor(
-    source: CredentialsSource<OAuthUserCredentials>,
-    fetchImpl: FetchImpl = defaultFetch,
-  ) {
-    super(source, fetchImpl);
-  }
-
-  protected validate(credentials: OAuthUserCredentials): void {
-    if (
-      !credentials?.clientId ||
-      !credentials?.clientSecret ||
-      !credentials?.refreshToken
-    ) {
-      throw new Error(
-        "Google OAuth credentials must include clientId, clientSecret and refreshToken",
-      );
-    }
-  }
-
-  protected requestToken(credentials: OAuthUserCredentials) {
-    return this.postTokenRequest(
-      new URLSearchParams({
-        grant_type: "refresh_token",
-        client_id: credentials.clientId,
-        client_secret: credentials.clientSecret,
-        refresh_token: credentials.refreshToken,
-      }).toString(),
-    );
   }
 }
 

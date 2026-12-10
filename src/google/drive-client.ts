@@ -1,12 +1,17 @@
 /**
  * Minimal Google Drive v3 client on `fetch` (see ./auth.ts for tokens).
  *
- * Used to copy league season templates. Copies must be made as a real
- * Google account (an `OAuthUserTokenProvider`): Google rejects new files
- * owned by a service account in a personal Drive ("Service Accounts do not
- * have storage quota").
+ * Used to copy league season templates, as the service account. The league
+ * files must be in a Shared Drive with the service account as a member
+ * (Content manager): Google rejects new files owned by a service account in a
+ * personal Drive ("Service Accounts do not have storage quota").
  */
-import { AccessTokenProvider, googleApiRequest } from "./auth";
+import {
+  AccessTokenProvider,
+  googleApiRequest,
+  ServiceAccountCredentialsSource,
+  ServiceAccountTokenProvider,
+} from "./auth";
 
 /** Full Drive scope: copying files the app didn't create needs it. */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
@@ -31,6 +36,24 @@ export interface DriveClient {
 }
 
 export class GoogleDriveClient implements DriveClient {
+  /**
+   * Drive client acting as the service account, e.g. with the same key JSON
+   * as `GoogleSheetsClient`.
+   */
+  static fromServiceAccount(
+    credentialsSource: ServiceAccountCredentialsSource,
+    fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+  ): GoogleDriveClient {
+    return new GoogleDriveClient(
+      new ServiceAccountTokenProvider(
+        credentialsSource,
+        [DRIVE_SCOPE],
+        fetchImpl,
+      ),
+      fetchImpl,
+    );
+  }
+
   constructor(
     private tokens: AccessTokenProvider,
     private fetchImpl: typeof fetch = (input, init) => fetch(input, init),
@@ -54,6 +77,9 @@ export class GoogleDriveClient implements DriveClient {
         pageSize: "100",
         supportsAllDrives: "true",
         includeItemsFromAllDrives: "true",
+        // The default corpus ("user") leaves out Shared Drive files the
+        // service account only reaches through drive membership.
+        corpora: "allDrives",
       });
       if (pageToken) params.set("pageToken", pageToken);
       const page = await this.request<{

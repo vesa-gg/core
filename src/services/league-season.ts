@@ -98,10 +98,11 @@ export class SeasonSetupError extends Error {}
 
 export class LeagueSeasonService {
   /**
-   * @param drive acting as a real Google account (OAuthUserTokenProvider),
-   *   since service accounts can't own new files in a personal Drive
-   * @param sheets the service account the bot and website write rows with;
-   *   used to check it can read the templates (and so the copies)
+   * @param drive the service account (`GoogleDriveClient.fromServiceAccount`);
+   *   the template folder and destination must be in a Shared Drive it's a
+   *   member of
+   * @param sheets the same service account, which writes the rows; used to
+   *   check it can read the templates (and so the copies)
    */
   constructor(
     private db: DB,
@@ -295,7 +296,7 @@ export class LeagueSeasonService {
         tabs = await this.sheets.getSheetTitles(templates[key].id);
       } catch (err) {
         throw new SeasonSetupError(
-          `The bot's service account can't open "${templates[key].name}". Share the league folder with it as an Editor. (${(err as Error).message})`,
+          `The service account can't open "${templates[key].name}". Add it to the league Shared Drive as a Content manager. (${(err as Error).message})`,
         );
       }
       const missing = spec.requiredTabs.filter((tab) => !tabs.includes(tab));

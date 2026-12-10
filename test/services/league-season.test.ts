@@ -264,7 +264,9 @@ describe("LeagueSeasonService", () => {
       );
       await expect(
         service.createSeason({ name: "S16", ...S16_DATES }),
-      ).rejects.toThrow(/service account can't open .*Share the league folder/);
+      ).rejects.toThrow(
+        /service account can't open .*Add it to the league Shared Drive/,
+      );
       expect(drive.copyFile).not.toHaveBeenCalled();
     });
 
