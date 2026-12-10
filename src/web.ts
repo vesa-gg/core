@@ -32,10 +32,12 @@ export * from "./services/auth";
 export * from "./services/ban";
 export * from "./services/elo";
 export * from "./services/league";
+export * from "./services/mmr-data";
 export * from "./services/overstat";
 export * from "./services/prio";
 export * from "./services/rosters";
 export * from "./services/scrim-service";
+export * from "./services/scrim-seeding";
 export * from "./services/signups";
 export * from "./services/static-values";
 

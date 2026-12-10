@@ -39,16 +39,6 @@ export interface SeededTeam {
   playerRatings: (number | undefined)[];
 }
 
-export interface LobbySeeding {
-  /** Teams per lobby. */
-  lobbySize: number;
-  /** The main list seeded into lobbies, or null with fewer than two full lobbies. */
-  seeded: SeededTeam[] | null;
-  /** Teams playing, in prio-then-signup order. */
-  mainList: ScrimSignup[];
-  waitList: ScrimSignup[];
-}
-
 export interface MmrSeededTeam {
   team: ScrimSignup;
   /** Which lobby the team is seeded into, counted from 1. */
@@ -59,6 +49,80 @@ export interface MmrSeededTeam {
   teamMmr: number;
   /** Each player's MMR, in roster order; undefined when unknown. */
   playerMmrs: (number | undefined)[];
+}
+
+/**
+ * Orders signups by prio, then signup time, and cuts the main list at a
+ * multiple of the lobby size (at least one lobby). The rest is the wait list.
+ */
+export function splitSignups(
+  teams: ScrimSignup[],
+  lobbySize: number,
+): { mainList: ScrimSignup[]; waitList: ScrimSignup[] } {
+  const waitlistCutoff =
+    lobbySize * Math.floor(teams.length / lobbySize) || lobbySize;
+  const sortedTeams = [...teams].sort((teamA, teamB) => {
+    const prioResult = (teamB.prio?.amount ?? 0) - (teamA.prio?.amount ?? 0);
+    if (prioResult !== 0) {
+      return prioResult;
+    }
+    return teamA.date.valueOf() - teamB.date.valueOf();
+  });
+  return {
+    mainList: sortedTeams.splice(0, waitlistCutoff),
+    waitList: sortedTeams,
+  };
+}
+
+/**
+ * Seeds main-list teams into lobbies by team rating, strongest first. A
+ * team's rating is the average of its players' known ratings. Teams with a
+ * missing rating go first so admins place them by hand. Returns null when
+ * there are fewer than two full lobbies, since there's nothing to split.
+ *
+ * Works with any per-player rating keyed by Overstat id: ELO or MMR.
+ *
+ * Known issue: one unrated player puts a whole team first, so new players'
+ * teams start in lobby 1 whatever their strength. The scrim admin screen
+ * flags these teams for admins to move.
+ */
+export function seedLobbies(
+  teams: ScrimSignup[],
+  ratings: Map<string, number>,
+  lobbySize: number,
+): SeededTeam[] | null {
+  if (teams.length < lobbySize * 2) {
+    return null;
+  }
+  return teams
+    .map((team) => {
+      const playerRatings = team.players.map((player) =>
+        player.overstatId ? ratings.get(player.overstatId) : undefined,
+      );
+      const known = playerRatings.filter(
+        (rating): rating is number => rating !== undefined,
+      );
+      return {
+        team,
+        missingRating:
+          team.players.length === 0 || known.length < playerRatings.length,
+        teamRating:
+          known.length > 0
+            ? known.reduce((sum, rating) => sum + rating, 0) / known.length
+            : 0,
+        playerRatings,
+      };
+    })
+    .sort((a, b) => {
+      if (a.missingRating !== b.missingRating) {
+        return a.missingRating ? -1 : 1;
+      }
+      return b.teamRating - a.teamRating;
+    })
+    .map((seeded, index) => ({
+      ...seeded,
+      lobby: Math.floor(index / lobbySize) + 1,
+    }));
 }
 
 export class SignupService {
@@ -298,67 +362,15 @@ export class SignupService {
     mainList: ScrimSignup[];
     waitList: ScrimSignup[];
   } {
-    const lobbySize = this.lobbySize;
-    const waitlistCutoff =
-      lobbySize * Math.floor(teams.length / lobbySize) || lobbySize;
-    const sortedTeams = [...teams].sort((teamA, teamB) => {
-      const prioResult = (teamB.prio?.amount ?? 0) - (teamA.prio?.amount ?? 0);
-      if (prioResult !== 0) {
-        return prioResult;
-      }
-      return teamA.date.valueOf() - teamB.date.valueOf();
-    });
-    return {
-      mainList: sortedTeams.splice(0, waitlistCutoff),
-      waitList: sortedTeams,
-    };
+    return splitSignups(teams, this.lobbySize);
   }
 
-  /**
-   * Seeds main-list teams into lobbies by team rating, strongest first. A
-   * team's rating is the average of its players' known ratings. Teams with a
-   * missing rating go first so admins place them by hand. Returns null when
-   * there are fewer than two full lobbies, since there's nothing to split.
-   *
-   * Works with any per-player rating keyed by Overstat id: ELO from
-   * EloService.getEloMap or MMR from MmrService.getMmrMap.
-   */
+  /** The exported seedLobbies with this service's lobby size. */
   seedLobbies(
     teams: ScrimSignup[],
     ratings: Map<string, number>,
   ): SeededTeam[] | null {
-    if (teams.length < this.lobbySize * 2) {
-      return null;
-    }
-    return teams
-      .map((team) => {
-        const playerRatings = team.players.map((player) =>
-          player.overstatId ? ratings.get(player.overstatId) : undefined,
-        );
-        const known = playerRatings.filter(
-          (rating): rating is number => rating !== undefined,
-        );
-        return {
-          team,
-          missingRating:
-            team.players.length === 0 || known.length < playerRatings.length,
-          teamRating:
-            known.length > 0
-              ? known.reduce((sum, rating) => sum + rating, 0) / known.length
-              : 0,
-          playerRatings,
-        };
-      })
-      .sort((a, b) => {
-        if (a.missingRating !== b.missingRating) {
-          return a.missingRating ? -1 : 1;
-        }
-        return b.teamRating - a.teamRating;
-      })
-      .map((seeded, index) => ({
-        ...seeded,
-        lobby: Math.floor(index / this.lobbySize) + 1,
-      }));
+    return seedLobbies(teams, ratings, this.lobbySize);
   }
 
   /**
@@ -379,35 +391,6 @@ export class SignupService {
         playerMmrs: seeded.playerRatings,
       })) ?? null
     );
-  }
-
-  /**
-   * A scrim's signups with the main list seeded into lobbies by rating, for
-   * the scrim admin screen. Prio still decides who makes the main list; the
-   * rating only decides which lobby each main-list team plays in.
-   *
-   * Requires `scrim_admin`; throws UnauthorizedError otherwise.
-   *
-   * @param ratings player rating by Overstat id, usually EloService.getEloMap
-   * @param discordIdsWithScrimPass as for getSignups
-   */
-  async getLobbySeeding(
-    actor: Actor,
-    discordChannelID: string,
-    ratings: Map<string, number>,
-    discordIdsWithScrimPass?: string[],
-  ): Promise<LobbySeeding> {
-    await this.authService.requirePermission(actor, "scrim_admin");
-    const { mainList, waitList } = await this.getSignups(
-      discordChannelID,
-      discordIdsWithScrimPass,
-    );
-    return {
-      lobbySize: this.lobbySize,
-      seeded: this.seedLobbies(mainList, ratings),
-      mainList,
-      waitList,
-    };
   }
 
   static convertDbToScrimSignup(
