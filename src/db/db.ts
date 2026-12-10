@@ -16,7 +16,7 @@ import {
   JSONValue,
   LogicalExpression,
 } from "./types";
-import { DiscordRole } from "../models/Role";
+import { isPermission, Permission, RolePermission } from "../models/Permission";
 import { ExpungedPlayerPrio } from "../models/Prio";
 import { parseScrimType, ScrimType, Scrim } from "../models/Scrims";
 
@@ -685,41 +685,94 @@ export abstract class DB {
     }));
   }
 
-  async getAdminRoles(): Promise<DiscordRole[]> {
-    const results = await this.get(DbTable.scrimAdminRoles, undefined, [
+  async getRolePermissions(): Promise<RolePermission[]> {
+    const results = await this.get(DbTable.rolePermissions, undefined, [
       "discord_role_id",
       "role_name",
+      "permission",
+      "guild_id",
     ]);
-    return results.map((role) => ({
-      discordRoleId: role.discord_role_id as string,
-      roleName: role.role_name as string,
-    }));
+    return results
+      .filter((row) => isPermission(row.permission))
+      .map((row) => ({
+        discordRoleId: row.discord_role_id as string,
+        roleName: row.role_name as string,
+        permission: row.permission as Permission,
+        guildId: (row.guild_id as string | null) ?? null,
+      }));
   }
 
-  async addAdminRoles(roles: DiscordRole[]): Promise<string[]> {
-    return this.post(
-      DbTable.scrimAdminRoles,
-      roles.map((role) => ({
-        discord_role_id: role.discordRoleId,
-        role_name: role.roleName,
-      })),
-    );
+  // Upserts on (discord_role_id, permission), so granting a role that already
+  // has the permission just refreshes its name instead of failing.
+  async addRolePermissions(rows: RolePermission[]): Promise<string[]> {
+    if (rows.length === 0) {
+      return [];
+    }
+    const objects = rows.map((row) => {
+      if (!isPermission(row.permission)) {
+        throw new Error(`Unknown permission: ${row.permission}`);
+      }
+      // permission is a Hasura enum (permissions_enum), so it goes in as a bare
+      // literal; validated above, so it can't inject anything.
+      const fields = [
+        `discord_role_id: ${gqlString(row.discordRoleId)}`,
+        `role_name: ${gqlString(row.roleName)}`,
+        `permission: ${row.permission}`,
+      ];
+      if (row.guildId) {
+        fields.push(`guild_id: ${gqlString(row.guildId)}`);
+      }
+      return `{ ${fields.join(", ")} }`;
+    });
+    const query = `
+      mutation {
+        insert_role_permissions(
+          objects: [${objects.join(", ")}]
+          on_conflict: {
+            constraint: role_permissions_discord_role_id_permission_key
+            update_columns: [role_name]
+          }
+        ) {
+          returning {
+            id
+          }
+        }
+      }
+    `;
+    const result = (await this.customQuery(query)) as {
+      insert_role_permissions: { returning: { id: string }[] };
+    };
+    return result.insert_role_permissions.returning.map((row) => row.id);
   }
 
-  async removeAdminRoles(roleIds: string[]): Promise<string[]> {
-    const deletedEntries = await this.delete(
-      DbTable.scrimAdminRoles,
-      {
-        operator: "or",
-        expressions: roleIds.map((roleId) => ({
-          fieldName: "discord_role_id",
-          comparator: "eq",
-          value: roleId,
-        })),
-      },
-      ["id"],
-    );
-    return deletedEntries.map((entry) => entry.id as string);
+  async removeRolePermissions(
+    discordRoleIds: string[],
+    permission: Permission,
+  ): Promise<string[]> {
+    if (!isPermission(permission)) {
+      throw new Error(`Unknown permission: ${permission}`);
+    }
+    if (discordRoleIds.length === 0) {
+      return [];
+    }
+    const query = `
+      mutation {
+        delete_role_permissions(
+          where: {
+            discord_role_id: { _in: [${discordRoleIds.map(gqlString).join(",")}] }
+            permission: { _eq: ${permission} }
+          }
+        ) {
+          returning {
+            id
+          }
+        }
+      }
+    `;
+    const result = (await this.customQuery(query)) as {
+      delete_role_permissions: { returning: { id: string }[] };
+    };
+    return result.delete_role_permissions.returning.map((row) => row.id);
   }
 
   async insertLeagueSignup(

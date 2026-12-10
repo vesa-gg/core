@@ -37,7 +37,11 @@ version = '0.33.0'
 mode = 'disabled'
 
 [auth.redirections]
-clientUrl = 'http://localhost:3000'
+# Where Nhost Auth sends users after sign-in when no redirectTo is given, and
+# the base of email links. allowedUrls are the other origins VESAWeb may pass as
+# redirectTo (it uses `${window.location.origin}/admin`).
+clientUrl = 'https://vesa.gg'
+allowedUrls = ['https://vesa.gg', 'https://dev.vesa.gg', 'http://localhost:4200']
 
 [auth.signUp]
 enabled = true
@@ -95,7 +99,11 @@ enabled = false
 enabled = false
 
 [auth.method.oauth.discord]
-enabled = false
+enabled = true
+clientId = '{{ secrets.DISCORD_CLIENT_ID }}'
+clientSecret = '{{ secrets.DISCORD_CLIENT_SECRET }}'
+# Scopes aren't configurable on auth 0.33.0: it always requests identify+email.
+# Newer (Go) auth versions honour `scope`; switch to ['identify'] after upgrading.
 
 [auth.method.oauth.facebook]
 enabled = false

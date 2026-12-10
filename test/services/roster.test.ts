@@ -70,9 +70,7 @@ describe("Rosters", () => {
       signupServiceMock,
       alertServiceMock,
     );
-    jest
-      .spyOn(authService, "memberIsAdmin")
-      .mockReturnValue(Promise.resolve(true));
+    jest.spyOn(authService, "can").mockReturnValue(Promise.resolve(true));
     jest
       .spyOn(banServiceMock, "teamHasBan")
       .mockResolvedValue({ hasBan: false, reason: "" });
@@ -228,9 +226,7 @@ describe("Rosters", () => {
         .spyOn(scrimServiceMock, "getScrim")
         .mockReturnValue(Promise.resolve(scrim));
 
-      jest
-        .spyOn(authService, "memberIsAdmin")
-        .mockReturnValue(Promise.resolve(false));
+      jest.spyOn(authService, "can").mockReturnValue(Promise.resolve(false));
       const causeException = async () => {
         await rosters.removeSignup(
           zboy.actor,
@@ -443,7 +439,7 @@ describe("Rosters", () => {
 
     it("Should not replace teammate because new player does not have an overstat id", async () => {
       jest
-        .spyOn(authService, "memberIsAdmin")
+        .spyOn(authService, "can")
         .mockReturnValueOnce(Promise.resolve(false));
       const scrim: Scrim = {
         id: "231478",
@@ -490,7 +486,7 @@ describe("Rosters", () => {
         .spyOn(staticValueService, "requireOverstatForSignup")
         .mockResolvedValueOnce(false);
       jest
-        .spyOn(authService, "memberIsAdmin")
+        .spyOn(authService, "can")
         .mockReturnValueOnce(Promise.resolve(false));
       const futureDate = new Date();
       futureDate.setFullYear(futureDate.getFullYear() + 1);
@@ -532,9 +528,7 @@ describe("Rosters", () => {
     });
 
     it("Should not replace teammate because new player is scrim banned", async () => {
-      jest
-        .spyOn(authService, "memberIsAdmin")
-        .mockReturnValueOnce(Promise.resolve(true));
+      jest.spyOn(authService, "can").mockReturnValueOnce(Promise.resolve(true));
       const scrim: Scrim = {
         id: "231478",
         dateTime: new Date("2024-10-14T20:10:35.706+00:00"),
@@ -586,7 +580,7 @@ describe("Rosters", () => {
 
     it("Should not replace teammate because is is past roster lock date", async () => {
       jest
-        .spyOn(authService, "memberIsAdmin")
+        .spyOn(authService, "can")
         .mockReturnValueOnce(Promise.resolve(false));
       const scrim: Scrim = {
         id: "231478",

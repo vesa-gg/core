@@ -20,6 +20,7 @@ export * from "./db/table.interfaces";
 
 // Models
 export * from "./models/Player";
+export * from "./models/Permission";
 export * from "./models/Prio";
 export * from "./models/Role";
 export * from "./models/Scrims";
