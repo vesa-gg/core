@@ -91,7 +91,42 @@ describe("League Service", () => {
       );
 
       expect(mockRepository.writeSignup).toHaveBeenCalledWith(signupData);
-      expect(result).toEqual(repoResult);
+      expect(result).toEqual({ ...repoResult, timing: "season_started" });
+    });
+
+    describe("timing", () => {
+      const signupAt = async (now: string) => {
+        jest.useFakeTimers({ now: new Date(now) });
+        mockRepository.writeSignup.mockResolvedValueOnce({
+          rowNumber: 5,
+          seasonInfo,
+        });
+        const result = await leagueService.signup(
+          signupData.teamName,
+          signupData.teamNoDays,
+          signupData.teamCompKnowledge,
+          signupData.player1,
+          signupData.player2,
+          signupData.player3,
+          signupData.additionalComments,
+        );
+        jest.useRealTimers();
+        return result?.timing;
+      };
+
+      it("Should be on time during the priority window", async () => {
+        expect(await signupAt("2025-12-20T00:00:00Z")).toBe("on_time");
+      });
+
+      it("Should be after the priority window before the season starts", async () => {
+        expect(await signupAt("2025-12-28T00:00:00Z")).toBe(
+          "after_prio_window",
+        );
+      });
+
+      it("Should be season started once the season has begun", async () => {
+        expect(await signupAt("2026-01-02T00:00:00Z")).toBe("season_started");
+      });
     });
 
     it("Should return null when repository returns null", async () => {

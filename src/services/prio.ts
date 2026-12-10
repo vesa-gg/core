@@ -1,3 +1,4 @@
+import { inclusiveEasternRange } from "../utility/time";
 import { DB } from "../db/db";
 import { DiscordUserRef } from "../types/discord-ref";
 import { Scrim, ScrimSignup, ScrimType } from "../models/Scrims";
@@ -12,6 +13,33 @@ export class PrioService {
     private leagueService: LeagueService,
     private alertService: AlertSink,
   ) {}
+
+  /**
+   * Gives players prio from `startDate` (now, if not given) through the whole
+   * of `lastDay` in Eastern time.
+   */
+  async addPrio(
+    prioUsers: DiscordUserRef[],
+    prio: {
+      lastDay: Date;
+      startDate?: Date | null;
+      amount: number;
+      reason: string;
+    },
+  ): Promise<{ prioIds: string[]; startDate: Date; endDate: Date }> {
+    const { startDate, endDate } = inclusiveEasternRange(
+      prio.lastDay,
+      prio.startDate,
+    );
+    const prioIds = await this.setPlayerPrio(
+      prioUsers,
+      startDate,
+      endDate,
+      prio.amount,
+      prio.reason,
+    );
+    return { prioIds, startDate, endDate };
+  }
 
   async setPlayerPrio(
     prioUsers: DiscordUserRef[],

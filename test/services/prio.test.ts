@@ -45,6 +45,50 @@ describe("Prio", () => {
     dbInsertPlayerSpy.mockReturnValue(Promise.resolve([player]));
   });
 
+  describe("addPrio()", () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("Should give prio through the whole last day in Eastern time", async () => {
+      const setPrioSpy = jest
+        .spyOn(dbMock, "setPrio")
+        .mockResolvedValue(["prio-1"]);
+      const startDate = new Date("2026-12-08T00:00:00-05:00");
+
+      const result = await prioService.addPrio([prioUser], {
+        lastDay: new Date("2026-12-11T00:00:00-05:00"),
+        startDate,
+        amount: 1,
+        reason: "won the tournament",
+      });
+
+      const endDate = new Date("2026-12-11T23:59:59-05:00");
+      expect(setPrioSpy).toHaveBeenCalledWith(
+        [player.id],
+        startDate,
+        endDate,
+        1,
+        "won the tournament",
+      );
+      expect(result).toEqual({ prioIds: ["prio-1"], startDate, endDate });
+    });
+
+    it("Should start now when no start date is given", async () => {
+      const now = new Date("2026-12-07T21:30:00-05:00");
+      jest.useFakeTimers({ now });
+      jest.spyOn(dbMock, "setPrio").mockResolvedValue(["prio-1"]);
+
+      const result = await prioService.addPrio([prioUser], {
+        lastDay: new Date("2026-12-11T00:00:00-05:00"),
+        amount: -1,
+        reason: "no show",
+      });
+
+      expect(result.startDate).toEqual(now);
+    });
+  });
+
   describe("setPlayerPrio()", () => {
     const startDate = new Date();
     const endDate = new Date();

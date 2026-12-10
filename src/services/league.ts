@@ -7,6 +7,19 @@ import {
 
 export { SheetsPlayer, SignupResult };
 
+/**
+ * When a team signed up, relative to the season:
+ * - "on_time": during the priority window
+ * - "after_prio_window": after the priority window but before the season
+ * - "season_started": the season has begun, so the team goes on the waitlist
+ */
+export type LeagueSignupTiming =
+  "on_time" | "after_prio_window" | "season_started";
+
+export interface LeagueSignupResult extends SignupResult {
+  timing: LeagueSignupTiming;
+}
+
 export class LeagueService {
   constructor(private repository: LeagueDataRepository) {}
 
@@ -18,7 +31,7 @@ export class LeagueService {
     player2: SheetsPlayer,
     player3: SheetsPlayer,
     additionalComments: string,
-  ): Promise<SignupResult | null> {
+  ): Promise<LeagueSignupResult | null> {
     const result = await this.repository.writeSignup({
       teamName,
       teamNoDays,
@@ -31,7 +44,20 @@ export class LeagueService {
     if (!result || result.rowNumber === null) {
       return null;
     }
-    return result;
+    return { ...result, timing: this.signupTiming(result.seasonInfo) };
+  }
+
+  private signupTiming(
+    seasonInfo: SignupResult["seasonInfo"],
+    now: Date = new Date(),
+  ): LeagueSignupTiming {
+    if (new Date(seasonInfo.startDate) < now) {
+      return "season_started";
+    }
+    if (new Date(seasonInfo.signupPrioEndDate) < now) {
+      return "after_prio_window";
+    }
+    return "on_time";
   }
 
   async subRequest(

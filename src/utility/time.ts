@@ -20,6 +20,19 @@ export const setEasternHours = (
   return zonedDate;
 };
 
+/**
+ * The window for a ban or prio picked as whole days: it starts at `startDate`
+ * (now, if none was picked) and runs through 11:59:59 PM Eastern on `lastDay`,
+ * so the last day picked is included.
+ */
+export const inclusiveEasternRange = (
+  lastDay: Date,
+  startDate?: Date | null,
+): { startDate: Date; endDate: Date } => ({
+  startDate: startDate ?? new Date(),
+  endDate: setEasternHours(lastDay, 23, 59, 59),
+});
+
 export const parseDate = (dateTimeString: string) => {
   const firstSpaceIndex = dateTimeString.indexOf(" ");
   let dateString = dateTimeString.substring(0, firstSpaceIndex);

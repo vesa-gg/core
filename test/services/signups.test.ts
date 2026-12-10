@@ -740,4 +740,177 @@ describe("Signups", () => {
       ).not.toHaveBeenCalled();
     });
   });
+
+  describe("banPlayers()", () => {
+    const startDate = new Date("2026-12-07T15:00:00-05:00");
+    const endDate = new Date("2026-12-10T23:59:59-05:00");
+    const ban = {
+      lastDay: new Date("2026-12-10T00:00:00-05:00"),
+      startDate,
+      reason: "being mean",
+    };
+    const affected = {
+      scrimId: correctScrimId,
+      discordChannel: correctDiscordChannelId,
+      scrimDate: new Date("2026-12-08T01:00:00Z"),
+      teamName: "Team A",
+      bannedPlayers: [zboy],
+    };
+
+    it("Should add the bans, then remove signups in the ban window", async () => {
+      const addBansSpy = jest
+        .spyOn(mockBanService, "addBans")
+        .mockResolvedValue(["ban-1"]);
+      const findSpy = jest
+        .spyOn(mockBanService, "findSignupsWithBannedPlayers")
+        .mockResolvedValue([affected]);
+      jest.spyOn(dbMock, "removeScrimSignup").mockResolvedValue("removed");
+      jest.spyOn(dbMock, "getScrimSignupsWithPlayers").mockResolvedValue([]);
+
+      const result = await signups.banPlayers([zboy], ban);
+
+      expect(addBansSpy).toHaveBeenCalledWith(
+        [zboy],
+        startDate,
+        endDate,
+        "being mean",
+      );
+      expect(findSpy).toHaveBeenCalledWith([zboy], startDate, endDate);
+      expect(result).toEqual({
+        startDate,
+        endDate,
+        banIds: ["ban-1"],
+        removed: [affected],
+        failed: [],
+        signupCheckFailed: false,
+      });
+    });
+
+    it("Should start the ban now when no start date is given", async () => {
+      const now = new Date("2026-12-07T21:30:00-05:00");
+      jest.useFakeTimers({ now });
+      const addBansSpy = jest
+        .spyOn(mockBanService, "addBans")
+        .mockResolvedValue(["ban-1"]);
+      jest
+        .spyOn(mockBanService, "findSignupsWithBannedPlayers")
+        .mockResolvedValue([]);
+
+      const result = await signups.banPlayers([zboy], {
+        lastDay: ban.lastDay,
+        reason: ban.reason,
+      });
+      jest.useRealTimers();
+
+      expect(addBansSpy).toHaveBeenCalledWith([zboy], now, endDate, ban.reason);
+      expect(result.startDate).toEqual(now);
+      expect(result.endDate).toEqual(endDate);
+    });
+
+    it("Should throw and leave signups alone when the bans can't be added", async () => {
+      jest
+        .spyOn(mockBanService, "addBans")
+        .mockRejectedValue(new Error("db down"));
+      const findSpy = jest.spyOn(
+        mockBanService,
+        "findSignupsWithBannedPlayers",
+      );
+
+      await expect(signups.banPlayers([zboy], ban)).rejects.toThrow("db down");
+      expect(findSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should still return the ban ids and alert when signups can't be checked", async () => {
+      jest.spyOn(mockBanService, "addBans").mockResolvedValue(["ban-1"]);
+      jest
+        .spyOn(mockBanService, "findSignupsWithBannedPlayers")
+        .mockRejectedValue(new Error("lookup failed"));
+
+      const result = await signups.banPlayers([zboy], ban);
+
+      expect(result).toEqual({
+        startDate,
+        endDate,
+        banIds: ["ban-1"],
+        removed: [],
+        failed: [],
+        signupCheckFailed: true,
+      });
+      expect(alertServiceMock.warn).toHaveBeenCalledWith(
+        expect.stringContaining("lookup failed"),
+      );
+    });
+  });
+  describe("seedLobbiesByMmr()", () => {
+    const team = (name: string, overstatIds: (string | undefined)[]) =>
+      ({
+        teamName: name,
+        players: overstatIds.map((overstatId, i) => ({
+          id: `${name}-${i}`,
+          discordId: `${name}-${i}`,
+          displayName: `${name} ${i}`,
+          overstatId,
+        })),
+      }) as ScrimSignup;
+    const mmrMap = new Map<string, number>([
+      ["a1", 1],
+      ["a2", 2],
+      ["a3", 3],
+      ["b1", 5],
+      ["b2", 5],
+      ["b3", 5],
+      ["c1", 1],
+      ["c2", 1],
+      ["c3", 1],
+      ["d1", 4],
+      ["d2", 4],
+      ["d3", 4],
+      ["e1", 3],
+      ["e2", 3],
+      ["e3", 3],
+      ["f1", 9],
+      ["f2", 9],
+    ]);
+    const teams = [
+      team("A", ["a1", "a2", "a3"]),
+      team("B", ["b1", "b2", "b3"]),
+      team("C", ["c1", "c2", "c3"]),
+      team("D", ["d1", "d2", "d3"]),
+      team("E", ["e1", "e2", "e3"]),
+      team("F", ["f1", "f2", undefined]),
+    ];
+
+    it("Should not seed when there are fewer than two full lobbies", () => {
+      expect(signups.seedLobbiesByMmr(teams.slice(0, 5), mmrMap)).toBeNull();
+    });
+
+    it("Should put missing-MMR teams first, then sort by average MMR into lobbies", () => {
+      const seeded = signups.seedLobbiesByMmr(teams, mmrMap)!;
+
+      expect(
+        seeded.map(({ team, lobby, missingMmr, teamMmr }) => [
+          team.teamName,
+          lobby,
+          missingMmr,
+          teamMmr,
+        ]),
+      ).toEqual([
+        ["F", 1, true, 9],
+        ["B", 1, false, 5],
+        ["D", 1, false, 4],
+        ["E", 2, false, 3],
+        ["A", 2, false, 2],
+        ["C", 2, false, 1],
+      ]);
+      expect(seeded[0].playerMmrs).toEqual([9, 9, undefined]);
+    });
+
+    it("Should count a team with no known MMR as missing with 0 MMR", () => {
+      const seeded = signups.seedLobbiesByMmr(
+        [...teams.slice(0, 5), team("G", ["g1", "g2", "g3"])],
+        mmrMap,
+      )!;
+      expect(seeded[0]).toMatchObject({ missingMmr: true, teamMmr: 0 });
+    });
+  });
 });
