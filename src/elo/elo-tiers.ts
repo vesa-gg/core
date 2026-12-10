@@ -3,9 +3,11 @@
  * and colors. Used by both the scrims leaderboard and the rating-explanation
  * panel so they can never drift apart.
  *
- * Thresholds are sized to the real VESA Rating v2 distribution (seasonal mean
- * ~1515, std ~145; see elo-engine.ts): Elite is roughly the top 2% of rated
- * players. Revisit if the engine's expectationScale changes.
+ * Thresholds are percentile cuts of the real distribution (S22–S31 rated
+ * player-seasons, mean ~1511, sd ~128 at expectationScale 600 / carryover
+ * 0.8): Elite ~top 3%, Expert ~top 11%, Veteran ~top 25%, Skilled ~top half,
+ * Novice ~top 80%. They keep the shares the 800-scale tiers had. Re-cut them
+ * from scripts/eval data if expectationScale or ratingCarryover changes.
  */
 export interface EloTier {
   name: string;
@@ -16,8 +18,8 @@ export interface EloTier {
 
 /** Ordered highest tier first. */
 export const ELO_TIERS: EloTier[] = [
-  { name: "Elite", min: 1800, color: "#ffd77a" },
-  { name: "Expert", min: 1700, color: "#b48aff" },
+  { name: "Elite", min: 1750, color: "#ffd77a" },
+  { name: "Expert", min: 1675, color: "#b48aff" },
   { name: "Veteran", min: 1600, color: "#ff2c5c" },
   { name: "Skilled", min: 1500, color: "#3d9bff" },
   { name: "Novice", min: 1400, color: "#00d4ff" },
