@@ -14,6 +14,8 @@ Review the branch against `main` and confirm it introduces no bugs, no regressio
 4. **It fits the architecture.** Business logic lives in core, never in scrim-bot or VESAWeb, so either app can reuse it; the apps only handle their own I/O (Discord interactions, HTTP routes, UI). When reviewing a bot or website change, flag logic that belongs in core. The change also follows the patterns already in the codebase and the design docs: the runtime-neutral `web` entry stays free of Node-only code, authorization lives in core services, and data access goes through the existing layers. It doesn't add duplication or one-off approaches where a shared helper exists.
 5. **It ships cleanly.** The version is new and sized to the change, conflicts with `main` or other open branches are called out, and docs that describe the changed behaviour are updated.
 
+   **The version.** Before a PR is opened, an unchanged `package.json` version is expected, not a problem: when the PR is opened, `pr-bump-version.yml` bumps it and pushes the commit to the branch. Don't bump it by hand, or the action bumps again on top. The size comes from the PR title: a title containing `feature` (lowercase) bumps minor, one containing `major` bumps major, and anything else bumps patch. So for a branch with no PR yet, check that the size of the change matches what its title will produce. A breaking change (a minor bump while core is pre-1.0) needs `feature` in the title. Once a PR is open, the version must be new and sized to the change.
+
 ## Writing it up
 
 - Lead with a verdict, then a line on what you ran.
