@@ -388,6 +388,31 @@ describe("Overstat", () => {
       expect(insertSpy).not.toHaveBeenCalled();
     });
 
+    it("Should reject different links for a player named twice and save nothing", async () => {
+      await expect(
+        overstatService.resolvePlayerOverstatLinks([
+          { ...newbie, overstatLink: url("333") },
+          { ...newbie, overstatLink: url("444") },
+        ]),
+      ).rejects.toThrow("Different overstat links were provided for Newbie");
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should save a player named twice once, and give every mention their link", async () => {
+      const result = await overstatService.resolvePlayerOverstatLinks([
+        { ...newbie, overstatLink: "none" },
+        { ...newbie, overstatLink: url("333") },
+        { ...newbie, overstatLink: url("333") },
+      ]);
+      expect(result.map((p) => p.overstatLink)).toEqual([
+        url("333"),
+        url("333"),
+        url("333"),
+      ]);
+      expect(insertSpy).toHaveBeenCalledTimes(1);
+      expect(insertSpy).toHaveBeenCalledWith("newbie", "Newbie", "333");
+    });
+
     it("Should throw when a lookup fails instead of treating it as no link", async () => {
       jest
         .spyOn(dbMock, "getPlayerFromDiscordId")

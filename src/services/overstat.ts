@@ -158,6 +158,10 @@ export class OverstatService {
    *   names the player (usually the team captain) can set the first link;
    *   after that only the player or an admin can change it, via linkOverstat.
    *
+   * A player named more than once (say, as both sub out and sub in) gets one
+   * link: every link given for them must match, and a "none" mention gets
+   * the link given elsewhere in the request.
+   *
    * Every link is checked before any is saved, so one bad link saves nothing.
    * Returned links are the canonical overview url. Lookup failures are thrown,
    * never treated as "no link stored".
@@ -165,13 +169,22 @@ export class OverstatService {
   async resolvePlayerOverstatLinks<P extends LeaguePlayer>(
     players: P[],
   ): Promise<P[]> {
-    const resolved: { player: P; overstatId?: string; save: boolean }[] = [];
+    // One entry per Discord id, so a player named twice in one request gets
+    // one link: a second, different link can't overwrite the first.
+    const links = new Map<
+      string,
+      { name: string; overstatId?: string; fromRequest: boolean }
+    >();
     for (const player of players) {
+      let link = links.get(player.discordId);
+      if (!link) {
+        const stored = (await this.db.getPlayerFromDiscordId(player.discordId))
+          ?.overstatId;
+        link = { name: player.name, overstatId: stored, fromRequest: false };
+        links.set(player.discordId, link);
+      }
       const input = player.overstatLink?.trim() ?? "";
-      const stored = (await this.db.getPlayerFromDiscordId(player.discordId))
-        ?.overstatId;
       if (input === "" || input.toLowerCase() === "none") {
-        resolved.push({ player, overstatId: stored, save: false });
         continue;
       }
       let overstatId: string;
@@ -182,25 +195,33 @@ export class OverstatService {
           `Invalid overstat link for ${player.name}: ${(e as Error).message}`,
         );
       }
-      if (stored && stored !== overstatId) {
+      if (link.overstatId && link.overstatId !== overstatId) {
         throw Error(
-          `Overstat provided for ${player.name} does not match the overstat already linked to them`,
+          link.fromRequest
+            ? `Different overstat links were provided for ${player.name}`
+            : `Overstat provided for ${player.name} does not match the overstat already linked to them`,
         );
       }
-      resolved.push({ player, overstatId, save: !stored });
+      if (!link.overstatId) {
+        link.overstatId = overstatId;
+        link.fromRequest = true;
+      }
     }
-    for (const { player, overstatId, save } of resolved) {
-      if (save && overstatId) {
+    for (const [discordId, link] of links) {
+      if (link.fromRequest && link.overstatId) {
         await this.addPlayerOverstatLink(
-          { id: player.discordId, displayName: player.name },
-          getPlayerOverstatUrl(overstatId),
+          { id: discordId, displayName: link.name },
+          getPlayerOverstatUrl(link.overstatId),
         );
       }
     }
-    return resolved.map(({ player, overstatId }) => ({
-      ...player,
-      overstatLink: overstatId ? getPlayerOverstatUrl(overstatId) : undefined,
-    }));
+    return players.map((player) => {
+      const overstatId = links.get(player.discordId)?.overstatId;
+      return {
+        ...player,
+        overstatLink: overstatId ? getPlayerOverstatUrl(overstatId) : undefined,
+      };
+    });
   }
 
   async getPlayerFromOverstatLink(
