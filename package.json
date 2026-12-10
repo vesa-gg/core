@@ -1,11 +1,22 @@
 {
   "name": "@vesa-gg/core",
   "description": "Shared VESA domain logic and Nhost data access — consumed by scrim-bot and VESAWeb",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": "Jacob Heuman",
   "license": "LGPL-3.0-only",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist"
   ],
@@ -19,16 +30,14 @@
     "lint": "eslint src/",
     "lint:staged": "npx lint-staged",
     "bump-version": "./scripts/bump-version.sh",
-    "nhost": "nhost up --apply-seeds"
+    "nhost": "nhost up --apply-seeds",
+    "check:web": "esbuild dist/web.js --bundle --platform=browser --format=esm --log-level=warning --outfile=dist-check/web.bundle.js"
   },
   "dependencies": {
-    "@googleapis/sheets": "^12.0.0",
     "@huggingface/hub": "^2.7.2",
     "@nhost/nhost-js": "^3.1.10",
     "date-fns": "^4.1.0",
     "date-fns-tz": "^3.2.0",
-    "google-auth-library": "10.5.0",
-    "googleapis-common": "^8.0.0",
     "graphql": "^16.9.0",
     "undici": "^7.20.0"
   },
@@ -38,6 +47,7 @@
     "@types/graphql": "^14.2.3",
     "@types/jest": "^29.5.13",
     "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
     "eslint": "^9.12.0",
     "eslint-plugin-prettier": "^5.2.1",
     "husky": "^9.1.6",

@@ -30,6 +30,8 @@ jobs:
           node-version: 20
       - run: npm ci
       - run: npm run build
+      # @vesa-gg/core/web must bundle for a non-Node target (VESAWeb's Cloudflare Worker).
+      - run: npm run check:web
       - run: npm run test
       - name: 'get version from package.json'
         id: package_version

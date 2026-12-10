@@ -1,42 +1,10 @@
-// Types
-export * from "./types/discord-ref";
-export * from "./types/notifications";
+/**
+ * Root entry point: `@vesa-gg/core`, for Node consumers (scrim-bot).
+ * Re-exports the runtime-neutral surface plus the Node-only services.
+ * Code that must run in a Cloudflare Worker imports `@vesa-gg/core/web`.
+ */
+export * from "./web";
 
-// DB layer
-export * from "./db/db";
-export * from "./db/nhost.db";
-export * from "./db/types";
-export * from "./db/table.interfaces";
-
-// Models
-export * from "./models/Player";
-export * from "./models/Permission";
-export * from "./models/Prio";
-export * from "./models/Role";
-export * from "./models/Scrims";
-export * from "./models/league-models";
-export * from "./models/overstatModels";
-
-// Services
-export * from "./services/auth";
-export * from "./services/ban";
-export * from "./services/league";
+// Node-only services
 export * from "./services/mmr";
-export * from "./services/overstat";
-export * from "./services/prio";
-export * from "./services/rosters";
-export * from "./services/scrim-service";
-export * from "./services/signups";
-export * from "./services/static-values";
 export * from "./services/hugging-face";
-
-// Repositories
-export * from "./repositories/league-data.repository";
-export * from "./repositories/league-db.repository";
-export * from "./repositories/league-sheet.repository";
-export * from "./repositories/mirror-league.repository";
-
-// Utility
-export * from "./utility/time";
-export * from "./utility/utility";
-export * from "./utility/sheet-helper";

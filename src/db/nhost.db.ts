@@ -1,3 +1,4 @@
+import { gqlString } from "./graphql-string";
 import { DB } from "./db";
 import {
   DbValue,
@@ -248,13 +249,13 @@ export class NhostDb extends DB {
     const updateName = "update_scrim_signups";
     const searchString = `
         where: {
-          scrim_id: { _eq: "${scrimId}" },
-          team_name: { _eq: "${teamName}" },
+          scrim_id: { _eq: ${gqlString(scrimId)} },
+          team_name: { _eq: ${gqlString(teamName)} },
           _or: [
-            { signup_player_id: { _eq: "${userId}" } },
-            { player_one_id: { _eq: "${userId}" } },
-            { player_two_id: { _eq: "${userId}" } },
-            { player_three_id: { _eq: "${userId}" } }
+            { signup_player_id: { _eq: ${gqlString(userId)} } },
+            { player_one_id: { _eq: ${gqlString(userId)} } },
+            { player_two_id: { _eq: ${gqlString(userId)} } },
+            { player_three_id: { _eq: ${gqlString(userId)} } }
           ]
         }`;
     const fieldsToReturn = [
@@ -265,7 +266,7 @@ export class NhostDb extends DB {
       "player_three_id",
       "scrim_id",
     ];
-    const setString = `_set: { team_name: "${newTeamName}" }`;
+    const setString = `_set: { team_name: ${gqlString(newTeamName)} }`;
     const query = `
       mutation {
         ${updateName}( ${searchString}, ${setString} ) {
@@ -449,16 +450,16 @@ export class NhostDb extends DB {
   ) {
     return `
         where: {
-          scrim_id: { _eq: "${scrimId}" },
-          player_${playerNumber}_id: { _eq: "${oldPlayerId}" },
+          scrim_id: { _eq: ${gqlString(scrimId)} },
+          player_${playerNumber}_id: { _eq: ${gqlString(oldPlayerId)} },
           _or: [
-            { signup_player_id: { _eq: "${userId}" } },
-            { player_one_id: { _eq: "${userId}" } },
-            { player_two_id: { _eq: "${userId}" } },
-            { player_three_id: { _eq: "${userId}" } }
+            { signup_player_id: { _eq: ${gqlString(userId)} } },
+            { player_one_id: { _eq: ${gqlString(userId)} } },
+            { player_two_id: { _eq: ${gqlString(userId)} } },
+            { player_three_id: { _eq: ${gqlString(userId)} } }
           ]
         },
-        _set: { player_${playerNumber}_id: "${newPlayerId}" }
+        _set: { player_${playerNumber}_id: ${gqlString(newPlayerId)} }
       `;
   }
 
@@ -470,10 +471,10 @@ export class NhostDb extends DB {
   ) {
     return `
         where: {
-          scrim_id: { _eq: "${scrimId}" },
-          player_${playerNumber}_id: { _eq: "${oldPlayerId}" }
+          scrim_id: { _eq: ${gqlString(scrimId)} },
+          player_${playerNumber}_id: { _eq: ${gqlString(oldPlayerId)} }
         },
-        _set: { player_${playerNumber}_id: "${newPlayerId}" }
+        _set: { player_${playerNumber}_id: ${gqlString(newPlayerId)} }
       `;
   }
 
@@ -571,7 +572,7 @@ export class NhostDb extends DB {
   async downloadFileByName(fileName: string): Promise<Blob> {
     const result = await this.nhostClient.graphql.request(`
       query {
-        files(where: { name: { _eq: "${fileName}" } }, limit: 1) {
+        files(where: { name: { _eq: ${gqlString(fileName)} } }, limit: 1) {
           id
         }
       }
@@ -601,9 +602,9 @@ export class NhostDb extends DB {
     value: string | number | boolean | Date | JSON | null,
   ): string {
     if (typeof value === "string") {
-      return `"${value}"`;
+      return gqlString(value);
     } else if (value instanceof Date) {
-      return `"${value.toISOString()}"`;
+      return gqlString(value);
     } else if (value === null) {
       return `null`;
     } else if (isJson(value)) {
@@ -615,7 +616,7 @@ export class NhostDb extends DB {
   private static formatJsonForString(data: JSON | string): string {
     if (typeof data !== "object" || data === null) {
       if (typeof data === "string") {
-        return `"${data.replace(/\\/g, "")}"`; // Wrap strings in quotes
+        return gqlString(data);
       }
       return data; // Return numbers, booleans, etc. as-is
     }

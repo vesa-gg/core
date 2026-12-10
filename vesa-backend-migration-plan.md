@@ -13,11 +13,11 @@
 | 3. Decouple `AuthService`, introduce `Actor` | Done — `roleIds: string[]` plumbing and `Actor` (identity + roleIds) built. The admin/trusted-caller kind is deliberately deferred until a real caller needs it, see §2 |
 | 4. Add user-actor support (JWT verification, Discord role lookup) | In progress — see [`auth-design.md`](auth-design.md). Redesigned by the "VESA Auth & Authorization Proposal": Discord roles map to permissions in `role_permissions`, one `can(actor, permission)` in core, Worker looks roles up live. Rollout steps 1–2 (Discord login, `permissions`/`role_permissions` migration) shipped in core 0.3.0; step 3 (`can()`/`permissionsFor()`, admin-role commands on `role_permissions`) is on `feature/permissions` for 0.4.0. The earlier admin allowlist was dropped before it shipped |
 | 5. Wire scrim-bot to consume the package | Done — core released as `v0.1.0`; scrim-bot 2.0.0 (#194) pins `github:vesa-gg/core#v0.1.0`, duplicated source and tests deleted, deployed to production. scrim-bot's `nhost/` stays until §3 |
-| 6. Wire VESAWeb's Worker | Not started |
+| 6. Wire VESAWeb's Worker | In progress — core side: `@vesa-gg/core/web` entry point and a fetch-based Sheets client (`feature/worker-compatible-sheets`); VESAWeb's league signup moves onto `LeagueService` next |
 | 7. Turn on Nhost's Git integration | Connected — production deploys from `main` (no `release` branch), see §3 for the trade-offs accepted |
 | 8. Cleanup | Not started |
 
-Other decisions locked in along the way: the package ships as `@vesa-gg/core` via git-tag dependency (§1, §4); `DB` stays abstract-class-plus-mock rather than becoming provider-agnostic (§5); the domain-scoped repository split beyond League is deferred (§5); the GraphQL-injection issue in `db.ts` is still open (§5). See "Divergences and concerns since implementation started" at the end of this document for gaps that surfaced during the move that this plan didn't anticipate.
+Other decisions locked in along the way: the package ships as `@vesa-gg/core` via git-tag dependency (§1, §4); `DB` stays abstract-class-plus-mock rather than becoming provider-agnostic (§5); the domain-scoped repository split beyond League is deferred (§5); the GraphQL-injection issue in `db.ts` is fixed (§5). See "Divergences and concerns since implementation started" at the end of this document for gaps that surfaced during the move that this plan didn't anticipate.
 
 ## What the current codebases actually tell us
 
@@ -119,7 +119,7 @@ That doesn't remove the underlying risk: production has never actually been driv
 Two follow-on items from this decision:
 
 - **Deferred, not a current priority.** Splitting the monolithic `DB` class into domain-scoped repositories (`ScrimRepository`, `PlayerRepository`, `LeagueRepository`, …), as ADR-0007 and CLAUDE.md suggest. Only `League` ended up with its own repository split so far, driven by the Sheets integration rather than this general pattern.
-- **Open, not yet fixed.** The GraphQL-injection issue ADR-0010/CLAUDE.md flag: `db.ts` still builds several queries via unescaped string interpolation (e.g. `insertPlayerIfNotExists` does `discord_id: "${discordId}"` directly) — low cost to fix now, much higher cost once two production surfaces depend on the shared query builder instead of one.
+- **Fixed (`feature/worker-compatible-sheets`).** Every value interpolated into a query now goes through `gqlString()` (`src/db/graphql-string.ts`, a `JSON.stringify` string literal); `test/db/graphql-string.test.ts` parses the generated queries and checks injection payloads stay a single string. Original note: the GraphQL-injection issue ADR-0010/CLAUDE.md flag: `db.ts` still builds several queries via unescaped string interpolation (e.g. `insertPlayerIfNotExists` does `discord_id: "${discordId}"` directly) — low cost to fix now, much higher cost once two production surfaces depend on the shared query builder instead of one.
 
 ---
 
@@ -149,6 +149,10 @@ Steps 2–6 can happen on a branch without touching production; nothing user-fac
 - **`src/services/mmr.ts`** — caches API responses to a local file via `node:fs`. Needs a Workers-compatible cache (KV, Cache API) instead of the filesystem.
 - **`src/services/hugging-face.ts`** — uses `undici`'s `Agent` for a custom-timeout fetch dispatcher. `undici` is Node-only; the Worker's native `fetch` already supports comparable timeout options and should be used instead.
 - **`src/repositories/league-sheet.repository.ts`** — authenticates with `google-auth-library` against a service-account key read from a local file path (`service-account-key.json`), which is both Node-only (`fs`) and Heroku-deployment-specific (scrim-bot's `scripts/create-config.sh` writes that file at build time). Needs the key material injected via config instead of a static file path — the same approach the Worker already uses to hand-sign its own Google JWTs with Web Crypto (see `worker/index.js`, referenced in §1 above).
+
+  **Resolved (`feature/worker-compatible-sheets`):** `LeagueSheetRepository` now takes a `SheetsClient`; core's `GoogleSheetsClient` implements it with `fetch` + Web Crypto (ported from VESAWeb's Worker), and callers pass the parsed key JSON instead of a file path. `@googleapis/sheets`, `google-auth-library` and `googleapis-common` are no longer dependencies.
+
+**Worker-safe entry point.** `@vesa-gg/core/web` exports everything except `MmrService` and `HuggingFaceService`, which stay Node-only and are exported from the root entry point only (scrim-bot's imports are unchanged). CI runs `npm run check:web`, which bundles `dist/web.js` for a non-Node target and fails on any Node built-in. `mmr.ts` and `hugging-face.ts` below can move behind the same pattern when a non-Node caller needs them.
 
 ### `@googleapis/sheets` and `@huggingface/hub` ended up in the package anyway
 
