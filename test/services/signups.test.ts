@@ -983,5 +983,136 @@ describe("Signups", () => {
       )!;
       expect(seeded[0]).toMatchObject({ missingMmr: true, teamMmr: 0 });
     });
+
+    it("Should seed the same way through seedLobbies with rating field names", () => {
+      const seeded = signups.seedLobbies(teams, mmrMap)!;
+      expect(
+        seeded.map(({ team, lobby, missingRating, teamRating }) => [
+          team.teamName,
+          lobby,
+          missingRating,
+          teamRating,
+        ]),
+      ).toEqual(
+        signups
+          .seedLobbiesByMmr(teams, mmrMap)!
+          .map(({ team, lobby, missingMmr, teamMmr }) => [
+            team.teamName,
+            lobby,
+            missingMmr,
+            teamMmr,
+          ]),
+      );
+      expect(seeded[0].playerRatings).toEqual([9, 9, undefined]);
+      expect(signups.seedLobbies(teams.slice(0, 5), mmrMap)).toBeNull();
+    });
+  });
+
+  describe("getLobbySeeding()", () => {
+    const team = (name: string, overstatIds: string[]) =>
+      ({
+        teamName: name,
+        players: overstatIds.map((overstatId, i) => ({
+          id: `${name}-${i}`,
+          discordId: `${name}-${i}`,
+          displayName: `${name} ${i}`,
+          overstatId,
+        })),
+      }) as ScrimSignup;
+    const eloMap = new Map<string, number>([
+      ["a1", 1400],
+      ["a2", 1500],
+      ["a3", 1600],
+      ["b1", 1800],
+      ["b2", 1800],
+      ["b3", 1800],
+      ["c1", 1300],
+      ["c2", 1300],
+      ["c3", 1300],
+      ["d1", 1700],
+      ["d2", 1700],
+      ["d3", 1700],
+      ["e1", 1550],
+      ["e2", 1550],
+      ["e3", 1550],
+    ]);
+    // Prio-then-signup order, as getSignups returns it.
+    const mainList = [
+      team("A", ["a1", "a2", "a3"]),
+      team("B", ["b1", "b2", "b3"]),
+      team("C", ["c1", "c2", "c3"]),
+      team("D", ["d1", "d2", "d3"]),
+      team("E", ["e1", "e2", "e3"]),
+      team("F", ["f1", "f2", "f3"]),
+    ];
+    const waitList = [team("W", ["a1", "b1", "c1"])];
+
+    it("Should refuse a non-admin before reading signups", async () => {
+      jest
+        .spyOn(authServiceMock, "requirePermission")
+        .mockRejectedValue(new UnauthorizedError("scrim_admin"));
+      const getSignupsSpy = jest.spyOn(signups, "getSignups");
+
+      await expect(
+        signups.getLobbySeeding(banAdmin, correctDiscordChannelId, eloMap),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        banAdmin,
+        "scrim_admin",
+      );
+      expect(getSignupsSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should seed only the main list, leaving the wait list as is", async () => {
+      jest.spyOn(authServiceMock, "requirePermission").mockResolvedValue();
+      const getSignupsSpy = jest
+        .spyOn(signups, "getSignups")
+        .mockResolvedValue({ mainList, waitList });
+
+      const result = await signups.getLobbySeeding(
+        banAdmin,
+        correctDiscordChannelId,
+        eloMap,
+        ["pass-holder"],
+      );
+
+      expect(getSignupsSpy).toHaveBeenCalledWith(correctDiscordChannelId, [
+        "pass-holder",
+      ]);
+      expect(result.lobbySize).toBe(lobbySize);
+      expect(result.mainList).toBe(mainList);
+      expect(result.waitList).toBe(waitList);
+      expect(
+        result.seeded!.map(({ team, lobby, missingRating, teamRating }) => [
+          team.teamName,
+          lobby,
+          missingRating,
+          teamRating,
+        ]),
+      ).toEqual([
+        ["F", 1, true, 0],
+        ["B", 1, false, 1800],
+        ["D", 1, false, 1700],
+        ["E", 2, false, 1550],
+        ["A", 2, false, 1500],
+        ["C", 2, false, 1300],
+      ]);
+    });
+
+    it("Should return null seeding with fewer than two full lobbies", async () => {
+      jest.spyOn(authServiceMock, "requirePermission").mockResolvedValue();
+      jest
+        .spyOn(signups, "getSignups")
+        .mockResolvedValue({ mainList: mainList.slice(0, 3), waitList: [] });
+
+      const result = await signups.getLobbySeeding(
+        banAdmin,
+        correctDiscordChannelId,
+        eloMap,
+      );
+
+      expect(result.seeded).toBeNull();
+      expect(result.mainList).toHaveLength(3);
+    });
   });
 });
