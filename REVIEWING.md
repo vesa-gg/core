@@ -1,0 +1,22 @@
+# Reviewing core pull requests
+
+Review the branch against `main` and confirm it introduces no bugs, no regressions, and stays architecturally clean.
+
+## Context
+
+`@vesa-gg/core` is a library shared by scrim-bot (Node) and VESAWeb's Cloudflare Worker. A merge to `main` tags a release from the `package.json` version, and consumers pin that tag. Nhost deploys `nhost/` to production from `main`, so schema changes go live on merge, before either app upgrades. Design decisions live in `auth-design.md` and `vesa-backend-migration-plan.md`.
+
+## What to check
+
+1. **It builds and passes.** Review the actual branch, test-merged onto current `main`. Run build, lint, `check:web` and tests, and report the results.
+2. **It's correct.** The change does what it claims, including edge cases and hostile input. Tests cover the new behaviour.
+3. **Nothing regresses.** Existing behaviour, public exports and data still work. Consider both consumers at the versions they pin today, and existing production data under any migration.
+4. **It fits the architecture.** Business logic lives in core, never in scrim-bot or VESAWeb, so either app can reuse it; the apps only handle their own I/O (Discord interactions, HTTP routes, UI). When reviewing a bot or website change, flag logic that belongs in core. The change also follows the patterns already in the codebase and the design docs: the runtime-neutral `web` entry stays free of Node-only code, authorization lives in core services, and data access goes through the existing layers. It doesn't add duplication or one-off approaches where a shared helper exists.
+5. **It ships cleanly.** The version is new and sized to the change, conflicts with `main` or other open branches are called out, and docs that describe the changed behaviour are updated.
+
+## Writing it up
+
+- Lead with a verdict, then a line on what you ran.
+- Separate blocking issues from non-blocking ones, and keep it short.
+- Verify claims against the code and design docs rather than the PR description. When judging risk, say what could reach the code path, not just what you observed in sample data.
+- Draft comments for the maintainer to post; don't post to GitHub unless asked.
