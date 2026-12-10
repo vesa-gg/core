@@ -229,7 +229,7 @@ export class OverstatService {
     overstatLink: string,
   ): Promise<Player | undefined> {
     await this.authService.requirePermission(actor, "scrim_admin");
-    const overstatId = await this.validateLinkUrl(overstatLink);
+    const overstatId = this.validateLinkUrl(overstatLink);
     return this.db.getPlayerFromOverstatId(overstatId);
   }
 }
