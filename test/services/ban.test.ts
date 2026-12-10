@@ -2,11 +2,16 @@ import { BanService } from "../../src/services/ban";
 import { DbMock } from "../mocks/db.mock";
 import { ScrimSignupsWithPlayers } from "../../src/db/table.interfaces";
 import { ScrimType } from "../../src/models/Scrims";
-import { DiscordUserRef } from "../../src/types/discord-ref";
+import { Actor, DiscordUserRef } from "../../src/types/discord-ref";
+import { AuthService, UnauthorizedError } from "../../src/services/auth";
+import { provideMagickalMock } from "../mocks/magickal-mock";
 
 describe("BanService", () => {
   let banService: BanService;
   let dbMock: DbMock;
+  let authServiceMock: jest.Mocked<AuthService>;
+
+  const admin: Actor = { id: "admin", displayName: "Admin", roleIds: ["r"] };
 
   const bannedUser: DiscordUserRef = { id: "banned", displayName: "Banned" };
 
@@ -25,7 +30,49 @@ describe("BanService", () => {
 
   beforeEach(() => {
     dbMock = new DbMock();
-    banService = new BanService(dbMock);
+    authServiceMock = provideMagickalMock(AuthService);
+    banService = new BanService(dbMock, authServiceMock);
+  });
+
+  describe("authorization", () => {
+    beforeEach(() => {
+      authServiceMock.requirePermission.mockRejectedValue(
+        new UnauthorizedError("scrim_admin"),
+      );
+    });
+
+    it("Should not add bans for a non-admin", async () => {
+      const addBansSpy = jest.spyOn(dbMock, "addBans");
+      await expect(
+        banService.addBans(admin, [bannedUser], new Date(), new Date(), "r"),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_admin",
+      );
+      expect(addBansSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should not expunge bans for a non-admin", async () => {
+      const expungeSpy = jest.spyOn(dbMock, "expungeBans");
+      await expect(banService.expungeBans(admin, ["id"])).rejects.toThrow(
+        UnauthorizedError,
+      );
+      expect(expungeSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should not look up signups for a non-admin", async () => {
+      const scrimsSpy = jest.spyOn(dbMock, "getActiveScrims");
+      await expect(
+        banService.findSignupsWithBannedPlayers(
+          admin,
+          [bannedUser],
+          new Date(),
+          new Date(),
+        ),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(scrimsSpy).not.toHaveBeenCalled();
+    });
   });
 
   describe("findSignupsWithBannedPlayers()", () => {
@@ -70,6 +117,7 @@ describe("BanService", () => {
         ]);
 
       const result = await banService.findSignupsWithBannedPlayers(
+        admin,
         [bannedUser],
         startDate,
         endDate,
@@ -108,6 +156,7 @@ describe("BanService", () => {
         );
 
       const result = await banService.findSignupsWithBannedPlayers(
+        admin,
         [bannedUser, otherBanned],
         startDate,
         endDate,
@@ -128,6 +177,7 @@ describe("BanService", () => {
         ]);
 
       const result = await banService.findSignupsWithBannedPlayers(
+        admin,
         [bannedUser],
         startDate,
         endDate,

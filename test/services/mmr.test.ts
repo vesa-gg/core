@@ -1,6 +1,9 @@
 import * as fs from "node:fs";
 import { MmrService } from "../../src/services/mmr";
 import { DbMock } from "../mocks/db.mock";
+import { AuthService, UnauthorizedError } from "../../src/services/auth";
+import { Actor } from "../../src/types/discord-ref";
+import { provideMagickalMock } from "../mocks/magickal-mock";
 
 jest.mock("node:fs", () => ({
   readFileSync: jest.fn(),
@@ -26,10 +29,13 @@ const mockApiResponse = {
 describe("MmrService", () => {
   let service: MmrService;
   let dbMock: DbMock;
+  let authServiceMock: jest.Mocked<AuthService>;
+  const admin: Actor = { id: "admin", displayName: "Admin", roleIds: ["r"] };
 
   beforeEach(() => {
     dbMock = new DbMock();
-    service = new MmrService(dbMock);
+    authServiceMock = provideMagickalMock(AuthService);
+    service = new MmrService(dbMock, authServiceMock);
     global.fetch = jest.fn();
     (fs.readFileSync as jest.Mock).mockClear();
     (fs.writeFileSync as jest.Mock).mockClear();
@@ -37,6 +43,19 @@ describe("MmrService", () => {
   });
 
   describe("getMmrMap()", () => {
+    it("should refuse a non-admin before reading the cache or fetching", async () => {
+      authServiceMock.requirePermission.mockRejectedValue(
+        new UnauthorizedError("scrim_admin"),
+      );
+      await expect(service.getMmrMap(admin)).rejects.toThrow(UnauthorizedError);
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_admin",
+      );
+      expect(fs.readFileSync).not.toHaveBeenCalled();
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
     describe("cache hit", () => {
       it("should return map from cache without fetching when cache is fresh", async () => {
         const freshCache = JSON.stringify({
@@ -45,7 +64,7 @@ describe("MmrService", () => {
         });
         (fs.readFileSync as jest.Mock).mockReturnValue(freshCache);
 
-        const result = await service.getMmrMap();
+        const result = await service.getMmrMap(admin);
 
         expect(global.fetch).not.toHaveBeenCalled();
         expect(result.get("111111")).toBe(0.9);
@@ -64,7 +83,7 @@ describe("MmrService", () => {
         ]);
         jest.spyOn(dbMock, "downloadFileByName");
 
-        await service.getMmrMap(true);
+        await service.getMmrMap(admin, true);
 
         expect(dbMock.downloadFileByName).toHaveBeenCalled();
         expect(global.fetch).not.toHaveBeenCalled();
@@ -81,7 +100,7 @@ describe("MmrService", () => {
         ]);
         jest.spyOn(dbMock, "downloadFileByName");
 
-        const result = await service.getMmrMap();
+        const result = await service.getMmrMap(admin);
 
         expect(dbMock.downloadFileByName).toHaveBeenCalledWith("apm-mmr.json");
         expect(global.fetch).not.toHaveBeenCalled();
@@ -102,7 +121,7 @@ describe("MmrService", () => {
           JSON.stringify(mockApiResponse),
         ]);
 
-        await service.getMmrMap();
+        await service.getMmrMap(admin);
 
         expect(global.fetch).not.toHaveBeenCalled();
         expect(fs.writeFileSync).toHaveBeenCalled();
@@ -118,7 +137,7 @@ describe("MmrService", () => {
           JSON.stringify({ status: "error", data: null }),
         ]);
 
-        await expect(service.getMmrMap()).rejects.toThrow(
+        await expect(service.getMmrMap(admin)).rejects.toThrow(
           "MMR API returned unexpected shape: status=error",
         );
       });
@@ -131,7 +150,7 @@ describe("MmrService", () => {
           JSON.stringify({ status: "error", data: null }),
         ]);
 
-        await expect(service.getMmrMap()).rejects.toThrow();
+        await expect(service.getMmrMap(admin)).rejects.toThrow();
         expect(fs.writeFileSync).not.toHaveBeenCalled();
       });
     });
@@ -150,7 +169,7 @@ describe("MmrService", () => {
           json: async () => mockApiResponse,
         });
 
-        const result = await service.getMmrMap();
+        const result = await service.getMmrMap(admin);
 
         expect(global.fetch).toHaveBeenCalledWith(
           "https://vesa.apexapm.com/API/stats/all.php",
@@ -164,7 +183,7 @@ describe("MmrService", () => {
           status: 503,
         });
 
-        await expect(service.getMmrMap()).rejects.toThrow(
+        await expect(service.getMmrMap(admin)).rejects.toThrow(
           "MMR API responded with status 503",
         );
       });

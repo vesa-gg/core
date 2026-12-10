@@ -126,6 +126,8 @@ export class SignupService {
    * signup and sub time, so without this a team that signed up before the ban
    * keeps the banned player.
    *
+   * Requires `scrim_admin`; throws UnauthorizedError otherwise.
+   *
    * Throws if the bans can't be added. Once they are, a failure to clear
    * signups is reported (alert plus `signupCheckFailed`) instead of thrown,
    * so the caller can still confirm the ban.
@@ -134,15 +136,18 @@ export class SignupService {
    * `lastDay` in Eastern time.
    */
   async banPlayers(
+    actor: Actor,
     users: DiscordUserRef[],
     ban: { lastDay: Date; startDate?: Date | null; reason: string },
   ): Promise<ScrimBanResult> {
+    await this.authService.requirePermission(actor, "scrim_admin");
     const { startDate, endDate } = inclusiveEasternRange(
       ban.lastDay,
       ban.startDate,
     );
     const reason = ban.reason;
     const banIds = await this.banService.addBans(
+      actor,
       users,
       startDate,
       endDate,
@@ -150,6 +155,7 @@ export class SignupService {
     );
     try {
       const { removed, failed } = await this.removeSignupsWithBannedPlayers(
+        actor,
         users,
         startDate,
         endDate,
@@ -184,6 +190,7 @@ export class SignupService {
    * banned player on its roster. One failed removal doesn't stop the rest.
    */
   async removeSignupsWithBannedPlayers(
+    actor: Actor,
     bannedUsers: DiscordUserRef[],
     startDate: Date,
     endDate: Date,
@@ -191,7 +198,9 @@ export class SignupService {
     removed: BannedPlayerSignup[];
     failed: { signup: BannedPlayerSignup; error: string }[];
   }> {
+    await this.authService.requirePermission(actor, "scrim_admin");
     const affected = await this.banService.findSignupsWithBannedPlayers(
+      actor,
       bannedUsers,
       startDate,
       endDate,

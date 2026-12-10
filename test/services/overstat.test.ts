@@ -1,18 +1,23 @@
 import { OverstatService } from "../../src/services/overstat";
 import { mockOverstatResponse } from "../mocks/overstat-response.mock";
-import { DiscordUserRef } from "../../src/types/discord-ref";
+import { Actor, DiscordUserRef } from "../../src/types/discord-ref";
+import { AuthService, UnauthorizedError } from "../../src/services/auth";
+import { provideMagickalMock } from "../mocks/magickal-mock";
 import { Player } from "../../src/models/Player";
 import { DbMock } from "../mocks/db.mock";
 
 describe("Overstat", () => {
   let overstatService: OverstatService;
   let dbMock: DbMock;
+  let authServiceMock: jest.Mocked<AuthService>;
+  const admin: Actor = { id: "admin", displayName: "Admin", roleIds: ["r"] };
   const overstatLink =
     "https://overstat.gg/tournament/vesa/9994.The_Void_Scrim_Lobby_1_8pm_11_/standings/overall/scoreboard";
 
   beforeEach(() => {
     dbMock = new DbMock();
-    overstatService = new OverstatService(dbMock);
+    authServiceMock = provideMagickalMock(AuthService);
+    overstatService = new OverstatService(dbMock, authServiceMock);
     global.fetch = jest.fn();
   });
 
@@ -179,5 +184,32 @@ describe("Overstat", () => {
     });
     expect(getPlayerSpy).toHaveBeenCalledWith("discord id");
     expect(overstatLink).toEqual("https://overstat.gg/player/357606/overview");
+  });
+
+  describe("getPlayerFromOverstatLink()", () => {
+    const playerLink = "https://overstat.gg/player/357606/overview";
+
+    it("Should look the player up by overstat id for an admin", async () => {
+      const lookupSpy = jest
+        .spyOn(dbMock, "getPlayerFromOverstatId")
+        .mockResolvedValue(undefined);
+      await overstatService.getPlayerFromOverstatLink(admin, playerLink);
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_admin",
+      );
+      expect(lookupSpy).toHaveBeenCalledWith("357606");
+    });
+
+    it("Should refuse a non-admin without looking anyone up", async () => {
+      authServiceMock.requirePermission.mockRejectedValue(
+        new UnauthorizedError("scrim_admin"),
+      );
+      const lookupSpy = jest.spyOn(dbMock, "getPlayerFromOverstatId");
+      await expect(
+        overstatService.getPlayerFromOverstatLink(admin, playerLink),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(lookupSpy).not.toHaveBeenCalled();
+    });
   });
 });

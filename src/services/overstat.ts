@@ -1,10 +1,14 @@
 import { OverstatTournamentResponse } from "../models/overstatModels";
 import { DB } from "../db/db";
-import { DiscordUserRef } from "../types/discord-ref";
+import { Actor, DiscordUserRef } from "../types/discord-ref";
 import { Player } from "../models/Player";
+import { AuthService } from "./auth";
 
 export class OverstatService {
-  constructor(private db: DB) {}
+  constructor(
+    private db: DB,
+    private authService: AuthService,
+  ) {}
 
   private getUrl(tournamentId: string) {
     return `https://overstat.gg/api/stats/${tournamentId}/overall`;
@@ -102,8 +106,10 @@ export class OverstatService {
   }
 
   async getPlayerFromOverstatLink(
+    actor: Actor,
     overstatLink: string,
   ): Promise<Player | undefined> {
+    await this.authService.requirePermission(actor, "scrim_admin");
     const overstatId = await this.validateLinkUrl(overstatLink);
     return this.db.getPlayerFromOverstatId(overstatId);
   }

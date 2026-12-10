@@ -7,7 +7,7 @@ import { ScrimType, ScrimSignup } from "../../src/models/Scrims";
 import { PrioService } from "../../src/services/prio";
 import { ScrimSignupsWithPlayers } from "../../src/db/table.interfaces";
 import SpyInstance = jest.SpyInstance;
-import { AuthService } from "../../src/services/auth";
+import { AuthService, UnauthorizedError } from "../../src/services/auth";
 import { BanService } from "../../src/services/ban";
 import { ScrimService } from "../../src/services/scrim-service";
 import { StaticValueService } from "../../src/services/static-values";
@@ -36,6 +36,13 @@ describe("Signups", () => {
     ...user,
     roleIds,
   });
+
+  // The admin issuing bans in the ban tests below.
+  const banAdmin: Actor = {
+    id: "admin",
+    displayName: "Admin",
+    roleIds: adminRoleIds,
+  };
 
   let insertPlayersSpy: SpyInstance;
 
@@ -651,12 +658,18 @@ describe("Signups", () => {
       jest.spyOn(dbMock, "getScrimSignupsWithPlayers").mockResolvedValue([]);
 
       const result = await signups.removeSignupsWithBannedPlayers(
+        banAdmin,
         [zboy],
         startDate,
         endDate,
       );
 
-      expect(findSpy).toHaveBeenCalledWith([zboy], startDate, endDate);
+      expect(findSpy).toHaveBeenCalledWith(
+        banAdmin,
+        [zboy],
+        startDate,
+        endDate,
+      );
       expect(removeSpy.mock.calls).toEqual([
         ["Team A", correctScrimId],
         ["Team B", correctScrimId],
@@ -685,6 +698,7 @@ describe("Signups", () => {
       jest.spyOn(dbMock, "getScrimSignupsWithPlayers").mockResolvedValue([]);
 
       const result = await signups.removeSignupsWithBannedPlayers(
+        banAdmin,
         [zboy],
         startDate,
         endDate,
@@ -709,6 +723,7 @@ describe("Signups", () => {
         .mockRejectedValue(new Error("cache down"));
 
       const result = await signups.removeSignupsWithBannedPlayers(
+        banAdmin,
         [zboy],
         startDate,
         endDate,
@@ -728,6 +743,7 @@ describe("Signups", () => {
       const removeSpy = jest.spyOn(dbMock, "removeScrimSignup");
 
       const result = await signups.removeSignupsWithBannedPlayers(
+        banAdmin,
         [zboy],
         startDate,
         endDate,
@@ -742,6 +758,35 @@ describe("Signups", () => {
   });
 
   describe("banPlayers()", () => {
+    it("Should refuse a non-admin before adding bans or touching signups", async () => {
+      jest
+        .spyOn(authServiceMock, "requirePermission")
+        .mockRejectedValue(new UnauthorizedError("scrim_admin"));
+      const addBansSpy = jest.spyOn(mockBanService, "addBans");
+      const removeSpy = jest.spyOn(dbMock, "removeScrimSignup");
+
+      await expect(
+        signups.banPlayers(banAdmin, [zboy], {
+          lastDay: new Date(),
+          reason: "r",
+        }),
+      ).rejects.toThrow(UnauthorizedError);
+      await expect(
+        signups.removeSignupsWithBannedPlayers(
+          banAdmin,
+          [zboy],
+          new Date(),
+          new Date(),
+        ),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        banAdmin,
+        "scrim_admin",
+      );
+      expect(addBansSpy).not.toHaveBeenCalled();
+      expect(removeSpy).not.toHaveBeenCalled();
+    });
+
     const startDate = new Date("2026-12-07T15:00:00-05:00");
     const endDate = new Date("2026-12-10T23:59:59-05:00");
     const ban = {
@@ -767,15 +812,21 @@ describe("Signups", () => {
       jest.spyOn(dbMock, "removeScrimSignup").mockResolvedValue("removed");
       jest.spyOn(dbMock, "getScrimSignupsWithPlayers").mockResolvedValue([]);
 
-      const result = await signups.banPlayers([zboy], ban);
+      const result = await signups.banPlayers(banAdmin, [zboy], ban);
 
       expect(addBansSpy).toHaveBeenCalledWith(
+        banAdmin,
         [zboy],
         startDate,
         endDate,
         "being mean",
       );
-      expect(findSpy).toHaveBeenCalledWith([zboy], startDate, endDate);
+      expect(findSpy).toHaveBeenCalledWith(
+        banAdmin,
+        [zboy],
+        startDate,
+        endDate,
+      );
       expect(result).toEqual({
         startDate,
         endDate,
@@ -796,13 +847,19 @@ describe("Signups", () => {
         .spyOn(mockBanService, "findSignupsWithBannedPlayers")
         .mockResolvedValue([]);
 
-      const result = await signups.banPlayers([zboy], {
+      const result = await signups.banPlayers(banAdmin, [zboy], {
         lastDay: ban.lastDay,
         reason: ban.reason,
       });
       jest.useRealTimers();
 
-      expect(addBansSpy).toHaveBeenCalledWith([zboy], now, endDate, ban.reason);
+      expect(addBansSpy).toHaveBeenCalledWith(
+        banAdmin,
+        [zboy],
+        now,
+        endDate,
+        ban.reason,
+      );
       expect(result.startDate).toEqual(now);
       expect(result.endDate).toEqual(endDate);
     });
@@ -816,7 +873,9 @@ describe("Signups", () => {
         "findSignupsWithBannedPlayers",
       );
 
-      await expect(signups.banPlayers([zboy], ban)).rejects.toThrow("db down");
+      await expect(signups.banPlayers(banAdmin, [zboy], ban)).rejects.toThrow(
+        "db down",
+      );
       expect(findSpy).not.toHaveBeenCalled();
     });
 
@@ -826,7 +885,7 @@ describe("Signups", () => {
         .spyOn(mockBanService, "findSignupsWithBannedPlayers")
         .mockRejectedValue(new Error("lookup failed"));
 
-      const result = await signups.banPlayers([zboy], ban);
+      const result = await signups.banPlayers(banAdmin, [zboy], ban);
 
       expect(result).toEqual({
         startDate,
