@@ -1,34 +1,37 @@
 import * as fs from "node:fs";
 import { DB } from "../db/db";
+import { Actor } from "../types/discord-ref";
+import { AuthService } from "./auth";
+import {
+  buildMmrMap,
+  fetchMmrFromNhost,
+  MmrApiResponse,
+  MmrEntry,
+} from "./mmr-data";
 
 const CACHE_FILE = "mmr-cache.json";
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const API_URL = "https://vesa.apexapm.com/API/stats/all.php";
-const MMR_FILE_NAME = "apm-mmr.json";
-
-interface MmrEntry {
-  nucleusHash: string;
-  weighted_overall_contribution: number;
-}
-
-interface MmrApiResponse {
-  status: string;
-  data: MmrEntry[];
-}
-
 interface MmrCache {
   fetchedAt: string;
   data: MmrEntry[];
 }
 
 export class MmrService {
-  constructor(private db: DB) {}
+  constructor(
+    private db: DB,
+    private authService: AuthService,
+  ) {}
 
-  async getMmrMap(forceRefresh = false): Promise<Map<string, number>> {
+  async getMmrMap(
+    actor: Actor,
+    forceRefresh = false,
+  ): Promise<Map<string, number>> {
+    await this.authService.requirePermission(actor, "scrim_admin");
     if (!forceRefresh) {
       const cached = this.readCache();
       if (cached) {
-        return this.buildMap(cached.data);
+        return buildMmrMap({ status: "cached", data: cached.data });
       }
     }
     return this.fetchAndCache();
@@ -51,19 +54,15 @@ export class MmrService {
   private async fetchAndCache(): Promise<Map<string, number>> {
     const json = process.env.FETCH_MMR_FROM_APM
       ? await this.fetchFromApexapm()
-      : await this.fetchFromNhost();
+      : await fetchMmrFromNhost(this.db);
 
-    if (!Array.isArray(json.data)) {
-      throw new Error(
-        `MMR API returned unexpected shape: status=${json.status}`,
-      );
-    }
+    const map = buildMmrMap(json);
     const cache: MmrCache = {
       fetchedAt: new Date().toISOString(),
       data: json.data,
     };
     fs.writeFileSync(CACHE_FILE, JSON.stringify(cache));
-    return this.buildMap(json.data);
+    return map;
   }
 
   private async fetchFromApexapm(): Promise<MmrApiResponse> {
@@ -72,19 +71,5 @@ export class MmrService {
       throw new Error(`MMR API responded with status ${response.status}`);
     }
     return response.json() as Promise<MmrApiResponse>;
-  }
-
-  private async fetchFromNhost(): Promise<MmrApiResponse> {
-    const blob = await this.db.downloadFileByName(MMR_FILE_NAME);
-    return JSON.parse(await blob.text());
-  }
-
-  private buildMap(data: MmrEntry[]): Map<string, number> {
-    const map = new Map<string, number>();
-    for (const entry of data) {
-      // nucleusHash from apm is currently the overstatId of a Player, this may change in future so keep an eye on it
-      map.set(entry.nucleusHash, entry.weighted_overall_contribution);
-    }
-    return map;
   }
 }

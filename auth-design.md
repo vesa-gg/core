@@ -47,7 +47,7 @@ Planned, not built: `lobby_hosts(lobby_id, player_id)`, `league_staff(season_id,
 
 ### Transition: two tables for a while
 
-Bots on core 0.3.0 or older read `scrim_admin_roles` through `AuthService.memberIsAdmin`, and their `/add-admin-role` / `/remove-admin-role` write to it. Core 0.4.0 removed `memberIsAdmin`, `addAdminRoles` / `removeAdminRoles` and the `scrim_admin_roles` DB queries outright (pre-release, so no deprecation period): use `can(actor, "scrim_admin")`, `grantPermission(roles, "scrim_admin")` and `revokePermission(roleIds, "scrim_admin")`. No code reads `scrim_admin_roles` any more; only the table remains, for a later migration to drop.
+Bots on core 0.3.0 or older read `scrim_admin_roles` through `AuthService.memberIsAdmin`, and their `/add-admin-role` / `/remove-admin-role` write to it. Core 0.4.0 removed `memberIsAdmin`, `addAdminRoles` / `removeAdminRoles` and the `scrim_admin_roles` DB queries outright (pre-release, so no deprecation period): use `can(actor, "scrim_admin")`, `grantPermission(actor, roles, "scrim_admin")` and `revokePermission(actor, roleIds, "scrim_admin")` (the leading `actor` arrived in core 0.6.0). No code reads `scrim_admin_roles` any more; only the table remains, for a later migration to drop.
 
 No admin roles were changed with the old commands after `add_role_permissions` deployed, so its one-time copy is still accurate and no re-sync is needed. **Between core 0.4.0 merging and the bot running it, don't use `/add-admin-role` or `/remove-admin-role`**: the old bot would write only to `scrim_admin_roles`, and the new bot would not see it. If that happens anyway, copy the change into `role_permissions` with a migration.
 
@@ -57,9 +57,25 @@ No admin roles were changed with the old commands after `add_role_permissions` d
 authService.can(actor, "scrim_admin")              // Promise<boolean>
 authService.can(actor, "lobby_host", { lobbyId })  // scope accepted, not read yet
 authService.permissionsFor(actor)                  // Promise<Set<Permission>>, for building UI
-authService.grantPermission([{ discordRoleId, roleName, guildId }], "lobby_host")
-authService.revokePermission([discordRoleId], "lobby_host")
+authService.requirePermission(actor, "scrim_admin") // throws UnauthorizedError
+authService.grantPermission(actor, [{ discordRoleId, roleName, guildId }], "lobby_host")
+authService.revokePermission(actor, [discordRoleId], "lobby_host")
 ```
+
+**Admin actions check inside core (core 0.6.0).** Every admin-only service method takes the `Actor` as its first argument and calls `requirePermission(actor, "scrim_admin")` before touching any data, so neither the bot nor the Worker can skip the check. Today that is:
+
+| Service | Methods |
+|---|---|
+| `SignupService` | `banPlayers`, `removeSignupsWithBannedPlayers` |
+| `ScrimSeedingService` | `listActiveScrims`, `getScrimSeeding` |
+| `BanService` | `addBans`, `expungeBans`, `findSignupsWithBannedPlayers` |
+| `PrioService` | `addPrio`, `setPlayerPrio`, `expungePlayerPrio` |
+| `ScrimService` | `createScrim`, `computeScrim`, `closeScrim` |
+| `AuthService` | `grantPermission`, `revokePermission` |
+| `OverstatService` | `getPlayerFromOverstatLink` |
+| `MmrService` | `getMmrMap` |
+
+A new admin method follows the same rule. Methods that members also call (`addTeam`, roster changes, `getPlayerOverstat`, league signups) are not on this list. **Signups are public:** `getSignups` (teams, rosters, order, and each team's prio amount and reasons) takes no actor, and players' `elo` is already public through Hasura's `public` role. **MMR is private:** `getMmrMap` requires `scrim_admin`, so MMR seeding (`seedLobbiesByMmr`) only works on data an admin fetched. Of the member-callable methods, the ones that need a self-or-admin rule check it inside the method: `RosterService`, and `OverstatService.linkOverstat` / `getOverstatLink`, which let a member act on themselves and require `scrim_admin` for anyone else. The only other way to set an overstat is `resolvePlayerOverstatLinks`, which `LeagueService` runs on every signup, sub and roster change: whoever names a player can set their first link, but never change one already stored. `addPlayerOverstatLink`, which overwrites, is private. Pure helpers that read no data, like `seedLobbies` and `seedLobbiesByMmr`, take no actor. `ScrimSeedingService` (the website's scrim admin screen) returns each player's MMR, so it requires `scrim_admin`; it loads MMR through the runtime-neutral `fetchMmrFromNhost` / `buildMmrMap` in `mmr-data.ts`, which `MmrService` also uses. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. Every admin method checks `scrim_admin` because that is what the bot's `AdminCommand` checks; moving league or moderation actions onto `league_admin` / `moderator` is a later change.
 
 As built (core 0.4.0):
 
@@ -70,7 +86,7 @@ As built (core 0.4.0):
 - `permission` is a Hasura enum (`permissions_enum`), so the queries write it as a bare GraphQL literal, after checking it against `PERMISSIONS`.
 - Granting is an upsert on `(discord_role_id, permission)`: re-granting refreshes `role_name` instead of failing on the unique constraint.
 
-- **Discord bot:** builds the `Actor` from `interaction.member.roles` (roles from the server the command was run in only) and calls `can()` before acting. Discord's command permission settings only hide commands; they are not the security check.
+- **Discord bot:** builds the `Actor` from `interaction.member.roles` (roles from the server the command was run in only), calls `can()` before acting, and passes the `Actor` to every admin method, which checks again in core. Discord's command permission settings only hide commands; they are not the security check.
 - **Website:** the browser sends its Nhost access token to the Worker. The Worker verifies it, resolves the Discord ID, fetches roles from both servers, and calls `can()`. `/me` returns `{ discordId, displayName, permissions[] }` so VESAWeb can decide which UI to show.
 - **Inside Discord:** channel access follows Discord roles natively. If the database assigns a per-record role (lobby host), the bot may also give a matching Discord role for channel access. That copy only goes database → Discord; authorization never reads it back.
 

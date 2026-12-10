@@ -1,7 +1,9 @@
 import { DB } from "../db/db";
-import { DiscordUserRef } from "../types/discord-ref";
+import { Actor, DiscordUserRef } from "../types/discord-ref";
 import { Scrim } from "../models/Scrims";
 import { Player } from "../models/Player";
+import { AuthService } from "./auth";
+import { assertDateRange } from "../utility/time";
 
 export interface BannedPlayerSignup {
   scrimId: string;
@@ -12,23 +14,31 @@ export interface BannedPlayerSignup {
 }
 
 export class BanService {
-  constructor(private db: DB) {}
+  constructor(
+    private db: DB,
+    private authService: AuthService,
+  ) {}
 
   async addBans(
+    actor: Actor,
     usersToBan: DiscordUserRef[],
     startDate: Date,
     endDate: Date,
     reason: string,
   ): Promise<string[]> {
+    await this.authService.requirePermission(actor, "scrim_admin");
+    assertDateRange(startDate, endDate);
     const playerIds = await this.getPlayerIds(usersToBan);
     return await this.db.addBans(playerIds, startDate, endDate, reason);
   }
 
   async expungeBans(
+    actor: Actor,
     banIds: string[],
   ): Promise<
     { playerDiscordId: string; playerDisplayName: string; endDate: Date }[]
   > {
+    await this.authService.requirePermission(actor, "scrim_admin");
     return await this.db.expungeBans(banIds);
   }
 
@@ -55,10 +65,12 @@ export class BanService {
    * player, so admins can deal with them.
    */
   async findSignupsWithBannedPlayers(
+    actor: Actor,
     bannedUsers: DiscordUserRef[],
     startDate: Date,
     endDate: Date,
   ): Promise<BannedPlayerSignup[]> {
+    await this.authService.requirePermission(actor, "scrim_admin");
     const bannedById = new Map(bannedUsers.map((user) => [user.id, user]));
     const scrims = (await this.db.getActiveScrims()).filter((scrim) => {
       const scrimDate = new Date(scrim.dateTimeField);

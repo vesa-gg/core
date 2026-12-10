@@ -1,18 +1,24 @@
 import { OverstatService } from "../../src/services/overstat";
 import { mockOverstatResponse } from "../mocks/overstat-response.mock";
-import { DiscordUserRef } from "../../src/types/discord-ref";
+import { Actor, DiscordUserRef } from "../../src/types/discord-ref";
+import { AuthService, UnauthorizedError } from "../../src/services/auth";
+import { provideMagickalMock } from "../mocks/magickal-mock";
 import { Player } from "../../src/models/Player";
+import { LeaguePlayer } from "../../src/models/league-models";
 import { DbMock } from "../mocks/db.mock";
 
 describe("Overstat", () => {
   let overstatService: OverstatService;
   let dbMock: DbMock;
+  let authServiceMock: jest.Mocked<AuthService>;
+  const admin: Actor = { id: "admin", displayName: "Admin", roleIds: ["r"] };
   const overstatLink =
     "https://overstat.gg/tournament/vesa/9994.The_Void_Scrim_Lobby_1_8pm_11_/standings/overall/scoreboard";
 
   beforeEach(() => {
     dbMock = new DbMock();
-    overstatService = new OverstatService(dbMock);
+    authServiceMock = provideMagickalMock(AuthService);
+    overstatService = new OverstatService(dbMock, authServiceMock);
     global.fetch = jest.fn();
   });
 
@@ -77,8 +83,8 @@ describe("Overstat", () => {
       id: "discord id",
       displayName: "TheHeuman",
     };
-    await overstatService.addPlayerOverstatLink(
-      discordUser,
+    await overstatService.linkOverstat(
+      { ...discordUser, roleIds: [] },
       "https://overstat.gg/player/357606/overview",
     );
     expect(insertPlayerSpy).toHaveBeenCalledWith(
@@ -101,8 +107,8 @@ describe("Overstat", () => {
       );
 
       const causeException = async () => {
-        await overstatService.addPlayerOverstatLink(
-          discordUser,
+        await overstatService.linkOverstat(
+          { ...discordUser, roleIds: [] },
           "F5 | StabJackal",
         );
       };
@@ -117,8 +123,8 @@ describe("Overstat", () => {
       );
 
       const causeException = async () => {
-        await overstatService.addPlayerOverstatLink(
-          discordUser,
+        await overstatService.linkOverstat(
+          { ...discordUser, roleIds: [] },
           "https://google.com/player/357606/overview",
         );
       };
@@ -133,8 +139,8 @@ describe("Overstat", () => {
       );
 
       const causeException = async () => {
-        await overstatService.addPlayerOverstatLink(
-          discordUser,
+        await overstatService.linkOverstat(
+          { ...discordUser, roleIds: [] },
           "https://overstat.gg/account/overview",
         );
       };
@@ -151,8 +157,8 @@ describe("Overstat", () => {
       );
 
       const causeException = async () => {
-        await overstatService.addPlayerOverstatLink(
-          discordUser,
+        await overstatService.linkOverstat(
+          { ...discordUser, roleIds: [] },
           "https://overstat.gg/player/TheHeuman/overview",
         );
       };
@@ -179,5 +185,244 @@ describe("Overstat", () => {
     });
     expect(getPlayerSpy).toHaveBeenCalledWith("discord id");
     expect(overstatLink).toEqual("https://overstat.gg/player/357606/overview");
+  });
+
+  describe("getPlayerFromOverstatLink()", () => {
+    const playerLink = "https://overstat.gg/player/357606/overview";
+
+    it("Should look the player up by overstat id for an admin", async () => {
+      const lookupSpy = jest
+        .spyOn(dbMock, "getPlayerFromOverstatId")
+        .mockResolvedValue(undefined);
+      await overstatService.getPlayerFromOverstatLink(admin, playerLink);
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_admin",
+      );
+      expect(lookupSpy).toHaveBeenCalledWith("357606");
+    });
+
+    it("Should refuse a non-admin without looking anyone up", async () => {
+      authServiceMock.requirePermission.mockRejectedValue(
+        new UnauthorizedError("scrim_admin"),
+      );
+      const lookupSpy = jest.spyOn(dbMock, "getPlayerFromOverstatId");
+      await expect(
+        overstatService.getPlayerFromOverstatLink(admin, playerLink),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(lookupSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("linkOverstat() / getOverstatLink()", () => {
+    const playerLink = "https://overstat.gg/player/357606/overview";
+    const member: Actor = {
+      id: "member id",
+      displayName: "Member",
+      roleIds: [],
+    };
+    const other: DiscordUserRef = { id: "other id", displayName: "Other" };
+
+    beforeEach(() => {
+      jest
+        .spyOn(dbMock, "insertPlayerIfNotExists")
+        .mockResolvedValue({ id: "db id" } as Player);
+      jest.spyOn(dbMock, "getPlayerFromDiscordId").mockResolvedValue({
+        id: "db id",
+        displayName: "x",
+        overstatId: "357606",
+        discordId: "x",
+      });
+    });
+
+    it("Should let a member link and get their own overstat without a permission check", async () => {
+      const insertSpy = jest.spyOn(dbMock, "insertPlayerIfNotExists");
+      const linked = await overstatService.linkOverstat(member, playerLink);
+      expect(linked).toEqual({ id: "member id", displayName: "Member" });
+      expect(insertSpy).toHaveBeenCalledWith("member id", "Member", "357606");
+
+      const fetched = await overstatService.getOverstatLink(member, {
+        id: "member id",
+        displayName: "Member",
+      });
+      expect(fetched).toEqual({
+        player: { id: "member id", displayName: "Member" },
+        link: playerLink,
+      });
+      expect(authServiceMock.requirePermission).not.toHaveBeenCalled();
+    });
+
+    it("Should let an admin link and get someone else's overstat", async () => {
+      const insertSpy = jest.spyOn(dbMock, "insertPlayerIfNotExists");
+      expect(
+        await overstatService.linkOverstat(admin, playerLink, other),
+      ).toEqual(other);
+      expect(insertSpy).toHaveBeenCalledWith("other id", "Other", "357606");
+      expect(await overstatService.getOverstatLink(admin, other)).toEqual({
+        player: other,
+        link: playerLink,
+      });
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_admin",
+      );
+    });
+
+    it("Should refuse a member acting on someone else before touching data", async () => {
+      authServiceMock.requirePermission.mockRejectedValue(
+        new UnauthorizedError("scrim_admin"),
+      );
+      const insertSpy = jest.spyOn(dbMock, "insertPlayerIfNotExists");
+      const getSpy = jest.spyOn(dbMock, "getPlayerFromDiscordId");
+      await expect(
+        overstatService.linkOverstat(member, playerLink, other),
+      ).rejects.toThrow(UnauthorizedError);
+      await expect(
+        overstatService.getOverstatLink(member, other),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(insertSpy).not.toHaveBeenCalled();
+      expect(getSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("resolvePlayerOverstatLinks()", () => {
+    const url = (id: string) => `https://overstat.gg/player/${id}/overview`;
+    const captain: LeaguePlayer = {
+      name: "Captain",
+      discordId: "captain",
+      overstatLink: url("111"),
+    };
+    const linked: LeaguePlayer = {
+      name: "Linked",
+      discordId: "linked",
+      overstatLink: "none",
+    };
+    const newbie: LeaguePlayer = {
+      name: "Newbie",
+      discordId: "newbie",
+      overstatLink: undefined,
+    };
+    // captain: stored 111; linked: stored 222; newbie and anyone else: no row.
+    const stored: Record<string, Player | undefined> = {
+      captain: {
+        id: "c",
+        discordId: "captain",
+        displayName: "Captain",
+        overstatId: "111",
+      },
+      linked: {
+        id: "l",
+        discordId: "linked",
+        displayName: "Linked",
+        overstatId: "222",
+      },
+    };
+    let insertSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      jest
+        .spyOn(dbMock, "getPlayerFromDiscordId")
+        .mockImplementation(async (discordId: string) => stored[discordId]);
+      insertSpy = jest
+        .spyOn(dbMock, "insertPlayerIfNotExists")
+        .mockResolvedValue({ id: "db id" } as Player);
+    });
+
+    it("Should use stored links for none or missing input and keep matching links", async () => {
+      const result = await overstatService.resolvePlayerOverstatLinks([
+        captain,
+        linked,
+        newbie,
+      ]);
+      expect(result.map((p) => p.overstatLink)).toEqual([
+        url("111"),
+        url("222"),
+        undefined,
+      ]);
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should save a first link for a player with none, as the canonical url", async () => {
+      const result = await overstatService.resolvePlayerOverstatLinks([
+        {
+          ...newbie,
+          overstatLink: "https://overstat.gg/player/333.Newbie/overview",
+        },
+      ]);
+      expect(result[0].overstatLink).toEqual(url("333"));
+      expect(insertSpy).toHaveBeenCalledWith("newbie", "Newbie", "333");
+    });
+
+    it("Should treat None and empty input like no link", async () => {
+      const result = await overstatService.resolvePlayerOverstatLinks([
+        { ...linked, overstatLink: "None" },
+        { ...newbie, overstatLink: "  " },
+      ]);
+      expect(result.map((p) => p.overstatLink)).toEqual([
+        url("222"),
+        undefined,
+      ]);
+    });
+
+    it("Should reject a link that doesn't match the stored one and save nothing", async () => {
+      await expect(
+        overstatService.resolvePlayerOverstatLinks([
+          { ...newbie, overstatLink: url("333") },
+          { ...captain, overstatLink: url("999") },
+        ]),
+      ).rejects.toThrow(
+        "Overstat provided for Captain does not match the overstat already linked to them",
+      );
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should reject an invalid link, naming the player, and save nothing", async () => {
+      await expect(
+        overstatService.resolvePlayerOverstatLinks([
+          { ...newbie, overstatLink: url("333") },
+          { ...linked, overstatLink: "https://example.com/player/1" },
+        ]),
+      ).rejects.toThrow(
+        "Invalid overstat link for Linked: Not an overstat link",
+      );
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should reject different links for a player named twice and save nothing", async () => {
+      await expect(
+        overstatService.resolvePlayerOverstatLinks([
+          { ...newbie, overstatLink: url("333") },
+          { ...newbie, overstatLink: url("444") },
+        ]),
+      ).rejects.toThrow("Different overstat links were provided for Newbie");
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should save a player named twice once, and give every mention their link", async () => {
+      const result = await overstatService.resolvePlayerOverstatLinks([
+        { ...newbie, overstatLink: "none" },
+        { ...newbie, overstatLink: url("333") },
+        { ...newbie, overstatLink: url("333") },
+      ]);
+      expect(result.map((p) => p.overstatLink)).toEqual([
+        url("333"),
+        url("333"),
+        url("333"),
+      ]);
+      expect(insertSpy).toHaveBeenCalledTimes(1);
+      expect(insertSpy).toHaveBeenCalledWith("newbie", "Newbie", "333");
+    });
+
+    it("Should throw when a lookup fails instead of treating it as no link", async () => {
+      jest
+        .spyOn(dbMock, "getPlayerFromDiscordId")
+        .mockRejectedValue(new Error("db down"));
+      await expect(
+        overstatService.resolvePlayerOverstatLinks([
+          { ...newbie, overstatLink: url("333") },
+        ]),
+      ).rejects.toThrow("db down");
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
   });
 });

@@ -1,19 +1,72 @@
+import { assertDateRange, inclusiveEasternRange } from "../utility/time";
 import { DB } from "../db/db";
-import { DiscordUserRef } from "../types/discord-ref";
+import { Actor, DiscordUserRef } from "../types/discord-ref";
 import { Scrim, ScrimSignup, ScrimType } from "../models/Scrims";
 import { ExpungedPlayerPrio, PlayerMap, PlayerPrio } from "../models/Prio";
 import { Player } from "../models/Player";
 import { LeagueService } from "./league";
 import { AlertSink } from "../types/notifications";
+import { AuthService } from "./auth";
 
 export class PrioService {
   constructor(
     private db: DB,
     private leagueService: LeagueService,
     private alertService: AlertSink,
+    private authService: AuthService,
   ) {}
 
+  /**
+   * Gives players prio from `startDate` (now, if not given) through the whole
+   * of `lastDay` in Eastern time.
+   */
+  async addPrio(
+    actor: Actor,
+    prioUsers: DiscordUserRef[],
+    prio: {
+      lastDay: Date;
+      startDate?: Date | null;
+      amount: number;
+      reason: string;
+    },
+  ): Promise<{ prioIds: string[]; startDate: Date; endDate: Date }> {
+    await this.authService.requirePermission(actor, "scrim_admin");
+    const { startDate, endDate } = inclusiveEasternRange(
+      prio.lastDay,
+      prio.startDate,
+    );
+    const prioIds = await this.insertPrio(
+      prioUsers,
+      startDate,
+      endDate,
+      prio.amount,
+      prio.reason,
+    );
+    return { prioIds, startDate, endDate };
+  }
+
   async setPlayerPrio(
+    actor: Actor,
+    prioUsers: DiscordUserRef[],
+    startDate: Date,
+    endDate: Date,
+    amount: number,
+    reason: string,
+  ): Promise<string[]> {
+    await this.authService.requirePermission(actor, "scrim_admin");
+    assertDateRange(startDate, endDate);
+    return this.insertPrio(prioUsers, startDate, endDate, amount, reason);
+  }
+
+  async expungePlayerPrio(
+    actor: Actor,
+    prioIds: string[],
+  ): Promise<ExpungedPlayerPrio[]> {
+    await this.authService.requirePermission(actor, "scrim_admin");
+    return await this.db.expungePrio(prioIds);
+  }
+
+  private async insertPrio(
     prioUsers: DiscordUserRef[],
     startDate: Date,
     endDate: Date,
@@ -22,10 +75,6 @@ export class PrioService {
   ): Promise<string[]> {
     const playerIds = await this.getPlayerIds(prioUsers);
     return await this.db.setPrio(playerIds, startDate, endDate, amount, reason);
-  }
-
-  async expungePlayerPrio(prioIds: string[]): Promise<ExpungedPlayerPrio[]> {
-    return await this.db.expungePrio(prioIds);
   }
 
   // changes teams in place and returns the teams, does NOT sort

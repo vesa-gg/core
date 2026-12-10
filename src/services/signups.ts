@@ -10,6 +10,120 @@ import { BannedPlayerSignup, BanService } from "./ban";
 import { ScrimService } from "./scrim-service";
 import { StaticValueService } from "./static-values";
 import { OVERSTAT_LINK_CHANNEL_URL } from "../utility/utility";
+import { inclusiveEasternRange } from "../utility/time";
+
+export interface ScrimBanResult {
+  /** When the ban starts. */
+  startDate: Date;
+  /** When the ban ends: 11:59:59 PM Eastern on the last day picked. */
+  endDate: Date;
+  /** One ban id per user, in the order the users were given. */
+  banIds: string[];
+  /** Signups removed because a banned player is on the roster. */
+  removed: BannedPlayerSignup[];
+  /** Signups that should have been removed but couldn't be. */
+  failed: { signup: BannedPlayerSignup; error: string }[];
+  /** True when signups couldn't be checked at all; admins must check by hand. */
+  signupCheckFailed: boolean;
+}
+
+export interface SeededTeam {
+  team: ScrimSignup;
+  /** Which lobby the team is seeded into, counted from 1. */
+  lobby: number;
+  /** True when the team has no players or any player has no known rating. */
+  missingRating: boolean;
+  /** The average rating of the players whose rating is known, or 0 if none is. */
+  teamRating: number;
+  /** Each player's rating, in roster order; undefined when unknown. */
+  playerRatings: (number | undefined)[];
+}
+
+export interface MmrSeededTeam {
+  team: ScrimSignup;
+  /** Which lobby the team is seeded into, counted from 1. */
+  lobby: number;
+  /** True when the team has no players or any player has no known MMR. */
+  missingMmr: boolean;
+  /** The average MMR of the players whose MMR is known, or 0 if none is. */
+  teamMmr: number;
+  /** Each player's MMR, in roster order; undefined when unknown. */
+  playerMmrs: (number | undefined)[];
+}
+
+/**
+ * Orders signups by prio, then signup time, and cuts the main list at a
+ * multiple of the lobby size (at least one lobby). The rest is the wait list.
+ */
+export function splitSignups(
+  teams: ScrimSignup[],
+  lobbySize: number,
+): { mainList: ScrimSignup[]; waitList: ScrimSignup[] } {
+  const waitlistCutoff =
+    lobbySize * Math.floor(teams.length / lobbySize) || lobbySize;
+  const sortedTeams = [...teams].sort((teamA, teamB) => {
+    const prioResult = (teamB.prio?.amount ?? 0) - (teamA.prio?.amount ?? 0);
+    if (prioResult !== 0) {
+      return prioResult;
+    }
+    return teamA.date.valueOf() - teamB.date.valueOf();
+  });
+  return {
+    mainList: sortedTeams.splice(0, waitlistCutoff),
+    waitList: sortedTeams,
+  };
+}
+
+/**
+ * Seeds main-list teams into lobbies by team rating, strongest first. A
+ * team's rating is the average of its players' known ratings. Teams with a
+ * missing rating go first so admins place them by hand. Returns null when
+ * there are fewer than two full lobbies, since there's nothing to split.
+ *
+ * Works with any per-player rating keyed by Overstat id: ELO or MMR.
+ *
+ * Known issue: one unrated player puts a whole team first, so new players'
+ * teams start in lobby 1 whatever their strength. The scrim admin screen
+ * flags these teams for admins to move.
+ */
+export function seedLobbies(
+  teams: ScrimSignup[],
+  ratings: Map<string, number>,
+  lobbySize: number,
+): SeededTeam[] | null {
+  if (teams.length < lobbySize * 2) {
+    return null;
+  }
+  return teams
+    .map((team) => {
+      const playerRatings = team.players.map((player) =>
+        player.overstatId ? ratings.get(player.overstatId) : undefined,
+      );
+      const known = playerRatings.filter(
+        (rating): rating is number => rating !== undefined,
+      );
+      return {
+        team,
+        missingRating:
+          team.players.length === 0 || known.length < playerRatings.length,
+        teamRating:
+          known.length > 0
+            ? known.reduce((sum, rating) => sum + rating, 0) / known.length
+            : 0,
+        playerRatings,
+      };
+    })
+    .sort((a, b) => {
+      if (a.missingRating !== b.missingRating) {
+        return a.missingRating ? -1 : 1;
+      }
+      return b.teamRating - a.teamRating;
+    })
+    .map((seeded, index) => ({
+      ...seeded,
+      lobby: Math.floor(index / lobbySize) + 1,
+    }));
+}
 
 export class SignupService {
   constructor(
@@ -93,12 +207,76 @@ export class SignupService {
   }
 
   /**
+   * Scrim bans players and removes the signups they're already on. Use this,
+   * not BanService.addBans, whenever a ban is issued: bans are only checked at
+   * signup and sub time, so without this a team that signed up before the ban
+   * keeps the banned player.
+   *
+   * Requires `scrim_admin`; throws UnauthorizedError otherwise.
+   *
+   * Throws if the bans can't be added. Once they are, a failure to clear
+   * signups is reported (alert plus `signupCheckFailed`) instead of thrown,
+   * so the caller can still confirm the ban.
+   *
+   * The ban runs from `startDate` (now, if not given) through the whole of
+   * `lastDay` in Eastern time.
+   */
+  async banPlayers(
+    actor: Actor,
+    users: DiscordUserRef[],
+    ban: { lastDay: Date; startDate?: Date | null; reason: string },
+  ): Promise<ScrimBanResult> {
+    await this.authService.requirePermission(actor, "scrim_admin");
+    const { startDate, endDate } = inclusiveEasternRange(
+      ban.lastDay,
+      ban.startDate,
+    );
+    const reason = ban.reason;
+    const banIds = await this.banService.addBans(
+      actor,
+      users,
+      startDate,
+      endDate,
+      reason,
+    );
+    try {
+      const { removed, failed } = await this.removeSignupsWithBannedPlayers(
+        actor,
+        users,
+        startDate,
+        endDate,
+      );
+      return {
+        startDate,
+        endDate,
+        banIds,
+        removed,
+        failed,
+        signupCheckFailed: false,
+      };
+    } catch (e) {
+      await this.alertService.warn(
+        `Unable to check signups for newly scrim banned players: ${e}`,
+      );
+      return {
+        startDate,
+        endDate,
+        banIds,
+        removed: [],
+        failed: [],
+        signupCheckFailed: true,
+      };
+    }
+  }
+
+  /**
    * Bans are checked at signup and sub time, so a team that signed up before
    * a ban was issued keeps the banned player. Called when a ban is added, this
    * removes every signup for an active scrim inside the ban window that has a
    * banned player on its roster. One failed removal doesn't stop the rest.
    */
   async removeSignupsWithBannedPlayers(
+    actor: Actor,
     bannedUsers: DiscordUserRef[],
     startDate: Date,
     endDate: Date,
@@ -106,7 +284,9 @@ export class SignupService {
     removed: BannedPlayerSignup[];
     failed: { signup: BannedPlayerSignup; error: string }[];
   }> {
+    await this.authService.requirePermission(actor, "scrim_admin");
     const affected = await this.banService.findSignupsWithBannedPlayers(
+      actor,
       bannedUsers,
       startDate,
       endDate,
@@ -182,20 +362,35 @@ export class SignupService {
     mainList: ScrimSignup[];
     waitList: ScrimSignup[];
   } {
-    const lobbySize = this.lobbySize;
-    const waitlistCutoff =
-      lobbySize * Math.floor(teams.length / lobbySize) || lobbySize;
-    const sortedTeams = [...teams].sort((teamA, teamB) => {
-      const prioResult = (teamB.prio?.amount ?? 0) - (teamA.prio?.amount ?? 0);
-      if (prioResult !== 0) {
-        return prioResult;
-      }
-      return teamA.date.valueOf() - teamB.date.valueOf();
-    });
-    return {
-      mainList: sortedTeams.splice(0, waitlistCutoff),
-      waitList: sortedTeams,
-    };
+    return splitSignups(teams, this.lobbySize);
+  }
+
+  /** The exported seedLobbies with this service's lobby size. */
+  seedLobbies(
+    teams: ScrimSignup[],
+    ratings: Map<string, number>,
+  ): SeededTeam[] | null {
+    return seedLobbies(teams, ratings, this.lobbySize);
+  }
+
+  /**
+   * seedLobbies with MMR field names, for the bot's MMR seeding CSV.
+   *
+   * @param mmrMap player MMR by Overstat id, from MmrService.getMmrMap
+   */
+  seedLobbiesByMmr(
+    teams: ScrimSignup[],
+    mmrMap: Map<string, number>,
+  ): MmrSeededTeam[] | null {
+    return (
+      this.seedLobbies(teams, mmrMap)?.map((seeded) => ({
+        team: seeded.team,
+        lobby: seeded.lobby,
+        missingMmr: seeded.missingRating,
+        teamMmr: seeded.teamRating,
+        playerMmrs: seeded.playerRatings,
+      })) ?? null
+    );
   }
 
   static convertDbToScrimSignup(
