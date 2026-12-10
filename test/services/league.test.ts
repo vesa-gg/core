@@ -14,6 +14,8 @@ import {
   VesaDivision,
 } from "../../src/models/league-models";
 import { DiscordUserRef } from "../../src/types/discord-ref";
+import { OverstatService } from "../../src/services/overstat";
+import { provideMagickalMock } from "../mocks/magickal-mock";
 
 const mockRepository: jest.Mocked<LeagueDataRepository> = {
   writeSignup: jest.fn(),
@@ -24,6 +26,7 @@ const mockRepository: jest.Mocked<LeagueDataRepository> = {
 
 describe("League Service", () => {
   let leagueService: LeagueService;
+  let overstatServiceMock: jest.Mocked<OverstatService>;
 
   const player1: SheetsPlayer = {
     name: "Player 1",
@@ -61,8 +64,13 @@ describe("League Service", () => {
   };
 
   beforeEach(() => {
-    leagueService = new LeagueService(mockRepository);
     jest.clearAllMocks();
+    overstatServiceMock = provideMagickalMock(OverstatService);
+    // By default the resolver passes players through unchanged.
+    overstatServiceMock.resolvePlayerOverstatLinks.mockImplementation(
+      async (players) => players,
+    );
+    leagueService = new LeagueService(mockRepository, overstatServiceMock);
   });
 
   describe("signup", () => {
@@ -92,6 +100,58 @@ describe("League Service", () => {
 
       expect(mockRepository.writeSignup).toHaveBeenCalledWith(signupData);
       expect(result).toEqual({ ...repoResult, timing: "season_started" });
+    });
+
+    it("Should write the players with their resolved overstat links", async () => {
+      const resolvedLink = "https://overstat.gg/player/3/overview";
+      overstatServiceMock.resolvePlayerOverstatLinks.mockImplementationOnce(
+        async (players) =>
+          players.map((p) =>
+            p.discordId === "player3id"
+              ? { ...p, overstatLink: resolvedLink }
+              : p,
+          ),
+      );
+      mockRepository.writeSignup.mockResolvedValueOnce({
+        rowNumber: 5,
+        seasonInfo,
+      });
+
+      await leagueService.signup(
+        signupData.teamName,
+        signupData.teamNoDays,
+        signupData.teamCompKnowledge,
+        player1,
+        player2,
+        player3,
+        signupData.additionalComments,
+      );
+
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).toHaveBeenCalledWith([player1, player2, player3]);
+      expect(mockRepository.writeSignup).toHaveBeenCalledWith({
+        ...signupData,
+        player3: { ...player3, overstatLink: resolvedLink },
+      });
+    });
+
+    it("Should not write the signup when an overstat link is rejected", async () => {
+      overstatServiceMock.resolvePlayerOverstatLinks.mockRejectedValueOnce(
+        new Error("Invalid overstat link for Player 2"),
+      );
+      await expect(
+        leagueService.signup(
+          signupData.teamName,
+          signupData.teamNoDays,
+          signupData.teamCompKnowledge,
+          player1,
+          player2,
+          player3,
+          signupData.additionalComments,
+        ),
+      ).rejects.toThrow("Invalid overstat link for Player 2");
+      expect(mockRepository.writeSignup).not.toHaveBeenCalled();
     });
 
     describe("timing", () => {
@@ -231,6 +291,9 @@ describe("League Service", () => {
         subRequestData.additionalComments,
       );
 
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).toHaveBeenCalledWith([playerOut, playerIn]);
       expect(mockRepository.writeSubRequest).toHaveBeenCalledWith(
         subRequestData,
       );
@@ -326,6 +389,9 @@ describe("League Service", () => {
         rosterChangeData.additionalComments,
       );
 
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).toHaveBeenCalledWith([playerOut, playerIn]);
       expect(mockRepository.writeRosterChange).toHaveBeenCalledWith(
         rosterChangeData,
       );

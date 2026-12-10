@@ -4,6 +4,7 @@ import {
   LeagueDataRepository,
   SignupResult,
 } from "../repositories/league-data.repository";
+import { OverstatService } from "./overstat";
 
 export { SheetsPlayer, SignupResult };
 
@@ -21,7 +22,13 @@ export interface LeagueSignupResult extends SignupResult {
 }
 
 export class LeagueService {
-  constructor(private repository: LeagueDataRepository) {}
+  constructor(
+    private repository: LeagueDataRepository,
+    private overstatService: OverstatService,
+  ) {}
+
+  // Every league write settles players' overstat links first, so the bot and
+  // the Worker apply the same rules. See resolvePlayerOverstatLinks.
 
   async signup(
     teamName: string,
@@ -32,13 +39,19 @@ export class LeagueService {
     player3: SheetsPlayer,
     additionalComments: string,
   ): Promise<LeagueSignupResult | null> {
+    const [resolved1, resolved2, resolved3] =
+      await this.overstatService.resolvePlayerOverstatLinks([
+        player1,
+        player2,
+        player3,
+      ]);
     const result = await this.repository.writeSignup({
       teamName,
       teamNoDays,
       teamCompKnowledge,
-      player1,
-      player2,
-      player3,
+      player1: resolved1,
+      player2: resolved2,
+      player3: resolved3,
       additionalComments,
     });
     if (!result || result.rowNumber === null) {
@@ -74,12 +87,17 @@ export class LeagueService {
     sheetUrl: string | null;
     tabName: string | null;
   }> {
+    const [resolvedOut, resolvedIn] =
+      await this.overstatService.resolvePlayerOverstatLinks([
+        playerOut,
+        playerIn,
+      ]);
     const result = await this.repository.writeSubRequest({
       teamDivision,
       teamName,
       weekNumber,
-      playerOut,
-      playerIn,
+      playerOut: resolvedOut,
+      playerIn: resolvedIn,
       playerInDivision,
       commandUser,
       additionalComments,
@@ -103,11 +121,16 @@ export class LeagueService {
     sheetUrl: string | null;
     tabName: string | null;
   }> {
+    const [resolvedOut, resolvedIn] =
+      await this.overstatService.resolvePlayerOverstatLinks([
+        playerOut,
+        playerIn,
+      ]);
     const result = await this.repository.writeRosterChange({
       teamDivision,
       teamName,
-      playerOut,
-      playerIn,
+      playerOut: resolvedOut,
+      playerIn: resolvedIn,
       commandUser,
       additionalComments,
     });

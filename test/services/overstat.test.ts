@@ -4,6 +4,7 @@ import { Actor, DiscordUserRef } from "../../src/types/discord-ref";
 import { AuthService, UnauthorizedError } from "../../src/services/auth";
 import { provideMagickalMock } from "../mocks/magickal-mock";
 import { Player } from "../../src/models/Player";
+import { LeaguePlayer } from "../../src/models/league-models";
 import { DbMock } from "../mocks/db.mock";
 
 describe("Overstat", () => {
@@ -82,8 +83,8 @@ describe("Overstat", () => {
       id: "discord id",
       displayName: "TheHeuman",
     };
-    await overstatService.addPlayerOverstatLink(
-      discordUser,
+    await overstatService.linkOverstat(
+      { ...discordUser, roleIds: [] },
       "https://overstat.gg/player/357606/overview",
     );
     expect(insertPlayerSpy).toHaveBeenCalledWith(
@@ -106,8 +107,8 @@ describe("Overstat", () => {
       );
 
       const causeException = async () => {
-        await overstatService.addPlayerOverstatLink(
-          discordUser,
+        await overstatService.linkOverstat(
+          { ...discordUser, roleIds: [] },
           "F5 | StabJackal",
         );
       };
@@ -122,8 +123,8 @@ describe("Overstat", () => {
       );
 
       const causeException = async () => {
-        await overstatService.addPlayerOverstatLink(
-          discordUser,
+        await overstatService.linkOverstat(
+          { ...discordUser, roleIds: [] },
           "https://google.com/player/357606/overview",
         );
       };
@@ -138,8 +139,8 @@ describe("Overstat", () => {
       );
 
       const causeException = async () => {
-        await overstatService.addPlayerOverstatLink(
-          discordUser,
+        await overstatService.linkOverstat(
+          { ...discordUser, roleIds: [] },
           "https://overstat.gg/account/overview",
         );
       };
@@ -156,8 +157,8 @@ describe("Overstat", () => {
       );
 
       const causeException = async () => {
-        await overstatService.addPlayerOverstatLink(
-          discordUser,
+        await overstatService.linkOverstat(
+          { ...discordUser, roleIds: [] },
           "https://overstat.gg/player/TheHeuman/overview",
         );
       };
@@ -281,6 +282,122 @@ describe("Overstat", () => {
       ).rejects.toThrow(UnauthorizedError);
       expect(insertSpy).not.toHaveBeenCalled();
       expect(getSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("resolvePlayerOverstatLinks()", () => {
+    const url = (id: string) => `https://overstat.gg/player/${id}/overview`;
+    const captain: LeaguePlayer = {
+      name: "Captain",
+      discordId: "captain",
+      overstatLink: url("111"),
+    };
+    const linked: LeaguePlayer = {
+      name: "Linked",
+      discordId: "linked",
+      overstatLink: "none",
+    };
+    const newbie: LeaguePlayer = {
+      name: "Newbie",
+      discordId: "newbie",
+      overstatLink: undefined,
+    };
+    // captain: stored 111; linked: stored 222; newbie and anyone else: no row.
+    const stored: Record<string, Player | undefined> = {
+      captain: {
+        id: "c",
+        discordId: "captain",
+        displayName: "Captain",
+        overstatId: "111",
+      },
+      linked: {
+        id: "l",
+        discordId: "linked",
+        displayName: "Linked",
+        overstatId: "222",
+      },
+    };
+    let insertSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      jest
+        .spyOn(dbMock, "getPlayerFromDiscordId")
+        .mockImplementation(async (discordId: string) => stored[discordId]);
+      insertSpy = jest
+        .spyOn(dbMock, "insertPlayerIfNotExists")
+        .mockResolvedValue({ id: "db id" } as Player);
+    });
+
+    it("Should use stored links for none or missing input and keep matching links", async () => {
+      const result = await overstatService.resolvePlayerOverstatLinks([
+        captain,
+        linked,
+        newbie,
+      ]);
+      expect(result.map((p) => p.overstatLink)).toEqual([
+        url("111"),
+        url("222"),
+        undefined,
+      ]);
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should save a first link for a player with none, as the canonical url", async () => {
+      const result = await overstatService.resolvePlayerOverstatLinks([
+        {
+          ...newbie,
+          overstatLink: "https://overstat.gg/player/333.Newbie/overview",
+        },
+      ]);
+      expect(result[0].overstatLink).toEqual(url("333"));
+      expect(insertSpy).toHaveBeenCalledWith("newbie", "Newbie", "333");
+    });
+
+    it("Should treat None and empty input like no link", async () => {
+      const result = await overstatService.resolvePlayerOverstatLinks([
+        { ...linked, overstatLink: "None" },
+        { ...newbie, overstatLink: "  " },
+      ]);
+      expect(result.map((p) => p.overstatLink)).toEqual([
+        url("222"),
+        undefined,
+      ]);
+    });
+
+    it("Should reject a link that doesn't match the stored one and save nothing", async () => {
+      await expect(
+        overstatService.resolvePlayerOverstatLinks([
+          { ...newbie, overstatLink: url("333") },
+          { ...captain, overstatLink: url("999") },
+        ]),
+      ).rejects.toThrow(
+        "Overstat provided for Captain does not match the overstat already linked to them",
+      );
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should reject an invalid link, naming the player, and save nothing", async () => {
+      await expect(
+        overstatService.resolvePlayerOverstatLinks([
+          { ...newbie, overstatLink: url("333") },
+          { ...linked, overstatLink: "https://example.com/player/1" },
+        ]),
+      ).rejects.toThrow(
+        "Invalid overstat link for Linked: Not an overstat link",
+      );
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should throw when a lookup fails instead of treating it as no link", async () => {
+      jest
+        .spyOn(dbMock, "getPlayerFromDiscordId")
+        .mockRejectedValue(new Error("db down"));
+      await expect(
+        overstatService.resolvePlayerOverstatLinks([
+          { ...newbie, overstatLink: url("333") },
+        ]),
+      ).rejects.toThrow("db down");
+      expect(insertSpy).not.toHaveBeenCalled();
     });
   });
 });

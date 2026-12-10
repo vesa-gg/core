@@ -329,7 +329,9 @@ export abstract class DB {
   }
 
   // This feels like a really gross way to grab a single entry
-  async getPlayerFromDiscordId(discordId: string): Promise<Player> {
+  // undefined when no player has this Discord id, so callers can tell "not
+  // found" apart from a failed query.
+  async getPlayerFromDiscordId(discordId: string): Promise<Player | undefined> {
     const dbData = await this.get(
       DbTable.players,
       {
@@ -339,11 +341,14 @@ export abstract class DB {
       },
       ["id", "display_name", "overstat_id"],
     );
+    if (dbData.length === 0) {
+      return undefined;
+    }
     return {
       discordId: discordId,
       displayName: dbData[0].display_name as string,
       id: dbData[0].id as string,
-      overstatId: dbData[0].overstat_id as string,
+      overstatId: (dbData[0].overstat_id as string | null) ?? undefined,
     };
   }
 
