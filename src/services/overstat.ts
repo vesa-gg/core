@@ -97,6 +97,44 @@ export class OverstatService {
     return player.id;
   }
 
+  /**
+   * Links an overstat to `player`, or to the actor when no player is given.
+   * Members may link only themselves; linking anyone else requires
+   * `scrim_admin`. Returns the player the link was set for.
+   */
+  async linkOverstat(
+    actor: Actor,
+    overstatLink: string,
+    player?: DiscordUserRef | null,
+  ): Promise<DiscordUserRef> {
+    const target = await this.selfOrAdminTarget(actor, player);
+    await this.addPlayerOverstatLink(target, overstatLink);
+    return target;
+  }
+
+  /**
+   * The overstat url of `player`, or of the actor when no player is given.
+   * Members may look up only themselves; anyone else requires `scrim_admin`.
+   */
+  async getOverstatLink(
+    actor: Actor,
+    player?: DiscordUserRef | null,
+  ): Promise<{ player: DiscordUserRef; link: string }> {
+    const target = await this.selfOrAdminTarget(actor, player);
+    return { player: target, link: await this.getPlayerOverstat(target) };
+  }
+
+  private async selfOrAdminTarget(
+    actor: Actor,
+    player?: DiscordUserRef | null,
+  ): Promise<DiscordUserRef> {
+    if (!player || player.id === actor.id) {
+      return { id: actor.id, displayName: actor.displayName };
+    }
+    await this.authService.requirePermission(actor, "scrim_admin");
+    return player;
+  }
+
   async getPlayerOverstat(user: DiscordUserRef) {
     const player = await this.db.getPlayerFromDiscordId(user.id);
     if (!player.overstatId) {

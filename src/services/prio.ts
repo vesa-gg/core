@@ -1,4 +1,4 @@
-import { inclusiveEasternRange } from "../utility/time";
+import { assertDateRange, inclusiveEasternRange } from "../utility/time";
 import { DB } from "../db/db";
 import { Actor, DiscordUserRef } from "../types/discord-ref";
 import { Scrim, ScrimSignup, ScrimType } from "../models/Scrims";
@@ -54,6 +54,7 @@ export class PrioService {
     reason: string,
   ): Promise<string[]> {
     await this.authService.requirePermission(actor, "scrim_admin");
+    assertDateRange(startDate, endDate);
     return this.insertPrio(prioUsers, startDate, endDate, amount, reason);
   }
 

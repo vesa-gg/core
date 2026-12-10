@@ -23,15 +23,41 @@ export const setEasternHours = (
 /**
  * The window for a ban or prio picked as whole days: it starts at `startDate`
  * (now, if none was picked) and runs through 11:59:59 PM Eastern on `lastDay`,
- * so the last day picked is included.
+ * so the last day picked is included. Throws if the last day is invalid or
+ * the window would end before it starts.
  */
 export const inclusiveEasternRange = (
   lastDay: Date,
   startDate?: Date | null,
-): { startDate: Date; endDate: Date } => ({
-  startDate: startDate ?? new Date(),
-  endDate: setEasternHours(lastDay, 23, 59, 59),
-});
+): { startDate: Date; endDate: Date } => {
+  assertValidDate(lastDay, "last day");
+  const range = {
+    startDate: startDate ?? new Date(),
+    endDate: setEasternHours(lastDay, 23, 59, 59),
+  };
+  assertDateRange(range.startDate, range.endDate);
+  return range;
+};
+
+const assertValidDate = (date: Date, name: string) => {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw Error(`Invalid ${name}`);
+  }
+};
+
+/**
+ * Throws unless both dates are valid and `endDate` is not before
+ * `startDate`, so a ban or prio can't be given a window that never applies.
+ */
+export const assertDateRange = (startDate: Date, endDate: Date) => {
+  assertValidDate(startDate, "start date");
+  assertValidDate(endDate, "end date");
+  if (endDate < startDate) {
+    throw Error(
+      `End date (${endDate.toISOString()}) is before start date (${startDate.toISOString()})`,
+    );
+  }
+};
 
 export const parseDate = (dateTimeString: string) => {
   const firstSpaceIndex = dateTimeString.indexOf(" ");

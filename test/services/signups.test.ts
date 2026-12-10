@@ -864,6 +864,18 @@ describe("Signups", () => {
       expect(result.endDate).toEqual(endDate);
     });
 
+    it("Should reject a last day before the start date without banning", async () => {
+      const addBansSpy = jest.spyOn(mockBanService, "addBans");
+      await expect(
+        signups.banPlayers(banAdmin, [zboy], {
+          lastDay: new Date("2026-12-08T00:00:00-05:00"),
+          startDate: new Date("2026-12-10T00:00:00-05:00"),
+          reason: "r",
+        }),
+      ).rejects.toThrow("is before start date");
+      expect(addBansSpy).not.toHaveBeenCalled();
+    });
+
     it("Should throw and leave signups alone when the bans can't be added", async () => {
       jest
         .spyOn(mockBanService, "addBans")

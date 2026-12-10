@@ -34,6 +34,24 @@ describe("BanService", () => {
     banService = new BanService(dbMock, authServiceMock);
   });
 
+  describe("addBans()", () => {
+    it("Should reject an end date before the start date without writing", async () => {
+      const addBansSpy = jest.spyOn(dbMock, "addBans");
+      const insertSpy = jest.spyOn(dbMock, "insertPlayers");
+      await expect(
+        banService.addBans(
+          admin,
+          [bannedUser],
+          new Date("2026-12-10T00:00:00Z"),
+          new Date("2026-12-09T00:00:00Z"),
+          "r",
+        ),
+      ).rejects.toThrow("is before start date");
+      expect(insertSpy).not.toHaveBeenCalled();
+      expect(addBansSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe("authorization", () => {
     beforeEach(() => {
       authServiceMock.requirePermission.mockRejectedValue(

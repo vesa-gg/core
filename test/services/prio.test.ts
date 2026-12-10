@@ -94,6 +94,32 @@ describe("Prio", () => {
     });
   });
 
+  describe("date validation", () => {
+    it("Should reject a prio window that ends before it starts", async () => {
+      const setPrioSpy = jest.spyOn(dbMock, "setPrio");
+      await expect(
+        prioService.addPrio(admin, [prioUser], {
+          lastDay: new Date("2026-12-08T00:00:00-05:00"),
+          startDate: new Date("2026-12-10T00:00:00-05:00"),
+          amount: 1,
+          reason: "r",
+        }),
+      ).rejects.toThrow("is before start date");
+      await expect(
+        prioService.setPlayerPrio(
+          admin,
+          [prioUser],
+          new Date("2026-12-10T00:00:00Z"),
+          new Date("2026-12-09T00:00:00Z"),
+          1,
+          "r",
+        ),
+      ).rejects.toThrow("is before start date");
+      expect(dbInsertPlayerSpy).not.toHaveBeenCalled();
+      expect(setPrioSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe("addPrio()", () => {
     afterEach(() => {
       jest.useRealTimers();

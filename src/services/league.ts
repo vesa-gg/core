@@ -49,8 +49,8 @@ export class LeagueService {
 
   private signupTiming(
     seasonInfo: SignupResult["seasonInfo"],
-    now: Date = new Date(),
   ): LeagueSignupTiming {
+    const now = new Date();
     if (new Date(seasonInfo.startDate) < now) {
       return "season_started";
     }

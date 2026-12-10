@@ -74,7 +74,7 @@ authService.revokePermission(actor, [discordRoleId], "lobby_host")
 | `OverstatService` | `getPlayerFromOverstatLink` |
 | `MmrService` | `getMmrMap` |
 
-A new admin method follows the same rule. Methods that members also call (`getSignups`, `addTeam`, roster changes, `getPlayerOverstat`, `addPlayerOverstatLink`) are not on this list; the ones that need a self-or-admin rule check it inside the method (for example `RosterService`). Pure helpers that read no data, like `seedLobbiesByMmr`, take no actor. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. Every admin method checks `scrim_admin` because that is what the bot's `AdminCommand` checks; moving league or moderation actions onto `league_admin` / `moderator` is a later change.
+A new admin method follows the same rule. Methods that members also call (`getSignups`, `addTeam`, roster changes, `getPlayerOverstat`, `addPlayerOverstatLink`) are not on this list; the ones that need a self-or-admin rule check it inside the method: `RosterService`, and `OverstatService.linkOverstat` / `getOverstatLink`, which let a member act on themselves and require `scrim_admin` for anyone else. Pure helpers that read no data, like `seedLobbiesByMmr`, take no actor. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. Every admin method checks `scrim_admin` because that is what the bot's `AdminCommand` checks; moving league or moderation actions onto `league_admin` / `moderator` is a later change.
 
 As built (core 0.4.0):
 

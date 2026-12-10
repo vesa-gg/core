@@ -3,6 +3,7 @@ import { Actor, DiscordUserRef } from "../types/discord-ref";
 import { Scrim } from "../models/Scrims";
 import { Player } from "../models/Player";
 import { AuthService } from "./auth";
+import { assertDateRange } from "../utility/time";
 
 export interface BannedPlayerSignup {
   scrimId: string;
@@ -26,6 +27,7 @@ export class BanService {
     reason: string,
   ): Promise<string[]> {
     await this.authService.requirePermission(actor, "scrim_admin");
+    assertDateRange(startDate, endDate);
     const playerIds = await this.getPlayerIds(usersToBan);
     return await this.db.addBans(playerIds, startDate, endDate, reason);
   }
