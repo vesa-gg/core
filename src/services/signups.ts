@@ -122,10 +122,17 @@ export class SignupService {
       }
     }
     const channels = new Set(removed.map((signup) => signup.discordChannel));
+    // The removals already happened: a failed count update must not hide them.
     for (const channel of channels) {
-      const scrim = await this.scrimService.getScrim(channel);
-      if (scrim) {
-        await this.updateScrimSignupCount(scrim);
+      try {
+        const scrim = await this.scrimService.getScrim(channel);
+        if (scrim) {
+          await this.updateScrimSignupCount(scrim);
+        }
+      } catch (e) {
+        await this.alertService.warn(
+          `Unable to update scrim signup count for channel ${channel} after removing banned players' signups: ${e}`,
+        );
       }
     }
     return { removed, failed };

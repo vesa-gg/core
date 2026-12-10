@@ -699,6 +699,28 @@ describe("Signups", () => {
       ]);
     });
 
+    it("Should still report removed signups when the signup count update fails", async () => {
+      jest
+        .spyOn(mockBanService, "findSignupsWithBannedPlayers")
+        .mockResolvedValue([affectedSignup(correctScrimId, "Team A")]);
+      jest.spyOn(dbMock, "removeScrimSignup").mockResolvedValue("removed");
+      jest
+        .spyOn(scrimServiceMock, "getScrim")
+        .mockRejectedValue(new Error("cache down"));
+
+      const result = await signups.removeSignupsWithBannedPlayers(
+        [zboy],
+        startDate,
+        endDate,
+      );
+
+      expect(result.removed.map((s) => s.teamName)).toEqual(["Team A"]);
+      expect(result.failed).toEqual([]);
+      expect(alertServiceMock.warn).toHaveBeenCalledWith(
+        expect.stringContaining("cache down"),
+      );
+    });
+
     it("Should do nothing when no signups have a banned player", async () => {
       jest
         .spyOn(mockBanService, "findSignupsWithBannedPlayers")
