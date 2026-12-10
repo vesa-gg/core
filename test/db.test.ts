@@ -1404,3 +1404,65 @@ describe("DB connection", () => {
     });
   });
 });
+
+describe("ELO sync queries", () => {
+  it("getPlayersForEloSync() maps rows and coerces elo to a number", async () => {
+    mockRequest = (query: string) => {
+      expect(query).toContain("players(");
+      expect(query).toContain("{ overstat_id: { _is_null: false } }");
+      expect(query).toContain("{ elo: { _is_null: false } }");
+      return Promise.resolve({
+        data: {
+          players: [
+            { id: "p1", display_name: "A", overstat_id: "100", elo: "1650" },
+            { id: "p2", display_name: null, overstat_id: null, elo: null },
+          ],
+        },
+      });
+    };
+    expect(await nhostDb.getPlayersForEloSync()).toEqual([
+      { id: "p1", displayName: "A", overstatId: "100", elo: 1650 },
+      { id: "p2", displayName: null, overstatId: null, elo: null },
+    ]);
+  });
+
+  it("setPlayerElos() batches update_players_many with escaped ids", async () => {
+    const queries: string[] = [];
+    mockRequest = (query: string) => {
+      queries.push(query);
+      const rows = (query.match(/_set:/g) ?? []).length;
+      return Promise.resolve({
+        data: {
+          update_players_many: Array.from({ length: rows }, () => ({
+            affected_rows: 1,
+          })),
+        },
+      });
+    };
+    const affected = await nhostDb.setPlayerElos(
+      [
+        { playerId: "p1", elo: 1600.6 },
+        { playerId: 'p"2', elo: null },
+        { playerId: "p3", elo: 1500 },
+      ],
+      2,
+    );
+    expect(affected).toBe(3);
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toContain(
+      '{ where: { id: { _eq: "p1" } }, _set: { elo: 1601 } }',
+    );
+    expect(queries[0]).toContain(
+      '{ where: { id: { _eq: "p\\"2" } }, _set: { elo: null } }',
+    );
+    expect(queries[1]).toContain('_eq: "p3"');
+  });
+
+  it("setPlayerElos() rejects a non-finite elo without querying", async () => {
+    mockRequest = jest.fn();
+    await expect(
+      nhostDb.setPlayerElos([{ playerId: "p1", elo: Number.NaN }]),
+    ).rejects.toThrow("Invalid elo for player p1");
+    expect(mockRequest).not.toHaveBeenCalled();
+  });
+});

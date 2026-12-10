@@ -19,6 +19,7 @@ import {
 import { isPermission, Permission, RolePermission } from "../models/Permission";
 import { ExpungedPlayerPrio } from "../models/Prio";
 import { parseScrimType, ScrimType, Scrim } from "../models/Scrims";
+import { EloSyncPlayer } from "../elo/elo-sync";
 
 export interface GoogleSheetConfig {
   spreadsheetId: string;
@@ -778,6 +779,81 @@ export abstract class DB {
       delete_role_permissions: { returning: { id: string }[] };
     };
     return result.delete_role_permissions.returning.map((row) => row.id);
+  }
+
+  /**
+   * Players an ELO sync can touch: those with an Overstat ID (to match a
+   * rating) or an elo (to clear when there is no rating).
+   */
+  async getPlayersForEloSync(): Promise<EloSyncPlayer[]> {
+    const query = `
+      query {
+        players(
+          where: {
+            _or: [{ overstat_id: { _is_null: false } }, { elo: { _is_null: false } }]
+          }
+          order_by: { id: asc }
+        ) {
+          id
+          display_name
+          overstat_id
+          elo
+        }
+      }
+    `;
+    const result = (await this.customQuery(query)) as {
+      players: {
+        id: string;
+        display_name: string | null;
+        overstat_id: string | null;
+        elo: number | null;
+      }[];
+    };
+    return result.players.map((p) => ({
+      id: p.id,
+      displayName: p.display_name,
+      overstatId: p.overstat_id,
+      elo: p.elo === null ? null : Number(p.elo),
+    }));
+  }
+
+  /**
+   * Sets players.elo for each row (null clears it), in batches.
+   * Returns the number of rows updated.
+   */
+  async setPlayerElos(
+    updates: { playerId: string; elo: number | null }[],
+    batchSize = 200,
+  ): Promise<number> {
+    for (const u of updates) {
+      if (u.elo !== null && !Number.isFinite(u.elo)) {
+        throw new Error(`Invalid elo for player ${u.playerId}: ${u.elo}`);
+      }
+    }
+    let affected = 0;
+    for (let i = 0; i < updates.length; i += batchSize) {
+      const batch = updates
+        .slice(i, i + batchSize)
+        .map(
+          (u) =>
+            `{ where: { id: { _eq: ${gqlString(u.playerId)} } }, _set: { elo: ${u.elo === null ? "null" : Math.round(u.elo)} } }`,
+        );
+      const query = `
+        mutation {
+          update_players_many(updates: [${batch.join(", ")}]) {
+            affected_rows
+          }
+        }
+      `;
+      const result = (await this.customQuery(query)) as {
+        update_players_many: { affected_rows: number }[];
+      };
+      affected += result.update_players_many.reduce(
+        (sum, r) => sum + r.affected_rows,
+        0,
+      );
+    }
+    return affected;
   }
 
   async insertLeagueSignup(
