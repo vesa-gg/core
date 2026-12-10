@@ -30,6 +30,7 @@ export * from "./models/overstatModels";
 // Services
 export * from "./services/auth";
 export * from "./services/ban";
+export * from "./services/elo";
 export * from "./services/league";
 export * from "./services/overstat";
 export * from "./services/prio";
@@ -37,6 +38,12 @@ export * from "./services/rosters";
 export * from "./services/scrim-service";
 export * from "./services/signups";
 export * from "./services/static-values";
+
+// ELO: VESA's scrim rating (formula, Apex seasons, tiers, sync planning)
+export * from "./elo/elo-engine";
+export * from "./elo/elo-sync";
+export * from "./elo/elo-tiers";
+export * from "./elo/seasons";
 
 // Google Sheets (fetch + Web Crypto)
 export * from "./google/sheets-client";
