@@ -1,4 +1,4 @@
-import { AuthService } from "../../src/services/auth";
+import { AuthService, UnauthorizedError } from "../../src/services/auth";
 import { DbMock } from "../mocks/db.mock";
 import { RolePermission } from "../../src/models/Permission";
 import SpyInstance = jest.SpyInstance;
@@ -131,12 +131,53 @@ describe("Auth", () => {
     });
   });
 
+  describe("requirePermission()", () => {
+    it("Should resolve when the actor holds the permission", async () => {
+      getRolePermissionsSpy.mockResolvedValue([scrimAdminRole]);
+      await expect(
+        service.requirePermission({ roleIds: ["admin role"] }, "scrim_admin"),
+      ).resolves.toBeUndefined();
+    });
+
+    it("Should throw UnauthorizedError when the actor lacks the permission", async () => {
+      getRolePermissionsSpy.mockResolvedValue([lobbyHostRole]);
+      await expect(
+        service.requirePermission({ roleIds: ["host role"] }, "scrim_admin"),
+      ).rejects.toThrow(UnauthorizedError);
+    });
+  });
+
   describe("grantPermission / revokePermission", () => {
+    const admin = { roleIds: ["admin role"] };
+    const nonAdmin = { roleIds: ["host role"] };
+
+    beforeEach(() => {
+      getRolePermissionsSpy.mockResolvedValue([scrimAdminRole, lobbyHostRole]);
+    });
+
+    it("Should refuse to grant or revoke for a non-admin", async () => {
+      const addSpy = jest.spyOn(dbMock, "addRolePermissions");
+      const removeSpy = jest.spyOn(dbMock, "removeRolePermissions");
+      await expect(
+        service.grantPermission(
+          nonAdmin,
+          [{ discordRoleId: "host role", roleName: "Lobby Host" }],
+          "scrim_admin",
+        ),
+      ).rejects.toThrow(UnauthorizedError);
+      await expect(
+        service.revokePermission(nonAdmin, ["admin role"], "scrim_admin"),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(addSpy).not.toHaveBeenCalled();
+      expect(removeSpy).not.toHaveBeenCalled();
+    });
+
     it("Should write the roles to role_permissions with the permission", async () => {
       const addSpy = jest
         .spyOn(dbMock, "addRolePermissions")
         .mockResolvedValue(["db id"]);
       const ids = await service.grantPermission(
+        admin,
         [{ discordRoleId: "host role", roleName: "Lobby Host", guildId: "g" }],
         "lobby_host",
       );
@@ -156,6 +197,7 @@ describe("Auth", () => {
         .spyOn(dbMock, "addRolePermissions")
         .mockResolvedValue(["db id"]);
       await service.grantPermission(
+        admin,
         [{ discordRoleId: "admin role", roleName: "VESA Admin" }],
         "scrim_admin",
       );
@@ -166,7 +208,11 @@ describe("Auth", () => {
       const removeSpy = jest
         .spyOn(dbMock, "removeRolePermissions")
         .mockResolvedValue(["db id"]);
-      const ids = await service.revokePermission(["host role"], "moderator");
+      const ids = await service.revokePermission(
+        admin,
+        ["host role"],
+        "moderator",
+      );
       expect(removeSpy).toHaveBeenCalledWith(["host role"], "moderator");
       expect(ids).toEqual(["db id"]);
     });

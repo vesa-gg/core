@@ -1,5 +1,7 @@
 import * as fs from "node:fs";
 import { DB } from "../db/db";
+import { Actor } from "../types/discord-ref";
+import { AuthService } from "./auth";
 
 const CACHE_FILE = "mmr-cache.json";
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
@@ -22,9 +24,16 @@ interface MmrCache {
 }
 
 export class MmrService {
-  constructor(private db: DB) {}
+  constructor(
+    private db: DB,
+    private authService: AuthService,
+  ) {}
 
-  async getMmrMap(forceRefresh = false): Promise<Map<string, number>> {
+  async getMmrMap(
+    actor: Actor,
+    forceRefresh = false,
+  ): Promise<Map<string, number>> {
+    await this.authService.requirePermission(actor, "scrim_admin");
     if (!forceRefresh) {
       const cached = this.readCache();
       if (cached) {

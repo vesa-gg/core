@@ -1,5 +1,6 @@
 import { DbMock } from "../mocks/db.mock";
-import { DiscordUserRef } from "../../src/types/discord-ref";
+import { Actor, DiscordUserRef } from "../../src/types/discord-ref";
+import { AuthService, UnauthorizedError } from "../../src/services/auth";
 import { AlertSink } from "../../src/types/notifications";
 import { OverstatService } from "../../src/services/overstat";
 import { ScrimType, Scrim } from "../../src/models/Scrims";
@@ -15,6 +16,8 @@ describe("ScrimService", () => {
   let overstatServiceMock: OverstatService;
   let mockHuggingFaceService: HuggingFaceService;
   let alertServiceMock: jest.Mocked<AlertSink>;
+  let authServiceMock: jest.Mocked<AuthService>;
+  const admin: Actor = { id: "admin", displayName: "Admin", roleIds: ["r"] };
 
   let insertPlayersSpy: SpyInstance;
   let huggingFaceUploadSpy: SpyInstance<
@@ -31,11 +34,13 @@ describe("ScrimService", () => {
       warn: jest.fn(),
       error: jest.fn(),
     };
+    authServiceMock = provideMagickalMock(AuthService);
     service = new ScrimService(
       dbMock,
       overstatServiceMock,
       mockHuggingFaceService,
       alertServiceMock,
+      authServiceMock,
     );
     insertPlayersSpy = jest.spyOn(dbMock, "insertPlayers");
     insertPlayersSpy.mockReturnValue(
@@ -68,6 +73,36 @@ describe("ScrimService", () => {
 
   const theheuman: DiscordUserRef = { id: "123", displayName: "TheHeuman" };
 
+  describe("authorization", () => {
+    beforeEach(() => {
+      authServiceMock.requirePermission.mockRejectedValue(
+        new UnauthorizedError("scrim_admin"),
+      );
+    });
+
+    it("Should not create, compute or close a scrim for a non-admin", async () => {
+      const createSpy = jest.spyOn(dbMock, "createNewScrim");
+      const getScrimsSpy = jest.spyOn(dbMock, "getScrimsByDiscordChannel");
+      const closeSpy = jest.spyOn(dbMock, "closeScrim");
+      await expect(
+        service.createScrim(admin, "channel", new Date()),
+      ).rejects.toThrow(UnauthorizedError);
+      await expect(
+        service.computeScrim(admin, "channel", ["link"]),
+      ).rejects.toThrow(UnauthorizedError);
+      await expect(service.closeScrim(admin, "channel")).rejects.toThrow(
+        UnauthorizedError,
+      );
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_admin",
+      );
+      expect(createSpy).not.toHaveBeenCalled();
+      expect(getScrimsSpy).not.toHaveBeenCalled();
+      expect(closeSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe("createScrim()", () => {
     it("Should create scrim", async () => {
       const channelId = "a valid id";
@@ -76,7 +111,7 @@ describe("ScrimService", () => {
       createNewSpy.mockReturnValue(Promise.resolve("a valid scrim id"));
 
       const now = new Date();
-      await service.createScrim(channelId, now);
+      await service.createScrim(admin, channelId, now);
       expect(createNewSpy).toHaveBeenCalledWith(
         now,
         channelId,
@@ -105,7 +140,7 @@ describe("ScrimService", () => {
         Promise.resolve(["deleted signup id", "deleted signup id 2"]),
       );
 
-      await service.closeScrim(channelId);
+      await service.closeScrim(admin, channelId);
       expect(closeScrimSpy).toHaveBeenCalledWith(channelId);
     });
 
@@ -117,7 +152,7 @@ describe("ScrimService", () => {
       const closeScrimSpy = jest.spyOn(dbMock, "closeScrim");
 
       const causeException = async () => {
-        await service.closeScrim(channelId);
+        await service.closeScrim(admin, channelId);
       };
 
       await expect(causeException).rejects.toThrow(
@@ -187,7 +222,9 @@ describe("ScrimService", () => {
           },
         ]),
       );
-      const result = await service.computeScrim(channelId, [overstatLink]);
+      const result = await service.computeScrim(admin, channelId, [
+        overstatLink,
+      ]);
       expect(result).toEqual({ links: [overstatLink], dateTime: time });
 
       expect(overallStatsForIdSpy).toHaveBeenCalledWith(overstatId);
@@ -238,7 +275,7 @@ describe("ScrimService", () => {
             return lobby3OverstatId;
         }
       });
-      const result = await service.computeScrim(channelId, [
+      const result = await service.computeScrim(admin, channelId, [
         overstatLink,
         lobby2OverstatLink,
         lobby3OverstatLink,
@@ -306,7 +343,7 @@ describe("ScrimService", () => {
         }
       });
 
-      const result = await service.computeScrim(channelId, [
+      const result = await service.computeScrim(admin, channelId, [
         newLobbyOverstatLink,
       ]);
       expect(result).toEqual({ links: [newLobbyOverstatLink], dateTime: time });
@@ -343,7 +380,9 @@ describe("ScrimService", () => {
         ]),
       );
 
-      const result = await service.computeScrim(channelId, [overstatLink]);
+      const result = await service.computeScrim(admin, channelId, [
+        overstatLink,
+      ]);
       expect(result).toEqual({ links: [overstatLink], dateTime: time });
 
       expect(overallStatsForIdSpy).toHaveBeenCalledWith(overstatId);
@@ -363,7 +402,7 @@ describe("ScrimService", () => {
       getScrimsByDiscordChannel.mockReturnValue(Promise.resolve([]));
 
       const causeException = async () => {
-        await service.computeScrim(channelId, [overstatLink]);
+        await service.computeScrim(admin, channelId, [overstatLink]);
       };
 
       await expect(causeException).rejects.toThrow(
@@ -379,7 +418,7 @@ describe("ScrimService", () => {
           });
 
           const causeException = async () => {
-            await service.computeScrim(channelId, [overstatLink]);
+            await service.computeScrim(admin, channelId, [overstatLink]);
           };
 
           await expect(causeException).rejects.toThrow(
@@ -419,7 +458,7 @@ describe("ScrimService", () => {
           });
 
           const causeException = async () => {
-            await service.computeScrim(channelId, [
+            await service.computeScrim(admin, channelId, [
               overstatLink,
               lobby2OverstatLink,
               lobby3OverstatLink,
