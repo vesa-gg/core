@@ -78,6 +78,25 @@ export interface SeasonTemplateConfig {
   destinationFolderId?: string;
 }
 
+/**
+ * Who may create a season or change its dates: holders of any of these
+ * Discord roles (e.g. Head of League Operations) plus these Discord users.
+ * The caller passes it in (VESAWeb reads it from Worker vars), so it can
+ * change without a core release.
+ */
+export interface SeasonCreators {
+  roleIds: string[];
+  discordIds: string[];
+}
+
+/** Thrown when someone outside SeasonCreators tries to create or edit a season. */
+export class NotSeasonCreatorError extends Error {
+  constructor() {
+    super("Only Head of League Operations can create or change a season.");
+    this.name = "NotSeasonCreatorError";
+  }
+}
+
 export interface CreateSeasonInput extends LeagueSeasonDates {
   /** e.g. "S16"; also replaces "S##" in the copied file names. */
   name: string;
@@ -99,9 +118,9 @@ export interface CreatedSeason {
 export class SeasonSetupError extends Error {}
 
 /**
- * Season setup for the website's league admin page. Listing seasons needs
- * `league_admin`; creating a season or changing its dates needs
- * `season_admin` (Head of League Operations).
+ * Season setup for the website's league admin page. Any `league_admin` (or
+ * season creator) can list seasons; only SeasonCreators can create a season
+ * or change its dates.
  */
 export class LeagueSeasonService {
   /**
@@ -110,6 +129,7 @@ export class LeagueSeasonService {
    *   member of
    * @param sheets the same service account, which writes the rows; used to
    *   check it can read the templates (and so the copies)
+   * @param creators who may create a season or change its dates
    */
   constructor(
     private db: DB,
@@ -117,18 +137,35 @@ export class LeagueSeasonService {
     private drive: DriveClient,
     private sheets: SheetsClient,
     private config: SeasonTemplateConfig,
+    private creators: SeasonCreators,
   ) {}
 
+  /** Whether the actor may create a season or change its dates. */
+  canCreateSeasons(actor: Actor): boolean {
+    return (
+      this.creators.discordIds.includes(actor.id) ||
+      actor.roleIds.some((role) => this.creators.roleIds.includes(role))
+    );
+  }
+
   async getSeasons(actor: Actor): Promise<LeagueSeasonRecord[]> {
-    await this.authService.requirePermission(actor, "league_admin");
+    if (!this.canCreateSeasons(actor)) {
+      await this.authService.requirePermission(actor, "league_admin");
+    }
     return this.db.getLeagueSeasons();
+  }
+
+  private requireCreator(actor: Actor): void {
+    if (!this.canCreateSeasons(actor)) {
+      throw new NotSeasonCreatorError();
+    }
   }
 
   async createSeason(
     actor: Actor,
     input: CreateSeasonInput,
   ): Promise<CreatedSeason> {
-    await this.authService.requirePermission(actor, "season_admin");
+    this.requireCreator(actor);
     const name = input.name.trim();
     if (!name) {
       throw new SeasonSetupError("Season name is required.");
@@ -221,7 +258,7 @@ export class LeagueSeasonService {
     seasonName: string,
     dates: Partial<LeagueSeasonDates>,
   ): Promise<LeagueSeasonRecord> {
-    await this.authService.requirePermission(actor, "season_admin");
+    this.requireCreator(actor);
     const seasons = await this.db.getLeagueSeasons();
     const season = seasons.find(
       (s) => s.name.toLowerCase() === seasonName.trim().toLowerCase(),

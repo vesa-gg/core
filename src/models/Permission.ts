@@ -1,12 +1,11 @@
 // Permissions a Discord role can grant, mirroring the `permissions` enum table
-// (migrations 1796005262385_add_role_permissions, 1796700000000_season_admin_permission). Adding one is a migration
+// (migration 1796005262385_add_role_permissions). Adding one is a migration
 // plus an entry here.
 export const PERMISSIONS = [
   "scrim_admin",
   "lobby_host",
   "league_admin",
   "moderator",
-  "season_admin",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
