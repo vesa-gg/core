@@ -407,6 +407,27 @@ describe("League Service", () => {
       expect(mockRepository.writeSubRequest).not.toHaveBeenCalled();
     });
 
+    it("Should not write the sub request when an overstat link is rejected", async () => {
+      overstatServiceMock.resolvePlayerOverstatLinks.mockRejectedValueOnce(
+        new Error(
+          "Player Out has no overstat linked. Provide their overstat link, or say they don't have one",
+        ),
+      );
+      await expect(
+        leagueService.subRequest(
+          subRequestData.teamDivision,
+          subRequestData.teamName,
+          subRequestData.weekNumber,
+          { ...playerOut, overstatLink: undefined },
+          subRequestData.playerIn,
+          subRequestData.playerInDivision,
+          subRequestData.commandUser,
+          subRequestData.additionalComments,
+        ),
+      ).rejects.toThrow("Player Out has no overstat linked");
+      expect(mockRepository.writeSubRequest).not.toHaveBeenCalled();
+    });
+
     it("Should allow a player with no division to sub in", async () => {
       mockRepository.writeSubRequest.mockResolvedValueOnce({
         rowNumber: 3,
@@ -494,6 +515,45 @@ describe("League Service", () => {
       commandUser,
       additionalComments: "Some comments",
     };
+
+    it.each(["0", "4", "toString", "constructor", "__proto__", "Division9"])(
+      "Should reject %p as the team's division before saving anything",
+      async (division) => {
+        await expect(
+          leagueService.rosterChange(
+            division,
+            rosterChangeData.teamName,
+            playerOut,
+            rosterChangeData.playerIn,
+            rosterChangeData.commandUser,
+            rosterChangeData.additionalComments,
+          ),
+        ).rejects.toThrow(`Unknown division: ${division}`);
+        expect(
+          overstatServiceMock.resolvePlayerOverstatLinks,
+        ).not.toHaveBeenCalled();
+        expect(mockRepository.writeRosterChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it("Should not write the roster change when an overstat link is rejected", async () => {
+      overstatServiceMock.resolvePlayerOverstatLinks.mockRejectedValueOnce(
+        new Error(
+          "Player Out has no overstat linked. Provide their overstat link, or say they don't have one",
+        ),
+      );
+      await expect(
+        leagueService.rosterChange(
+          rosterChangeData.teamDivision,
+          rosterChangeData.teamName,
+          { ...playerOut, overstatLink: undefined },
+          rosterChangeData.playerIn,
+          rosterChangeData.commandUser,
+          rosterChangeData.additionalComments,
+        ),
+      ).rejects.toThrow("Player Out has no overstat linked");
+      expect(mockRepository.writeRosterChange).not.toHaveBeenCalled();
+    });
 
     it("Should reject a roster change for a team with no division", async () => {
       await expect(

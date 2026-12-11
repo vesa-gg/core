@@ -49,8 +49,13 @@ export class LeagueService {
   // written, so callers can show the resolved links.
 
   /**
-   * Signs a team up. Whoever signs the team up must be one of its three
-   * players.
+   * Signs a team up. Checked before any link is saved or the sheet written:
+   * - `signedUpBy` must be one of the team's three players.
+   * - Overstat links must be valid and match any stored link (see
+   *   resolvePlayerOverstatLinks).
+   *
+   * Returns null when the sheet's response can't be read; otherwise the row,
+   * the signup's timing and the players as written.
    */
   async signup(
     teamName: string,
@@ -108,10 +113,18 @@ export class LeagueService {
   }
 
   /**
-   * Requests a sub:
+   * Requests a sub. Checked in order, before any link is saved or the sheet
+   * written:
+   * - `teamDivision` and `playerInDivision` must be VesaDivision names
+   *   ("Division1", "None", ...); anything else throws "Unknown division".
+   * - The team must be in a real division, not "None".
    * - The player subbing in can't be from a higher division than the team.
-   * - The player subbing out needs an overstat link, given or stored, unless
-   *   the request says they have none.
+   *   A player with no division ("None") can sub into any team.
+   * - Overstat links must be valid and match any stored link (see
+   *   resolvePlayerOverstatLinks), and the player subbing out needs a link,
+   *   given or stored, unless the request says they have none.
+   *
+   * Returns where the request was written, and the players as written.
    */
   async subRequest(
     teamDivision: string,
@@ -155,8 +168,16 @@ export class LeagueService {
   }
 
   /**
-   * Requests a roster change. The player leaving needs an overstat link,
-   * given or stored, unless the request says they have none.
+   * Requests a roster change. Checked in order, before any link is saved or
+   * the sheet written:
+   * - `teamDivision` must be a VesaDivision name ("Division1", ...); anything
+   *   else throws "Unknown division".
+   * - The team must be in a real division, not "None".
+   * - Overstat links must be valid and match any stored link (see
+   *   resolvePlayerOverstatLinks), and the player leaving needs a link, given
+   *   or stored, unless the request says they have none.
+   *
+   * Returns where the change was written, and the players as written.
    */
   async rosterChange(
     teamDivision: string,
@@ -198,7 +219,9 @@ export class LeagueService {
     return rank;
   }
 
-  // Division names as the VesaDivision enum spells them. Lower is higher.
+  // The VesaDivision value for a division name ("Division1", "None", ...).
+  // A lower value is a higher division. Throws "Unknown division" for any
+  // other string, including numbers and inherited property names.
   private divisionRank(division: string): VesaDivision {
     // Own name keys only: a numeric enum also maps numbers back to names
     // ("0" -> "None"), and plain lookups reach inherited properties
