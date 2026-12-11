@@ -413,6 +413,44 @@ describe("Overstat", () => {
       expect(insertSpy).toHaveBeenCalledWith("newbie", "Newbie", "333");
     });
 
+    describe("requireLinkFor", () => {
+      it("Should reject a required player with no link given or stored, and save nothing", async () => {
+        await expect(
+          overstatService.resolvePlayerOverstatLinks(
+            [newbie, { ...captain, discordId: "other", name: "Other" }],
+            { requireLinkFor: ["newbie"] },
+          ),
+        ).rejects.toThrow(
+          "Newbie has no overstat linked. Provide their overstat link, or say they don't have one",
+        );
+        expect(insertSpy).not.toHaveBeenCalled();
+      });
+
+      it("Should accept a required player whose link is stored", async () => {
+        const result = await overstatService.resolvePlayerOverstatLinks(
+          [{ ...linked, overstatLink: undefined }],
+          { requireLinkFor: ["linked"] },
+        );
+        expect(result[0].overstatLink).toEqual(url("222"));
+      });
+
+      it("Should accept a required player whose link is given", async () => {
+        const result = await overstatService.resolvePlayerOverstatLinks(
+          [{ ...newbie, overstatLink: url("444") }],
+          { requireLinkFor: ["newbie"] },
+        );
+        expect(result[0].overstatLink).toEqual(url("444"));
+      });
+
+      it("Should accept a required player the request says has none", async () => {
+        const result = await overstatService.resolvePlayerOverstatLinks(
+          [{ ...newbie, overstatLink: "None" }],
+          { requireLinkFor: ["newbie"] },
+        );
+        expect(result[0].overstatLink).toBeUndefined();
+      });
+    });
+
     it("Should throw when a lookup fails instead of treating it as no link", async () => {
       jest
         .spyOn(dbMock, "getPlayerFromDiscordId")
