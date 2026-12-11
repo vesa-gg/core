@@ -26,6 +26,39 @@ export interface GoogleSheetConfig {
   rangeStart: string;
 }
 
+/** A google_sheets row to create alongside a new season. */
+export interface GoogleSheetInsert extends GoogleSheetConfig {
+  name: string;
+}
+
+export interface LeagueSeasonDates {
+  signupStartDate: Date;
+  signupPrioEndDate: Date;
+  signupEndDate: Date;
+  startDate: Date;
+}
+
+export interface LeagueSeasonInsert extends LeagueSeasonDates {
+  name: string;
+  signupSheet: GoogleSheetInsert;
+  subSheet: GoogleSheetInsert;
+  rosterChangeSheet: GoogleSheetInsert;
+  rosterSheet: GoogleSheetInsert;
+}
+
+export interface LeagueSeasonRecord {
+  id: string;
+  name: string;
+  signupStartDate: string;
+  signupPrioEndDate: string;
+  signupEndDate: string;
+  startDate: string;
+  signupSheet: GoogleSheetConfig;
+  subSheet: GoogleSheetConfig;
+  rosterChangeSheet: GoogleSheetConfig;
+  rosterSheet: GoogleSheetConfig | null;
+}
+
 export abstract class DB {
   abstract get<K extends FieldSelection[]>(
     tableName: DbTable,
@@ -491,6 +524,112 @@ export abstract class DB {
     } else {
       return null;
     }
+  }
+  /**
+   * Creates a season and its four google_sheets rows in one nested insert,
+   * so a failure leaves nothing half-created. Returns the season id.
+   */
+  async insertLeagueSeason(season: LeagueSeasonInsert): Promise<string> {
+    const sheet = (s: GoogleSheetInsert) =>
+      `{ data: { name: ${gqlString(s.name)}, sheet_id: ${gqlString(s.spreadsheetId)}, tab_name: ${gqlString(s.tabName)}, range_start: ${gqlString(s.rangeStart)} } }`;
+    const query = `
+      mutation {
+        insert_league_seasons_one(object: {
+          name: ${gqlString(season.name)},
+          signup_start_date: ${gqlString(season.signupStartDate)},
+          signup_prio_end_date: ${gqlString(season.signupPrioEndDate)},
+          signup_end_date: ${gqlString(season.signupEndDate)},
+          start_date: ${gqlString(season.startDate)},
+          signup_sheet: ${sheet(season.signupSheet)},
+          sub_sheet: ${sheet(season.subSheet)},
+          roster_change_sheet: ${sheet(season.rosterChangeSheet)},
+          roster_sheet: ${sheet(season.rosterSheet)}
+        }) {
+          id
+        }
+      }
+    `;
+    const result = (await this.customQuery(query)) as {
+      insert_league_seasons_one: { id: string };
+    };
+    return result.insert_league_seasons_one.id;
+  }
+
+  /** Every league season, newest signup window first. */
+  async getLeagueSeasons(): Promise<LeagueSeasonRecord[]> {
+    const sheetFields = "{ sheet_id tab_name range_start }";
+    const query = `
+      query {
+        league_seasons(order_by: { signup_start_date: desc }) {
+          id
+          name
+          signup_start_date
+          signup_prio_end_date
+          signup_end_date
+          start_date
+          signup_sheet ${sheetFields}
+          sub_sheet ${sheetFields}
+          roster_change_sheet ${sheetFields}
+          roster_sheet ${sheetFields}
+        }
+      }
+    `;
+    type SheetRow = { sheet_id: string; tab_name: string; range_start: string };
+    const toConfig = (row: SheetRow): GoogleSheetConfig => ({
+      spreadsheetId: row.sheet_id,
+      tabName: row.tab_name,
+      rangeStart: row.range_start,
+    });
+    const result = (await this.customQuery(query)) as {
+      league_seasons: {
+        id: string;
+        name: string;
+        signup_start_date: string;
+        signup_prio_end_date: string;
+        signup_end_date: string;
+        start_date: string;
+        signup_sheet: SheetRow;
+        sub_sheet: SheetRow;
+        roster_change_sheet: SheetRow;
+        roster_sheet: SheetRow | null;
+      }[];
+    };
+    return result.league_seasons.map((row) => ({
+      id: row.id,
+      name: row.name,
+      signupStartDate: row.signup_start_date,
+      signupPrioEndDate: row.signup_prio_end_date,
+      signupEndDate: row.signup_end_date,
+      startDate: row.start_date,
+      signupSheet: toConfig(row.signup_sheet),
+      subSheet: toConfig(row.sub_sheet),
+      rosterChangeSheet: toConfig(row.roster_change_sheet),
+      rosterSheet: row.roster_sheet ? toConfig(row.roster_sheet) : null,
+    }));
+  }
+
+  async updateLeagueSeasonDates(
+    seasonId: string,
+    dates: Partial<LeagueSeasonDates>,
+  ): Promise<void> {
+    const columns: Record<keyof LeagueSeasonDates, string> = {
+      signupStartDate: "signup_start_date",
+      signupPrioEndDate: "signup_prio_end_date",
+      signupEndDate: "signup_end_date",
+      startDate: "start_date",
+    };
+    const fields: Record<string, Date> = {};
+    for (const [key, column] of Object.entries(columns)) {
+      const value = dates[key as keyof LeagueSeasonDates];
+      if (value) fields[column] = value;
+    }
+    if (Object.keys(fields).length === 0) return;
+    await this.update(
+      DbTable.leagueSeasons,
+      { fieldName: "id", comparator: "eq", value: seasonId },
+      fields,
+      ["id"],
+    );
   }
 
   async getScrimSignupsWithPlayers(
