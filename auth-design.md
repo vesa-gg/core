@@ -33,13 +33,9 @@ The database would become the source of truth for staff roles only if we later n
 
 Migration `1796005262385_add_role_permissions`:
 
-- **`permissions(name, description)`**: the fixed list of permissions. Tracked by Hasura as an **enum table**, so `role_permissions.permission` is a GraphQL enum (`permissions_enum`) and an unknown name is rejected by a foreign key. Adding a permission is a migration. Seeded with:
-  - `scrim_admin`: run scrims, manage signups, lobbies and other players
-  - `lobby_host`: host scrim lobbies
-  - `league_admin`: run league seasons, teams and rosters
-  - `moderator`: bans and prio
+- **`permissions(name, description)`**: the fixed list of permissions. Tracked by Hasura as an **enum table**, so `role_permissions.permission` is a GraphQL enum (`permissions_enum`) and an unknown name is rejected by a foreign key. Adding a permission is a migration. Seeded with `scrim_admin`, `lobby_host`, `league_admin` and `moderator`; `1797000000000_permission_groups` adds four more and rewords them (see Permission groups for the full list).
 - **`role_permissions(id, discord_role_id, guild_id, role_name, permission, created_at)`**: maps a Discord role, from either the scrim or the league server, to a permission. Unique on `(discord_role_id, permission)`; one role can grant several permissions and several roles can grant one. `guild_id` is informational only (Discord role IDs are unique across servers) and is null for carried-over rows.
-- **Carry-over:** the migration copies every `scrim_admin_roles` row into `role_permissions` as `scrim_admin`, because every one of those roles passes `memberIsAdmin` today. In production that is seven roles: Chief Executive Officer, Head of League, Head of Moderation, Head of Tech, League Admin, Lobby Host, The Void Admin. Nobody gains or loses access. Remapping some of them (for example Lobby Host → `lobby_host`) is a later, deliberate change.
+- **Carry-over:** the migration copies every `scrim_admin_roles` row into `role_permissions` as `scrim_admin`, because every one of those roles passes `memberIsAdmin` today. In production that is seven roles: Chief Executive Officer, Head of League, Head of Moderation, Head of Tech, League Admin, Lobby Host, The Void Admin. Nobody gains or loses access. `1797000000000_permission_groups` later replaced all of these rows (see Permission groups).
 - **Local dev:** seeds run after migrations. Seed `1796005262386_role-permissions.sql` gives the dev "Scrim admin" role (`1324920593258250271`) every permission.
 - **No Hasura permissions** on either table: only admin-secret callers (the bot, the Worker) read them.
 
@@ -83,19 +79,21 @@ authService.grantPermission(
 authService.revokePermission(actor, [discordRoleId], "lobby_host");
 ```
 
-**Admin actions check inside core (core 0.6.0).** Every admin-only service method takes the `Actor` as its first argument and calls `requirePermission(actor, "scrim_admin")` before touching any data, so neither the bot nor the Worker can skip the check. Today that is:
+**Admin actions check inside core (core 0.6.0).** Every admin-only service method takes the `Actor` as its first argument and calls `requirePermission(actor, <permission>)` before touching any data, so neither the bot nor the Worker can skip the check. Today that is:
 
-| Service           | Methods                                                  |
-| ----------------- | -------------------------------------------------------- |
-| `SignupService`   | `banPlayers`, `removeSignupsWithBannedPlayers`           |
-| `BanService`      | `addBans`, `expungeBans`, `findSignupsWithBannedPlayers` |
-| `PrioService`     | `addPrio`, `setPlayerPrio`, `expungePlayerPrio`          |
-| `ScrimService`    | `createScrim`, `computeScrim`, `closeScrim`              |
-| `AuthService`     | `grantPermission`, `revokePermission`                    |
-| `OverstatService` | `getPlayerFromOverstatLink`                              |
-| `MmrService`      | `getMmrMap`                                              |
+| Service           | Methods                                                  | Permission                                            |
+| ----------------- | -------------------------------------------------------- | ----------------------------------------------------- |
+| `SignupService`   | `banPlayers`, `removeSignupsWithBannedPlayers`           | `scrim_admin`                                         |
+| `BanService`      | `addBans`, `expungeBans`, `findSignupsWithBannedPlayers` | `scrim_admin`                                         |
+| `PrioService`     | `addPrio`, `setPlayerPrio`, `expungePlayerPrio`          | `scrim_admin`                                         |
+| `ScrimService`    | `createScrim`                                            | `scrim_admin`                                         |
+| `ScrimService`    | `computeScrim`, `closeScrim`                             | `scrim_staff`                                         |
+| `MmrService`      | `getMmrMap`                                              | `manage_signups`                                      |
+| `OverstatService` | `getPlayerFromOverstatLink`                              | `manage_player_links`                                 |
+| `AuthService`     | `grantPermission`, `revokePermission`                    | `manage_permissions` and the permission being changed |
+| `AuthService`     | `listRolePermissions`                                    | `manage_permissions`                                  |
 
-A new admin method follows the same rule. Methods that members also call (`addTeam`, roster changes, `getPlayerOverstat`, league signups) are not on this list. **Signups are public:** `getSignups` (teams, rosters, order, and each team's prio amount and reasons) takes no actor, and players' `elo` is already public through Hasura's `public` role. **MMR is private:** `getMmrMap` requires `scrim_admin`, so MMR seeding (`seedLobbiesByMmr`) only works on data an admin fetched. Of the member-callable methods, the ones that need a self-or-admin rule check it inside the method: `RosterService`, and `OverstatService.linkOverstat` / `getOverstatLink`, which let a member act on themselves and require `scrim_admin` for anyone else. The only other way to set an overstat is `resolvePlayerOverstatLinks`, which `LeagueService` runs on every signup, sub and roster change: whoever names a player can set their first link, but never change one already stored. `addPlayerOverstatLink`, which overwrites, is private. Pure helpers that read no data, like `seedLobbiesByMmr`, take no actor. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. Every admin method checks `scrim_admin` because that is what the bot's `AdminCommand` checks; moving league or moderation actions onto `league_admin` / `moderator` is a later change.
+A new admin method follows the same rule, with the permission for that kind of work (see Permission groups). Methods that members also call (`addTeam`, roster changes, `getPlayerOverstat`, league signups) are not on this list. **Signups are public:** `getSignups` (teams, rosters, order, and each team's prio amount and reasons) takes no actor, and players' `elo` is already public through Hasura's `public` role. **MMR is private:** `getMmrMap` requires `manage_signups`, so MMR seeding (`seedLobbiesByMmr`) only works on data staff fetched. Of the member-callable methods, the ones that need a self-or-staff rule check it inside the method with `can()`: `RosterService` lets a team's own players change it and needs `manage_signups` for anyone else; `SignupService.addTeam` lets `manage_signups` holders sign up players missing an Overstat link when that requirement is on; `OverstatService.linkOverstat` / `getOverstatLink` let a member act on themselves and require `manage_player_links` for anyone else. The only other way to set an overstat is `resolvePlayerOverstatLinks`, which `LeagueService` runs on every signup, sub and roster change: whoever names a player can set their first link, but never change one already stored. `addPlayerOverstatLink`, which overwrites, is private. Pure helpers that read no data, like `seedLobbiesByMmr`, take no actor. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. The bot's `AdminCommand` checks the same permission the command's core method requires.
 
 As built (core 0.4.0):
 
@@ -171,7 +169,7 @@ Don't toggle sign-in methods in the dashboard: every deploy overwrites dashboard
 ## Testing locally
 
 1. `nhost up --apply-seeds` (after `nhost down --volumes` for a clean start).
-2. `select * from permissions;` → 4 rows. `select * from role_permissions;` → the seeded Scrim admin row.
+2. `select * from permissions;` → 8 rows. `select * from role_permissions;` → the migration's rows for the real servers' roles, plus 8 rows for the seeded Scrim admin role (one per permission).
 3. Sign in: open `https://local.auth.local.nhost.run/v1/signin/provider/discord?redirectTo=http://localhost:4200` and copy `refreshToken` from the address bar.
 4. Exchange it: `curl -s https://local.auth.local.nhost.run/v1/token -H 'Content-Type: application/json' -d '{"refreshToken":"..."}'`. Refresh tokens are single-use.
 5. Decode `accessToken` (jwt.io): `https://hasura.io/jwt/claims` has `x-hasura-user-id`, no `x-hasura-is-admin`.
@@ -183,5 +181,4 @@ Don't toggle sign-in methods in the dashboard: every deploy overwrites dashboard
 - Does `/discord-api` already restrict which endpoints it forwards?
 - Can a Nhost custom claim expose the Discord ID from `auth.user_providers`, or does the Worker look it up and cache it?
 - Does fetching a single member need the Server Members privileged intent? scrim-bot has it, so this only matters for a different bot.
-- Which permissions beyond `scrim_admin` are needed on day one, and which roles grant them?
 - Is `audit_log` in the first release?
