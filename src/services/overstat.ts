@@ -135,7 +135,7 @@ export class OverstatService {
     if (!player || player.id === actor.id) {
       return { id: actor.id, displayName: actor.displayName };
     }
-    await this.authService.requirePermission(actor, "scrim_admin");
+    await this.authService.requirePermission(actor, "manage_player_links");
     return player;
   }
 
@@ -255,7 +255,7 @@ export class OverstatService {
     actor: Actor,
     overstatLink: string,
   ): Promise<Player | undefined> {
-    await this.authService.requirePermission(actor, "scrim_admin");
+    await this.authService.requirePermission(actor, "manage_player_links");
     const overstatId = this.validateLinkUrl(overstatLink);
     return this.db.getPlayerFromOverstatId(overstatId);
   }

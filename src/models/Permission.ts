@@ -2,9 +2,20 @@
 // (migration 1796005262385_add_role_permissions). Adding one is a migration
 // plus an entry here.
 export const PERMISSIONS = [
+  // Create scrims, scrim bans and prio.
   "scrim_admin",
-  "lobby_host",
+  // Compute and close scrims; sign up a team with a player missing Overstat.
+  "scrim_staff",
+  // See signups (with MMR) and change any team's signup.
+  "manage_signups",
+  // See and set other players' Overstat links.
+  "manage_player_links",
+  // League admin commands.
   "league_admin",
+  // Grant and revoke permissions on roles.
+  "manage_permissions",
+  // Not checked by any code yet.
+  "lobby_host",
   "moderator",
 ] as const;
 

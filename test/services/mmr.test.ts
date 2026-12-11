@@ -45,12 +45,12 @@ describe("MmrService", () => {
   describe("getMmrMap()", () => {
     it("should refuse a non-admin before reading the cache or fetching", async () => {
       authServiceMock.requirePermission.mockRejectedValue(
-        new UnauthorizedError("scrim_admin"),
+        new UnauthorizedError("manage_signups"),
       );
       await expect(service.getMmrMap(admin)).rejects.toThrow(UnauthorizedError);
       expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
         admin,
-        "scrim_admin",
+        "manage_signups",
       );
       expect(fs.readFileSync).not.toHaveBeenCalled();
       expect(global.fetch).not.toHaveBeenCalled();

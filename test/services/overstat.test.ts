@@ -197,14 +197,14 @@ describe("Overstat", () => {
       await overstatService.getPlayerFromOverstatLink(admin, playerLink);
       expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
         admin,
-        "scrim_admin",
+        "manage_player_links",
       );
       expect(lookupSpy).toHaveBeenCalledWith("357606");
     });
 
     it("Should refuse a non-admin without looking anyone up", async () => {
       authServiceMock.requirePermission.mockRejectedValue(
-        new UnauthorizedError("scrim_admin"),
+        new UnauthorizedError("manage_player_links"),
       );
       const lookupSpy = jest.spyOn(dbMock, "getPlayerFromOverstatId");
       await expect(
@@ -264,13 +264,13 @@ describe("Overstat", () => {
       });
       expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
         admin,
-        "scrim_admin",
+        "manage_player_links",
       );
     });
 
     it("Should refuse a member acting on someone else before touching data", async () => {
       authServiceMock.requirePermission.mockRejectedValue(
-        new UnauthorizedError("scrim_admin"),
+        new UnauthorizedError("manage_player_links"),
       );
       const insertSpy = jest.spyOn(dbMock, "insertPlayerIfNotExists");
       const getSpy = jest.spyOn(dbMock, "getPlayerFromDiscordId");

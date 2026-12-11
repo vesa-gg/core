@@ -153,7 +153,7 @@ export class RosterService {
     if (!teamToBeChanged) {
       throw Error("No team with that name");
     }
-    const isAdmin = await this.authService.can(actor, "scrim_admin");
+    const isAdmin = await this.authService.can(actor, "manage_signups");
     const isOnTeam = this.memberIsOnTeam(actor, teamToBeChanged);
     if (!isOnTeam && !isAdmin) {
       throw Error("User issuing command not authorized to make changes");
