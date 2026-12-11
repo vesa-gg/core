@@ -6,9 +6,9 @@
 
 | Part | Status |
 |---|---|
-| 1. Data model and rules in core | Done, on `feature/league-application` (not pushed). Migration, `LeagueApplicationRepository`, `LeagueApplicationService`, signup changes, tests (232 passing). The migration hasn't been run against a local Nhost yet |
-| 2. Website signup form and My Application page | Done, on VESAWeb `feature/league-application` (not pushed). Compiles; not yet run in a browser, because the Worker routes it calls don't exist yet |
-| 3. Worker routes | Not started. Waits on Jake rebasing `feature/worker-compatible-sheets` onto core `main` (see "Branches") |
+| 1. Data model and rules in core | Done, on `feature/league-application`, rebased onto `main` 0.6.1 (not pushed). Migration, `LeagueApplicationRepository`, `LeagueApplicationService`, signup changes, tests (357 passing). The migration hasn't been run against a local Nhost yet |
+| 2. Website signup form and My Application page | Done, on VESAWeb `feature/league-application`, rebuilt on `main` for Angular 22 (not pushed). Compiles with strict templates; not yet run in a browser |
+| 3. Worker routes | Done, same VESAWeb branch. Type-checks against this core branch's source; needs a core release and the `@vesa-gg/core` bump before `worker:check` passes |
 | 4. First season's form in production | Not started. A SQL insert of the admins' questions, closer to launch |
 | 5. Admin review page | Not started |
 | 6. Form editor page | Deferred. The first season uses a SQL insert; core already has the service methods |
@@ -48,7 +48,7 @@ Migration `nhost/migrations/default/*_league_applications`.
 
 ## Code in core
 
-- `src/models/league-application.ts` — types, `isQuestionVisible`, `validateLeagueApplication`, `findQuestionProblems`, `leagueApplicationSheetCells`, `sheetSafeText`.
+- `src/models/league-application.ts` — types, `isQuestionVisible`, `validateLeagueApplication`, `findQuestionProblems`, `leagueApplicationSheetCells` (the sheet repository makes each cell formula-safe with `sheetText`).
 - `src/repositories/league-application.repository.ts` — every query for forms and applications. All values go through `gqlLiteral` (`src/db/graphql-literal.ts`). Storing an application and locking its form happen in one request, so one transaction.
 - `src/services/league-application.ts` — the rules above: `getActiveSeasonForm`, `prepareSignupApplication`, `listOwnApplications`, `getTeamApplication`, `editTeamApplication`, `listApplicationsForReview`, `getApplicationForReview`, `reviewApplication`, and for forms `getForm`, `createForm`, `copyForm`, `updateForm`, `setSeasonForm`. Throws `LeagueApplicationAccessError` (→ 403), `LeagueApplicationStateError` (→ 409) and `LeagueApplicationValidationError` (→ 400, with a list of problems).
 - **Signup.** `LeagueService.signup` takes an optional `{ application, submittedByDiscordId }`.
@@ -64,14 +64,14 @@ Migration `nhost/migrations/default/*_league_applications`.
   - Steps 2 and 3 render the active form with `ApplicationQuestionsComponent`.
 - **`/league/application` (My Application)** lists the signed-in player's applications with answers and review status. "Edit" appears while the application is editable.
 
-## Worker routes still to build
+## Worker routes (VESAWeb `worker/src/`)
 
-All but the first need the user's Nhost token. The Worker verifies it and looks up the user's Discord ID and League roles, per `auth-design.md`.
+All but the first need the user's Nhost token. The Worker checks it with Nhost Auth and reads the Discord ID from `auth.user_providers`, the same way as `/api/me` (`caller.ts`). Core's application errors map to 400 / 403 / 409.
 
 | Route | Core call |
 |---|---|
 | `GET /api/league-application/form` | `getActiveSeasonForm` (404 when none) |
-| `POST /api/league-signup` | `prepareSignupApplication`, then `LeagueService.signup` through `MirrorLeagueRepository` (Nhost primary, Sheets shadow). The body is now structured JSON with `application: { formId, answers }`, not a prebuilt row |
+| `POST /api/league-signup` | `prepareSignupApplication`, then `LeagueService.signup` through `MirrorLeagueRepository` (Nhost primary, Sheets shadow, the reverse of the bot). Structured JSON with `application: { formId, answers }`, not a prebuilt row. A stale `formId` gets 409; ELO is read from Nhost |
 | `GET /api/league-application/mine` | `listOwnApplications` |
 | `PUT /api/league-application/teams/:teamId` | `editTeamApplication` |
 | `GET /api/league-members?query=` | Discord `GET /guilds/{league guild}/members/search` with the bot token; returns `{discordId, displayName, username, avatarUrl}` |
@@ -79,7 +79,7 @@ All but the first need the user's Nhost token. The Worker verifies it and looks 
 
 ## Future work
 
-1. Worker routes (above), then an end-to-end run against local Nhost: migration, seed, signup, edit, review.
+1. Core release with this work, bump VESAWeb's `@vesa-gg/core`, then an end-to-end run against local Nhost: migration, seed, signup, edit, review.
 2. Production form: a SQL insert of the admins' final questions (wording still being revised in their sheet), then set the season's `application_form_id`.
 3. Map `league_application_reviewer` to the head of league's and head of tech's Discord roles in `role_permissions`.
 4. Admin review page: list a season's applications, filter by answers and status, read one, set `review_status`, `vesa_affinity_score` and notes.
@@ -89,14 +89,14 @@ All but the first need the user's Nhost token. The Worker verifies it and looks 
 
 ## Branches
 
-- **core `feature/league-application`**, off `main`. Jake's `feature/worker-compatible-sheets` (the Worker-safe Sheets client and `/web` entry the Worker imports) predates `main` and conflicts with it in `src/index.ts`, `league-sheet.repository.ts` and its test, and the migration plan. Decision: Jake rebases his branch onto `main`; this branch then rebases onto his.
-- **VESAWeb `feature/league-application`**, off Jake's `feat/worker-typescript-core` with `feature/discord-login` merged in.
+- **core `feature/league-application`**, rebased onto `main` (0.6.1). Main already has the Worker-safe Sheets client, `/web` entry and escaped GraphQL; `sheetSafeText` was dropped for main's `sheetText`.
+- **VESAWeb `feature/league-application`**, off `main` (Angular 22). Two commits: the website, then the Worker routes. The first port, on Jake's old worker branch with Angular 18, is kept as `feature/league-application-old` for reference and can be deleted.
 
 ## Concerns and known gaps
 
 - **Bot signups break once a season has a form:** `LeagueDbRepository` refuses a signup without an application, so the bot needs the link change (future work 5) before a form is set in production.
 - **Sheets backup only has the first submission:** edits update Nhost but not the sheet, because the sheet is append-only. Appending an "edited" row is an option if admins rely on the sheet.
-- **GraphQL injection is still open on `main`:** the new application queries escape every value, but the signup insert still goes through `DB.post`, and reviewer and creator rows go through `insertPlayerIfNotExists`; both interpolate strings unescaped on `main`. Jake's branch escapes them, which is one more reason the website path ships on top of it.
+- **Website signups now need Discord login and an Nhost season.** The old Worker route wrote a prebuilt row straight to the sheet with no sign-in; the new one goes through core, so production needs `discordLogin` turned on and a `league_seasons` row with open signups and its `signup_sheet` before the new signup page can be used.
+- **Signup errors are shown as core throws them.** Core's league rules throw plain `Error`s written for users (the bot shows them in Discord); a raw Hasura error would be shown the same way.
 - **Discord member search:** `GET /guilds/{id}/members/search` needs the bot in the League server. Check whether it needs the Server Members privileged intent before relying on it.
-- **`/discord-api` is an open proxy:** VESAWeb's Worker forwards any method to Discord with the bot token. `fix/discord-users-route` is meant to address this; the member search should be its own narrow route, not use that proxy.
 - **Permission rollout:** `permissions` is a Hasura enum table, so the new row needs a metadata reload after the migration.
