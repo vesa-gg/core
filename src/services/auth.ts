@@ -11,6 +11,15 @@ import { Actor } from "../types/discord-ref";
 // full Actor; anything that only has role IDs can pass { roleIds }.
 export type PermissionSubject = Pick<Actor, "roleIds">;
 
+// Thrown by AuthService.requirePermission when the actor lacks a permission.
+// Callers can catch it to show "not authorized" instead of a generic error.
+export class UnauthorizedError extends Error {
+  constructor(public readonly permission: Permission) {
+    super(`Not authorized: requires ${permission}`);
+    this.name = "UnauthorizedError";
+  }
+}
+
 // Every check reads role_permissions fresh, so a role granted or revoked in
 // the bot applies on the next command. See auth-design.md.
 export class AuthService {
@@ -29,6 +38,18 @@ export class AuthService {
     }
     const permissions = await this.permissionsFor(actor);
     return permissions.has(permission);
+  }
+
+  // Throws UnauthorizedError unless the actor holds `permission`. Every admin
+  // action in core calls this first, so no caller (bot, Worker) can skip it.
+  async requirePermission(
+    actor: PermissionSubject,
+    permission: Permission,
+    scope?: PermissionScope,
+  ): Promise<void> {
+    if (!(await this.can(actor, permission, scope))) {
+      throw new UnauthorizedError(permission);
+    }
   }
 
   // Every permission the actor's roles grant, for building UI.
@@ -50,9 +71,11 @@ export class AuthService {
   // Grants `permission` to each role. Re-granting is a no-op apart from
   // refreshing the stored role name.
   async grantPermission(
+    actor: PermissionSubject,
     roles: (DiscordRole & { guildId?: string | null })[],
     permission: Permission,
   ): Promise<string[]> {
+    await this.requirePermission(actor, "scrim_admin");
     const rows: RolePermission[] = roles.map((role) => ({
       discordRoleId: role.discordRoleId,
       roleName: role.roleName,
@@ -65,9 +88,11 @@ export class AuthService {
   // Revokes `permission` from each role. Other permissions those roles hold
   // are left alone.
   async revokePermission(
+    actor: PermissionSubject,
     roleIds: string[],
     permission: Permission,
   ): Promise<string[]> {
+    await this.requirePermission(actor, "scrim_admin");
     return this.db.removeRolePermissions(roleIds, permission);
   }
 }

@@ -6,10 +6,38 @@ import { Scrim, ScrimSignup } from "../models/Scrims";
 import { PrioService } from "./prio";
 import { AuthService } from "./auth";
 import { ScrimNotifier, AlertSink } from "../types/notifications";
-import { BanService } from "./ban";
+import { BannedPlayerSignup, BanService } from "./ban";
 import { ScrimService } from "./scrim-service";
 import { StaticValueService } from "./static-values";
 import { OVERSTAT_LINK_CHANNEL_URL } from "../utility/utility";
+import { inclusiveEasternRange } from "../utility/time";
+
+export interface ScrimBanResult {
+  /** When the ban starts. */
+  startDate: Date;
+  /** When the ban ends: 11:59:59 PM Eastern on the last day picked. */
+  endDate: Date;
+  /** One ban id per user, in the order the users were given. */
+  banIds: string[];
+  /** Signups removed because a banned player is on the roster. */
+  removed: BannedPlayerSignup[];
+  /** Signups that should have been removed but couldn't be. */
+  failed: { signup: BannedPlayerSignup; error: string }[];
+  /** True when signups couldn't be checked at all; admins must check by hand. */
+  signupCheckFailed: boolean;
+}
+
+export interface MmrSeededTeam {
+  team: ScrimSignup;
+  /** Which lobby the team is seeded into, counted from 1. */
+  lobby: number;
+  /** True when the team has no players or any player has no known MMR. */
+  missingMmr: boolean;
+  /** The average MMR of the players whose MMR is known, or 0 if none is. */
+  teamMmr: number;
+  /** Each player's MMR, in roster order; undefined when unknown. */
+  playerMmrs: (number | undefined)[];
+}
 
 export class SignupService {
   constructor(
@@ -92,6 +120,118 @@ export class SignupService {
     return scrimSignup;
   }
 
+  /**
+   * Scrim bans players and removes the signups they're already on. Use this,
+   * not BanService.addBans, whenever a ban is issued: bans are only checked at
+   * signup and sub time, so without this a team that signed up before the ban
+   * keeps the banned player.
+   *
+   * Requires `scrim_admin`; throws UnauthorizedError otherwise.
+   *
+   * Throws if the bans can't be added. Once they are, a failure to clear
+   * signups is reported (alert plus `signupCheckFailed`) instead of thrown,
+   * so the caller can still confirm the ban.
+   *
+   * The ban runs from `startDate` (now, if not given) through the whole of
+   * `lastDay` in Eastern time.
+   */
+  async banPlayers(
+    actor: Actor,
+    users: DiscordUserRef[],
+    ban: { lastDay: Date; startDate?: Date | null; reason: string },
+  ): Promise<ScrimBanResult> {
+    await this.authService.requirePermission(actor, "scrim_admin");
+    const { startDate, endDate } = inclusiveEasternRange(
+      ban.lastDay,
+      ban.startDate,
+    );
+    const reason = ban.reason;
+    const banIds = await this.banService.addBans(
+      actor,
+      users,
+      startDate,
+      endDate,
+      reason,
+    );
+    try {
+      const { removed, failed } = await this.removeSignupsWithBannedPlayers(
+        actor,
+        users,
+        startDate,
+        endDate,
+      );
+      return {
+        startDate,
+        endDate,
+        banIds,
+        removed,
+        failed,
+        signupCheckFailed: false,
+      };
+    } catch (e) {
+      await this.alertService.warn(
+        `Unable to check signups for newly scrim banned players: ${e}`,
+      );
+      return {
+        startDate,
+        endDate,
+        banIds,
+        removed: [],
+        failed: [],
+        signupCheckFailed: true,
+      };
+    }
+  }
+
+  /**
+   * Bans are checked at signup and sub time, so a team that signed up before
+   * a ban was issued keeps the banned player. Called when a ban is added, this
+   * removes every signup for an active scrim inside the ban window that has a
+   * banned player on its roster. One failed removal doesn't stop the rest.
+   */
+  async removeSignupsWithBannedPlayers(
+    actor: Actor,
+    bannedUsers: DiscordUserRef[],
+    startDate: Date,
+    endDate: Date,
+  ): Promise<{
+    removed: BannedPlayerSignup[];
+    failed: { signup: BannedPlayerSignup; error: string }[];
+  }> {
+    await this.authService.requirePermission(actor, "scrim_admin");
+    const affected = await this.banService.findSignupsWithBannedPlayers(
+      actor,
+      bannedUsers,
+      startDate,
+      endDate,
+    );
+    const removed: BannedPlayerSignup[] = [];
+    const failed: { signup: BannedPlayerSignup; error: string }[] = [];
+    for (const signup of affected) {
+      try {
+        await this.db.removeScrimSignup(signup.teamName, signup.scrimId);
+        removed.push(signup);
+      } catch (e) {
+        failed.push({ signup, error: String(e) });
+      }
+    }
+    const channels = new Set(removed.map((signup) => signup.discordChannel));
+    // The removals already happened: a failed count update must not hide them.
+    for (const channel of channels) {
+      try {
+        const scrim = await this.scrimService.getScrim(channel);
+        if (scrim) {
+          await this.updateScrimSignupCount(scrim);
+        }
+      } catch (e) {
+        await this.alertService.warn(
+          `Unable to update scrim signup count for channel ${channel} after removing banned players' signups: ${e}`,
+        );
+      }
+    }
+    return { removed, failed };
+  }
+
   private async checkForMissingOverstat(players: Player[], roleIds: string[]) {
     if (!(await this.staticValueService.requireOverstatForSignup())) {
       return;
@@ -150,6 +290,51 @@ export class SignupService {
       mainList: sortedTeams.splice(0, waitlistCutoff),
       waitList: sortedTeams,
     };
+  }
+
+  /**
+   * Seeds main-list teams into lobbies by team MMR, strongest first. Teams
+   * with missing MMR go first so admins place them by hand. Returns null when
+   * there are fewer than two full lobbies, since there's nothing to split.
+   *
+   * @param mmrMap player MMR by Overstat id, from MmrService.getMmrMap
+   */
+  seedLobbiesByMmr(
+    teams: ScrimSignup[],
+    mmrMap: Map<string, number>,
+  ): MmrSeededTeam[] | null {
+    if (teams.length < this.lobbySize * 2) {
+      return null;
+    }
+    return teams
+      .map((team) => {
+        const playerMmrs = team.players.map((player) =>
+          player.overstatId ? mmrMap.get(player.overstatId) : undefined,
+        );
+        const known = playerMmrs.filter(
+          (mmr): mmr is number => mmr !== undefined,
+        );
+        return {
+          team,
+          missingMmr:
+            team.players.length === 0 || known.length < playerMmrs.length,
+          teamMmr:
+            known.length > 0
+              ? known.reduce((sum, mmr) => sum + mmr, 0) / known.length
+              : 0,
+          playerMmrs,
+        };
+      })
+      .sort((a, b) => {
+        if (a.missingMmr !== b.missingMmr) {
+          return a.missingMmr ? -1 : 1;
+        }
+        return b.teamMmr - a.teamMmr;
+      })
+      .map((seeded, index) => ({
+        ...seeded,
+        lobby: Math.floor(index / this.lobbySize) + 1,
+      }));
   }
 
   static convertDbToScrimSignup(

@@ -1,4 +1,5 @@
-import { DiscordUserRef } from "../../src/types/discord-ref";
+import { Actor, DiscordUserRef } from "../../src/types/discord-ref";
+import { AuthService, UnauthorizedError } from "../../src/services/auth";
 import { AlertSink } from "../../src/types/notifications";
 import { Player, PlayerInsert } from "../../src/models/Player";
 import { PrioService } from "../../src/services/prio";
@@ -13,6 +14,8 @@ describe("Prio", () => {
   let dbMock: DbMock;
   let leagueServiceMock: LeagueService;
   let alertServiceMock: jest.Mocked<AlertSink>;
+  let authServiceMock: jest.Mocked<AuthService>;
+  const admin: Actor = { id: "admin", displayName: "Admin", roleIds: ["r"] };
   let dbInsertPlayerSpy: SpyInstance<
     Promise<Player[]>,
     [players: PlayerInsert[]],
@@ -40,9 +43,125 @@ describe("Prio", () => {
       warn: jest.fn(),
       error: jest.fn(),
     };
-    prioService = new PrioService(dbMock, leagueServiceMock, alertServiceMock);
+    authServiceMock = provideMagickalMock(AuthService);
+    prioService = new PrioService(
+      dbMock,
+      leagueServiceMock,
+      alertServiceMock,
+      authServiceMock,
+    );
     dbInsertPlayerSpy = jest.spyOn(dbMock, "insertPlayers");
     dbInsertPlayerSpy.mockReturnValue(Promise.resolve([player]));
+  });
+
+  describe("authorization", () => {
+    beforeEach(() => {
+      authServiceMock.requirePermission.mockRejectedValue(
+        new UnauthorizedError("scrim_admin"),
+      );
+    });
+
+    it("Should not add, set or expunge prio for a non-admin", async () => {
+      const setPrioSpy = jest.spyOn(dbMock, "setPrio");
+      const expungeSpy = jest.spyOn(dbMock, "expungePrio");
+      await expect(
+        prioService.addPrio(admin, [prioUser], {
+          lastDay: new Date(),
+          amount: 1,
+          reason: "r",
+        }),
+      ).rejects.toThrow(UnauthorizedError);
+      await expect(
+        prioService.setPlayerPrio(
+          admin,
+          [prioUser],
+          new Date(),
+          new Date(),
+          1,
+          "r",
+        ),
+      ).rejects.toThrow(UnauthorizedError);
+      await expect(
+        prioService.expungePlayerPrio(admin, ["id"]),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_admin",
+      );
+      expect(setPrioSpy).not.toHaveBeenCalled();
+      expect(expungeSpy).not.toHaveBeenCalled();
+      expect(dbInsertPlayerSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("date validation", () => {
+    it("Should reject a prio window that ends before it starts", async () => {
+      const setPrioSpy = jest.spyOn(dbMock, "setPrio");
+      await expect(
+        prioService.addPrio(admin, [prioUser], {
+          lastDay: new Date("2026-12-08T00:00:00-05:00"),
+          startDate: new Date("2026-12-10T00:00:00-05:00"),
+          amount: 1,
+          reason: "r",
+        }),
+      ).rejects.toThrow("is before start date");
+      await expect(
+        prioService.setPlayerPrio(
+          admin,
+          [prioUser],
+          new Date("2026-12-10T00:00:00Z"),
+          new Date("2026-12-09T00:00:00Z"),
+          1,
+          "r",
+        ),
+      ).rejects.toThrow("is before start date");
+      expect(dbInsertPlayerSpy).not.toHaveBeenCalled();
+      expect(setPrioSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("addPrio()", () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("Should give prio through the whole last day in Eastern time", async () => {
+      const setPrioSpy = jest
+        .spyOn(dbMock, "setPrio")
+        .mockResolvedValue(["prio-1"]);
+      const startDate = new Date("2026-12-08T00:00:00-05:00");
+
+      const result = await prioService.addPrio(admin, [prioUser], {
+        lastDay: new Date("2026-12-11T00:00:00-05:00"),
+        startDate,
+        amount: 1,
+        reason: "won the tournament",
+      });
+
+      const endDate = new Date("2026-12-11T23:59:59-05:00");
+      expect(setPrioSpy).toHaveBeenCalledWith(
+        [player.id],
+        startDate,
+        endDate,
+        1,
+        "won the tournament",
+      );
+      expect(result).toEqual({ prioIds: ["prio-1"], startDate, endDate });
+    });
+
+    it("Should start now when no start date is given", async () => {
+      const now = new Date("2026-12-07T21:30:00-05:00");
+      jest.useFakeTimers({ now });
+      jest.spyOn(dbMock, "setPrio").mockResolvedValue(["prio-1"]);
+
+      const result = await prioService.addPrio(admin, [prioUser], {
+        lastDay: new Date("2026-12-11T00:00:00-05:00"),
+        amount: -1,
+        reason: "no show",
+      });
+
+      expect(result.startDate).toEqual(now);
+    });
   });
 
   describe("setPlayerPrio()", () => {
@@ -77,6 +196,7 @@ describe("Prio", () => {
       it("should set prio for players", async () => {
         dbInsertPlayerSpy.mockClear();
         await prioService.setPlayerPrio(
+          admin,
           [prioUser],
           startDate,
           endDate,

@@ -3,6 +3,8 @@ import { OverstatService } from "./overstat";
 import { HuggingFaceService } from "./hugging-face";
 import { ScrimType, Scrim } from "../models/Scrims";
 import { AlertSink } from "../types/notifications";
+import { Actor } from "../types/discord-ref";
+import { AuthService } from "./auth";
 
 export class ScrimService {
   constructor(
@@ -10,13 +12,16 @@ export class ScrimService {
     private overstatService: OverstatService,
     private huggingFaceService: HuggingFaceService,
     private alertService: AlertSink,
+    private authService: AuthService,
   ) {}
 
   async createScrim(
+    actor: Actor,
     discordChannelID: string,
     dateTime: Date,
     scrimType?: ScrimType,
   ): Promise<string> {
+    await this.authService.requirePermission(actor, "scrim_admin");
     const scrimId = await this.db.createNewScrim(
       dateTime,
       discordChannelID,
@@ -46,7 +51,12 @@ export class ScrimService {
     }
   }
 
-  async computeScrim(discordChannelID: string, overstatLinks: string[]) {
+  async computeScrim(
+    actor: Actor,
+    discordChannelID: string,
+    overstatLinks: string[],
+  ) {
+    await this.authService.requirePermission(actor, "scrim_admin");
     const scrims = await this.db.getScrimsByDiscordChannel(discordChannelID);
     if (!scrims.length) {
       throw Error("No scrim found for that channel");
@@ -150,7 +160,8 @@ export class ScrimService {
     }
   }
 
-  async closeScrim(discordChannelID: string) {
+  async closeScrim(actor: Actor, discordChannelID: string) {
+    await this.authService.requirePermission(actor, "scrim_admin");
     const scrimId = (await this.getScrim(discordChannelID))?.id;
     if (!scrimId) {
       throw Error("No scrim found for that channel");

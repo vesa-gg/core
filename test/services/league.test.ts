@@ -14,6 +14,8 @@ import {
   VesaDivision,
 } from "../../src/models/league-models";
 import { DiscordUserRef } from "../../src/types/discord-ref";
+import { OverstatService } from "../../src/services/overstat";
+import { provideMagickalMock } from "../mocks/magickal-mock";
 
 const mockRepository: jest.Mocked<LeagueDataRepository> = {
   writeSignup: jest.fn(),
@@ -22,8 +24,11 @@ const mockRepository: jest.Mocked<LeagueDataRepository> = {
   getRosterDiscordIds: jest.fn(),
 };
 
+const signer: DiscordUserRef = { id: "player1id", displayName: "Player 1" };
+
 describe("League Service", () => {
   let leagueService: LeagueService;
+  let overstatServiceMock: jest.Mocked<OverstatService>;
 
   const player1: SheetsPlayer = {
     name: "Player 1",
@@ -61,8 +66,13 @@ describe("League Service", () => {
   };
 
   beforeEach(() => {
-    leagueService = new LeagueService(mockRepository);
     jest.clearAllMocks();
+    overstatServiceMock = provideMagickalMock(OverstatService);
+    // By default the resolver passes players through unchanged.
+    overstatServiceMock.resolvePlayerOverstatLinks.mockImplementation(
+      async (players) => players,
+    );
+    leagueService = new LeagueService(mockRepository, overstatServiceMock);
   });
 
   describe("signup", () => {
@@ -88,10 +98,123 @@ describe("League Service", () => {
         signupData.player2,
         signupData.player3,
         signupData.additionalComments,
+        signer,
       );
 
       expect(mockRepository.writeSignup).toHaveBeenCalledWith(signupData);
-      expect(result).toEqual(repoResult);
+      expect(result).toEqual({
+        ...repoResult,
+        timing: "season_started",
+        players: [player1, player2, player3],
+      });
+    });
+
+    it("Should write the players with their resolved overstat links", async () => {
+      const resolvedLink = "https://overstat.gg/player/3/overview";
+      overstatServiceMock.resolvePlayerOverstatLinks.mockImplementationOnce(
+        async (players) =>
+          players.map((p) =>
+            p.discordId === "player3id"
+              ? { ...p, overstatLink: resolvedLink }
+              : p,
+          ),
+      );
+      mockRepository.writeSignup.mockResolvedValueOnce({
+        rowNumber: 5,
+        seasonInfo,
+      });
+
+      await leagueService.signup(
+        signupData.teamName,
+        signupData.teamNoDays,
+        signupData.teamCompKnowledge,
+        player1,
+        player2,
+        player3,
+        signupData.additionalComments,
+        signer,
+      );
+
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).toHaveBeenCalledWith([player1, player2, player3]);
+      expect(mockRepository.writeSignup).toHaveBeenCalledWith({
+        ...signupData,
+        player3: { ...player3, overstatLink: resolvedLink },
+      });
+    });
+
+    it("Should reject a signup by someone who isn't on the team", async () => {
+      await expect(
+        leagueService.signup(
+          signupData.teamName,
+          signupData.teamNoDays,
+          signupData.teamCompKnowledge,
+          player1,
+          player2,
+          player3,
+          signupData.additionalComments,
+          { id: "outsiderid", displayName: "Outsider" },
+        ),
+      ).rejects.toThrow("Whoever signs a team up must be one of its players");
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("Should not write the signup when an overstat link is rejected", async () => {
+      overstatServiceMock.resolvePlayerOverstatLinks.mockRejectedValueOnce(
+        new Error("Invalid overstat link for Player 2"),
+      );
+      await expect(
+        leagueService.signup(
+          signupData.teamName,
+          signupData.teamNoDays,
+          signupData.teamCompKnowledge,
+          player1,
+          player2,
+          player3,
+          signupData.additionalComments,
+          signer,
+        ),
+      ).rejects.toThrow("Invalid overstat link for Player 2");
+      expect(mockRepository.writeSignup).not.toHaveBeenCalled();
+    });
+
+    describe("timing", () => {
+      const signupAt = async (now: string) => {
+        jest.useFakeTimers({ now: new Date(now) });
+        mockRepository.writeSignup.mockResolvedValueOnce({
+          rowNumber: 5,
+          seasonInfo,
+        });
+        const result = await leagueService.signup(
+          signupData.teamName,
+          signupData.teamNoDays,
+          signupData.teamCompKnowledge,
+          signupData.player1,
+          signupData.player2,
+          signupData.player3,
+          signupData.additionalComments,
+          signer,
+        );
+        jest.useRealTimers();
+        return result?.timing;
+      };
+
+      it("Should be on time during the priority window", async () => {
+        expect(await signupAt("2025-12-20T00:00:00Z")).toBe("on_time");
+      });
+
+      it("Should be after the priority window before the season starts", async () => {
+        expect(await signupAt("2025-12-28T00:00:00Z")).toBe(
+          "after_prio_window",
+        );
+      });
+
+      it("Should be season started once the season has begun", async () => {
+        expect(await signupAt("2026-01-02T00:00:00Z")).toBe("season_started");
+      });
     });
 
     it("Should return null when repository returns null", async () => {
@@ -105,6 +228,7 @@ describe("League Service", () => {
         signupData.player2,
         signupData.player3,
         signupData.additionalComments,
+        signer,
       );
 
       expect(result).toBeNull();
@@ -124,6 +248,7 @@ describe("League Service", () => {
         signupData.player2,
         signupData.player3,
         signupData.additionalComments,
+        signer,
       );
 
       expect(result).toBeNull();
@@ -143,6 +268,7 @@ describe("League Service", () => {
           signupData.player2,
           signupData.player3,
           signupData.additionalComments,
+          signer,
         ),
       ).rejects.toThrow("No season found with active signups.");
     });
@@ -172,7 +298,7 @@ describe("League Service", () => {
       weekNumber: "Week1",
       playerOut,
       playerIn,
-      playerInDivision: "Division2",
+      playerInDivision: "Division5",
       commandUser,
       additionalComments: "Some comments",
     };
@@ -196,6 +322,11 @@ describe("League Service", () => {
         subRequestData.additionalComments,
       );
 
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).toHaveBeenCalledWith([playerOut, playerIn], {
+        requireLinkFor: [playerOut.discordId],
+      });
       expect(mockRepository.writeSubRequest).toHaveBeenCalledWith(
         subRequestData,
       );
@@ -203,7 +334,118 @@ describe("League Service", () => {
         rowNumber: 3,
         sheetUrl: "https://docs.google.com/spreadsheets/d/sub_sheet_id",
         tabName: "DIV 4 Log",
+        playerOut,
+        playerIn,
       });
+    });
+
+    it("Should reject a player subbing in from a higher division", async () => {
+      await expect(
+        leagueService.subRequest(
+          "Division4",
+          subRequestData.teamName,
+          subRequestData.weekNumber,
+          playerOut,
+          playerIn,
+          "Division2",
+          subRequestData.commandUser,
+          subRequestData.additionalComments,
+        ),
+      ).rejects.toThrow(
+        "Player In is in Division2, a higher division than the team's (Division4)",
+      );
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).not.toHaveBeenCalled();
+    });
+
+    it.each(["0", "4", "toString", "constructor", "__proto__", "Division9"])(
+      "Should reject %p as a division before saving anything",
+      async (division) => {
+        for (const [team, playerIn] of [
+          [division, "None"],
+          ["Division4", division],
+        ]) {
+          await expect(
+            leagueService.subRequest(
+              team,
+              subRequestData.teamName,
+              subRequestData.weekNumber,
+              playerOut,
+              subRequestData.playerIn,
+              playerIn,
+              subRequestData.commandUser,
+              subRequestData.additionalComments,
+            ),
+          ).rejects.toThrow(`Unknown division: ${division}`);
+        }
+        expect(
+          overstatServiceMock.resolvePlayerOverstatLinks,
+        ).not.toHaveBeenCalled();
+        expect(mockRepository.writeSubRequest).not.toHaveBeenCalled();
+      },
+    );
+
+    it("Should reject a sub request for a team with no division", async () => {
+      await expect(
+        leagueService.subRequest(
+          "None",
+          subRequestData.teamName,
+          subRequestData.weekNumber,
+          playerOut,
+          subRequestData.playerIn,
+          "Division1",
+          subRequestData.commandUser,
+          subRequestData.additionalComments,
+        ),
+      ).rejects.toThrow(
+        `${subRequestData.teamName} must be in a division, not None`,
+      );
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).not.toHaveBeenCalled();
+      expect(mockRepository.writeSubRequest).not.toHaveBeenCalled();
+    });
+
+    it("Should not write the sub request when an overstat link is rejected", async () => {
+      overstatServiceMock.resolvePlayerOverstatLinks.mockRejectedValueOnce(
+        new Error(
+          "Player Out has no overstat linked. Provide their overstat link, or say they don't have one",
+        ),
+      );
+      await expect(
+        leagueService.subRequest(
+          subRequestData.teamDivision,
+          subRequestData.teamName,
+          subRequestData.weekNumber,
+          { ...playerOut, overstatLink: undefined },
+          subRequestData.playerIn,
+          subRequestData.playerInDivision,
+          subRequestData.commandUser,
+          subRequestData.additionalComments,
+        ),
+      ).rejects.toThrow("Player Out has no overstat linked");
+      expect(mockRepository.writeSubRequest).not.toHaveBeenCalled();
+    });
+
+    it("Should allow a player with no division to sub in", async () => {
+      mockRepository.writeSubRequest.mockResolvedValueOnce({
+        rowNumber: 3,
+        url: null,
+        tabName: null,
+      });
+      await expect(
+        leagueService.subRequest(
+          "Division4",
+          subRequestData.teamName,
+          subRequestData.weekNumber,
+          playerOut,
+          playerIn,
+          "None",
+          subRequestData.commandUser,
+          subRequestData.additionalComments,
+        ),
+      ).resolves.toMatchObject({ rowNumber: 3 });
     });
 
     it("Should pass through null rowNumber from repository", async () => {
@@ -274,6 +516,64 @@ describe("League Service", () => {
       additionalComments: "Some comments",
     };
 
+    it.each(["0", "4", "toString", "constructor", "__proto__", "Division9"])(
+      "Should reject %p as the team's division before saving anything",
+      async (division) => {
+        await expect(
+          leagueService.rosterChange(
+            division,
+            rosterChangeData.teamName,
+            playerOut,
+            rosterChangeData.playerIn,
+            rosterChangeData.commandUser,
+            rosterChangeData.additionalComments,
+          ),
+        ).rejects.toThrow(`Unknown division: ${division}`);
+        expect(
+          overstatServiceMock.resolvePlayerOverstatLinks,
+        ).not.toHaveBeenCalled();
+        expect(mockRepository.writeRosterChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it("Should not write the roster change when an overstat link is rejected", async () => {
+      overstatServiceMock.resolvePlayerOverstatLinks.mockRejectedValueOnce(
+        new Error(
+          "Player Out has no overstat linked. Provide their overstat link, or say they don't have one",
+        ),
+      );
+      await expect(
+        leagueService.rosterChange(
+          rosterChangeData.teamDivision,
+          rosterChangeData.teamName,
+          { ...playerOut, overstatLink: undefined },
+          rosterChangeData.playerIn,
+          rosterChangeData.commandUser,
+          rosterChangeData.additionalComments,
+        ),
+      ).rejects.toThrow("Player Out has no overstat linked");
+      expect(mockRepository.writeRosterChange).not.toHaveBeenCalled();
+    });
+
+    it("Should reject a roster change for a team with no division", async () => {
+      await expect(
+        leagueService.rosterChange(
+          "None",
+          rosterChangeData.teamName,
+          playerOut,
+          rosterChangeData.playerIn,
+          rosterChangeData.commandUser,
+          rosterChangeData.additionalComments,
+        ),
+      ).rejects.toThrow(
+        `${rosterChangeData.teamName} must be in a division, not None`,
+      );
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).not.toHaveBeenCalled();
+      expect(mockRepository.writeRosterChange).not.toHaveBeenCalled();
+    });
+
     it("Should delegate to repository.writeRosterChange and map url to sheetUrl", async () => {
       const repoResult: WriteResult = {
         rowNumber: 7,
@@ -291,6 +591,11 @@ describe("League Service", () => {
         rosterChangeData.additionalComments,
       );
 
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).toHaveBeenCalledWith([playerOut, playerIn], {
+        requireLinkFor: [playerOut.discordId],
+      });
       expect(mockRepository.writeRosterChange).toHaveBeenCalledWith(
         rosterChangeData,
       );
@@ -298,6 +603,8 @@ describe("League Service", () => {
         rowNumber: 7,
         sheetUrl: "https://docs.google.com/spreadsheets/d/roster_sheet_id",
         tabName: "roster_tab_name",
+        playerOut,
+        playerIn,
       });
     });
 
