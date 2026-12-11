@@ -123,7 +123,7 @@ export class LeagueService {
     commandUser: DiscordUserRef,
     additionalComments: string,
   ): Promise<LeagueChangeResult> {
-    const teamRank = this.divisionRank(teamDivision);
+    const teamRank = this.teamDivisionRank(teamName, teamDivision);
     const playerInRank = this.divisionRank(playerInDivision);
     if (playerInRank !== VesaDivision.None && playerInRank < teamRank) {
       throw Error(
@@ -166,6 +166,7 @@ export class LeagueService {
     commandUser: DiscordUserRef,
     additionalComments: string,
   ): Promise<LeagueChangeResult> {
+    this.teamDivisionRank(teamName, teamDivision);
     const [resolvedOut, resolvedIn] =
       await this.overstatService.resolvePlayerOverstatLinks(
         [playerOut, playerIn],
@@ -186,6 +187,15 @@ export class LeagueService {
       playerOut: resolvedOut,
       playerIn: resolvedIn,
     };
+  }
+
+  // A team always plays in a real division; only a player can have none.
+  private teamDivisionRank(teamName: string, division: string): VesaDivision {
+    const rank = this.divisionRank(division);
+    if (rank === VesaDivision.None) {
+      throw Error(`${teamName} must be in a division, not ${division}`);
+    }
+    return rank;
   }
 
   // Division names as the VesaDivision enum spells them. Lower is higher.

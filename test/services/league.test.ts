@@ -386,6 +386,27 @@ describe("League Service", () => {
       },
     );
 
+    it("Should reject a sub request for a team with no division", async () => {
+      await expect(
+        leagueService.subRequest(
+          "None",
+          subRequestData.teamName,
+          subRequestData.weekNumber,
+          playerOut,
+          subRequestData.playerIn,
+          "Division1",
+          subRequestData.commandUser,
+          subRequestData.additionalComments,
+        ),
+      ).rejects.toThrow(
+        `${subRequestData.teamName} must be in a division, not None`,
+      );
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).not.toHaveBeenCalled();
+      expect(mockRepository.writeSubRequest).not.toHaveBeenCalled();
+    });
+
     it("Should allow a player with no division to sub in", async () => {
       mockRepository.writeSubRequest.mockResolvedValueOnce({
         rowNumber: 3,
@@ -473,6 +494,25 @@ describe("League Service", () => {
       commandUser,
       additionalComments: "Some comments",
     };
+
+    it("Should reject a roster change for a team with no division", async () => {
+      await expect(
+        leagueService.rosterChange(
+          "None",
+          rosterChangeData.teamName,
+          playerOut,
+          rosterChangeData.playerIn,
+          rosterChangeData.commandUser,
+          rosterChangeData.additionalComments,
+        ),
+      ).rejects.toThrow(
+        `${rosterChangeData.teamName} must be in a division, not None`,
+      );
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).not.toHaveBeenCalled();
+      expect(mockRepository.writeRosterChange).not.toHaveBeenCalled();
+    });
 
     it("Should delegate to repository.writeRosterChange and map url to sheetUrl", async () => {
       const repoResult: WriteResult = {
