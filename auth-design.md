@@ -56,7 +56,7 @@ Migration `1797000000000_permission_groups` adds a permission per kind of staff 
 | `league_admin`        | League Admin       | `/role-assign`                                                                                                                              |
 | `manage_permissions`  | Department heads   | `/grant-permission`, `/revoke-permission`, `/list-permissions`                                                                              |
 
-`lobby_host` and `moderator` stay in the enum but nothing checks them yet, so no role is mapped to them.
+`lobby_host` and `moderator` stay in the enum but nothing checks them yet. Roles hold them only so they can grant them: Head of Moderation holds `moderator`, Head Of Scrims and Head of League hold `lobby_host`, and Chief Executive Officer, Head of Tech and Head of Operations hold both.
 
 Granting and revoking (`AuthService.grantPermission` / `revokePermission`) need `manage_permissions` **and** the permission being changed, so nobody can hand out more than they hold. Revoking `manage_permissions` from the last role that has it throws `LastPermissionHolderError`. A role with no rows simply grants nothing; granting to it inserts its first row.
 
