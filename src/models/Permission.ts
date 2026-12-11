@@ -4,9 +4,10 @@
 export const PERMISSIONS = [
   // Create scrims, scrim bans and prio.
   "scrim_admin",
-  // Compute and close scrims; sign up a team with a player missing Overstat.
+  // Compute and close scrims.
   "scrim_staff",
-  // See signups (with MMR) and change any team's signup.
+  // See signups (with MMR), change any team's signup, and sign up a team with
+  // a player missing Overstat.
   "manage_signups",
   // See and set other players' Overstat links.
   "manage_player_links",

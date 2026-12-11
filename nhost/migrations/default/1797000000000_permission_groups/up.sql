@@ -3,8 +3,8 @@
 -- to the confirmed "Discord roles by group" table for both servers.
 
 INSERT INTO public.permissions (name, description) VALUES
-    ('scrim_staff',         'Compute and close scrims; sign up teams with missing Overstat links'),
-    ('manage_signups',      'See signups and MMR, and change other teams'' signups'),
+    ('scrim_staff',         'Compute and close scrims'),
+    ('manage_signups',      'See signups and MMR, change other teams'' signups, and sign up players missing Overstat links'),
     ('manage_player_links', 'Look up and set Overstat links for other players'),
     ('manage_permissions',  'Grant and revoke permissions on Discord roles')
 ON CONFLICT (name) DO NOTHING;

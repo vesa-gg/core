@@ -47,14 +47,14 @@ Migration `1796005262385_add_role_permissions`:
 
 Migration `1797000000000_permission_groups` adds a permission per kind of staff work, and sets `role_permissions` to the confirmed "Discord roles by group" table (Claude Doc "VESA bot staff command access"). It deletes every earlier row first, so The Void Admin and the `scrim_admin_roles` carry-over go away.
 
-| Permission            | Group in the table | Commands / service checks                                                                                    |
-| --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `scrim_admin`         | Scrim Admin        | `/create-scrim`, bans, prio                                                                                  |
-| `scrim_staff`         | Scrim Staff        | `/compute-scrim`, `/close-scrim`, signing up with a missing Overstat link (only when that requirement is on) |
-| `manage_signups`      | Scrim Staff, Mods  | `/get-signups`, MMR, subbing / dropping / renaming another team                                              |
-| `manage_player_links` | All staff          | Overstat links for other players, `/get-user`                                                                |
-| `league_admin`        | League Admin       | `/role-assign`                                                                                               |
-| `manage_permissions`  | Department heads   | `/grant-permission`, `/revoke-permission`, `/list-permissions`                                               |
+| Permission            | Group in the table | Commands / service checks                                                                                                                   |
+| --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scrim_admin`         | Scrim Admin        | `/create-scrim`, bans, prio                                                                                                                 |
+| `scrim_staff`         | Scrim Staff        | `/compute-scrim`, `/close-scrim`                                                                                                            |
+| `manage_signups`      | Scrim Staff, Mods  | `/get-signups`, MMR, subbing / dropping / renaming another team, signing up with a missing Overstat link (only when that requirement is on) |
+| `manage_player_links` | All staff          | Overstat links for other players, `/get-user`                                                                                               |
+| `league_admin`        | League Admin       | `/role-assign`                                                                                                                              |
+| `manage_permissions`  | Department heads   | `/grant-permission`, `/revoke-permission`, `/list-permissions`                                                                              |
 
 `lobby_host` and `moderator` stay in the enum but nothing checks them yet, so no role is mapped to them.
 
