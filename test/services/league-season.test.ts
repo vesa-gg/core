@@ -73,23 +73,32 @@ const S16_DATES = {
   startDate: new Date("2027-01-04T05:00:00Z"),
 };
 
-const LEAGUE_OPS_ROLE = "head-of-league";
+const HEAD_OF_LEAGUE_OPS_ROLE = "head-of-league-ops";
+const LEAGUE_ADMIN_ROLE = "league-admin";
 const HEAD_OF_LEAGUE: Actor = {
   id: "head",
-  displayName: "Head of League",
-  roleIds: [LEAGUE_OPS_ROLE],
+  displayName: "Head of League Operations",
+  roleIds: [HEAD_OF_LEAGUE_OPS_ROLE],
+};
+const LEAGUE_ADMIN: Actor = {
+  id: "admin",
+  displayName: "League admin",
+  roleIds: [LEAGUE_ADMIN_ROLE],
 };
 const SCRIM_ADMIN: Actor = {
   id: "scrims",
   displayName: "Scrim admin",
   roleIds: ["scrim-admin"],
 };
+const GRANTS: Record<string, string[]> = {
+  [HEAD_OF_LEAGUE_OPS_ROLE]: ["league_admin", "season_admin"],
+  [LEAGUE_ADMIN_ROLE]: ["league_admin"],
+};
 
 describe("LeagueSeasonService", () => {
-  // Only the Head of League role grants league_admin.
   const authService = {
     requirePermission: jest.fn(async (actor: Actor, permission: string) => {
-      if (!actor.roleIds.includes(LEAGUE_OPS_ROLE)) {
+      if (!actor.roleIds.some((r) => GRANTS[r]?.includes(permission))) {
         throw new UnauthorizedError(permission as "league_admin");
       }
     }),
@@ -342,18 +351,20 @@ describe("LeagueSeasonService", () => {
   });
 
   describe("permissions", () => {
-    it("refuses to create a season without league_admin, before touching Drive", async () => {
-      await expect(
-        service.createSeason(SCRIM_ADMIN, { name: "S16", ...S16_DATES }),
-      ).rejects.toThrow(UnauthorizedError);
+    it("refuses to create a season without season_admin, before touching Drive", async () => {
+      for (const actor of [LEAGUE_ADMIN, SCRIM_ADMIN]) {
+        await expect(
+          service.createSeason(actor, { name: "S16", ...S16_DATES }),
+        ).rejects.toThrow(new UnauthorizedError("season_admin"));
+      }
       expect(drive.listFolder).not.toHaveBeenCalled();
       expect(db.insertLeagueSeason).not.toHaveBeenCalled();
     });
 
-    it("refuses to change dates or list seasons without league_admin", async () => {
+    it("refuses to change dates without season_admin or list seasons without league_admin", async () => {
       await expect(
-        service.updateSeasonDates(SCRIM_ADMIN, "S15", {}),
-      ).rejects.toThrow(UnauthorizedError);
+        service.updateSeasonDates(LEAGUE_ADMIN, "S15", {}),
+      ).rejects.toThrow(new UnauthorizedError("season_admin"));
       await expect(service.getSeasons(SCRIM_ADMIN)).rejects.toThrow(
         UnauthorizedError,
       );
@@ -361,8 +372,8 @@ describe("LeagueSeasonService", () => {
       expect(db.getLeagueSeasons).not.toHaveBeenCalled();
     });
 
-    it("lists seasons for league_admin", async () => {
-      await expect(service.getSeasons(HEAD_OF_LEAGUE)).resolves.toEqual([S15]);
+    it("lists seasons for any league_admin", async () => {
+      await expect(service.getSeasons(LEAGUE_ADMIN)).resolves.toEqual([S15]);
     });
   });
 

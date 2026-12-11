@@ -99,8 +99,9 @@ export interface CreatedSeason {
 export class SeasonSetupError extends Error {}
 
 /**
- * Season setup for the website's league admin page. Every method requires
- * `league_admin`.
+ * Season setup for the website's league admin page. Listing seasons needs
+ * `league_admin`; creating a season or changing its dates needs
+ * `season_admin` (Head of League Operations).
  */
 export class LeagueSeasonService {
   /**
@@ -127,7 +128,7 @@ export class LeagueSeasonService {
     actor: Actor,
     input: CreateSeasonInput,
   ): Promise<CreatedSeason> {
-    await this.authService.requirePermission(actor, "league_admin");
+    await this.authService.requirePermission(actor, "season_admin");
     const name = input.name.trim();
     if (!name) {
       throw new SeasonSetupError("Season name is required.");
@@ -220,7 +221,7 @@ export class LeagueSeasonService {
     seasonName: string,
     dates: Partial<LeagueSeasonDates>,
   ): Promise<LeagueSeasonRecord> {
-    await this.authService.requirePermission(actor, "league_admin");
+    await this.authService.requirePermission(actor, "season_admin");
     const seasons = await this.db.getLeagueSeasons();
     const season = seasons.find(
       (s) => s.name.toLowerCase() === seasonName.trim().toLowerCase(),
