@@ -162,29 +162,48 @@ export class OverstatService {
    * link: every link given for them must match, and a "none" mention gets
    * the link given elsewhere in the request.
    *
+   * `requireLinkFor` lists Discord ids that must end up with a link: if one
+   * has none stored and none given, it fails, unless the request said "none"
+   * for them outright.
+   *
    * Every link is checked before any is saved, so one bad link saves nothing.
    * Returned links are the canonical overview url. Lookup failures are thrown,
    * never treated as "no link stored".
    */
   async resolvePlayerOverstatLinks<P extends LeaguePlayer>(
     players: P[],
+    options: { requireLinkFor?: string[] } = {},
   ): Promise<P[]> {
     // One entry per Discord id, so a player named twice in one request gets
     // one link: a second, different link can't overwrite the first.
     const links = new Map<
       string,
-      { name: string; overstatId?: string; fromRequest: boolean }
+      {
+        name: string;
+        overstatId?: string;
+        fromRequest: boolean;
+        saidNone: boolean;
+      }
     >();
     for (const player of players) {
       let link = links.get(player.discordId);
       if (!link) {
         const stored = (await this.db.getPlayerFromDiscordId(player.discordId))
           ?.overstatId;
-        link = { name: player.name, overstatId: stored, fromRequest: false };
+        link = {
+          name: player.name,
+          overstatId: stored,
+          fromRequest: false,
+          saidNone: false,
+        };
         links.set(player.discordId, link);
       }
       const input = player.overstatLink?.trim() ?? "";
-      if (input === "" || input.toLowerCase() === "none") {
+      if (input.toLowerCase() === "none") {
+        link.saidNone = true;
+        continue;
+      }
+      if (input === "") {
         continue;
       }
       let overstatId: string;
@@ -205,6 +224,14 @@ export class OverstatService {
       if (!link.overstatId) {
         link.overstatId = overstatId;
         link.fromRequest = true;
+      }
+    }
+    for (const discordId of options.requireLinkFor ?? []) {
+      const link = links.get(discordId);
+      if (link && !link.overstatId && !link.saidNone) {
+        throw Error(
+          `${link.name} has no overstat linked. Provide their overstat link, or say they don't have one`,
+        );
       }
     }
     for (const [discordId, link] of links) {

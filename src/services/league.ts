@@ -1,5 +1,9 @@
 import { DiscordUserRef } from "../types/discord-ref";
-import { LeaguePlayer, SheetsPlayer } from "../models/league-models";
+import {
+  LeaguePlayer,
+  SheetsPlayer,
+  VesaDivision,
+} from "../models/league-models";
 import {
   LeagueDataRepository,
   SignupResult,
@@ -19,6 +23,18 @@ export type LeagueSignupTiming =
 
 export interface LeagueSignupResult extends SignupResult {
   timing: LeagueSignupTiming;
+  /** The players as written, with their overstat links resolved. */
+  players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+}
+
+/** What a sub request or roster change wrote, and where. */
+export interface LeagueChangeResult {
+  rowNumber: number | null;
+  sheetUrl: string | null;
+  tabName: string | null;
+  /** The players as written, with their overstat links resolved. */
+  playerOut: LeaguePlayer;
+  playerIn: LeaguePlayer;
 }
 
 export class LeagueService {
@@ -27,9 +43,15 @@ export class LeagueService {
     private overstatService: OverstatService,
   ) {}
 
-  // Every league write settles players' overstat links first, so the bot and
-  // the Worker apply the same rules. See resolvePlayerOverstatLinks.
+  // Every league write applies the league rules and settles each player's
+  // overstat link (see resolvePlayerOverstatLinks) before writing, throwing a
+  // message fit for the user when a rule fails. Results carry the players as
+  // written, so callers can show the resolved links.
 
+  /**
+   * Signs a team up. Whoever signs the team up must be one of its three
+   * players.
+   */
   async signup(
     teamName: string,
     teamNoDays: string,
@@ -38,7 +60,15 @@ export class LeagueService {
     player2: SheetsPlayer,
     player3: SheetsPlayer,
     additionalComments: string,
+    signedUpBy: DiscordUserRef,
   ): Promise<LeagueSignupResult | null> {
+    if (
+      ![player1, player2, player3].some(
+        (player) => player.discordId === signedUpBy.id,
+      )
+    ) {
+      throw Error("Whoever signs a team up must be one of its players");
+    }
     const [resolved1, resolved2, resolved3] =
       await this.overstatService.resolvePlayerOverstatLinks([
         player1,
@@ -57,7 +87,11 @@ export class LeagueService {
     if (!result || result.rowNumber === null) {
       return null;
     }
-    return { ...result, timing: this.signupTiming(result.seasonInfo) };
+    return {
+      ...result,
+      timing: this.signupTiming(result.seasonInfo),
+      players: [resolved1, resolved2, resolved3],
+    };
   }
 
   private signupTiming(
@@ -73,6 +107,12 @@ export class LeagueService {
     return "on_time";
   }
 
+  /**
+   * Requests a sub:
+   * - The player subbing in can't be from a higher division than the team.
+   * - The player subbing out needs an overstat link, given or stored, unless
+   *   the request says they have none.
+   */
   async subRequest(
     teamDivision: string,
     teamName: string,
@@ -82,16 +122,19 @@ export class LeagueService {
     playerInDivision: string,
     commandUser: DiscordUserRef,
     additionalComments: string,
-  ): Promise<{
-    rowNumber: number | null;
-    sheetUrl: string | null;
-    tabName: string | null;
-  }> {
+  ): Promise<LeagueChangeResult> {
+    const teamRank = this.divisionRank(teamDivision);
+    const playerInRank = this.divisionRank(playerInDivision);
+    if (playerInRank !== VesaDivision.None && playerInRank < teamRank) {
+      throw Error(
+        `${playerIn.name} is in ${playerInDivision}, a higher division than the team's (${teamDivision})`,
+      );
+    }
     const [resolvedOut, resolvedIn] =
-      await this.overstatService.resolvePlayerOverstatLinks([
-        playerOut,
-        playerIn,
-      ]);
+      await this.overstatService.resolvePlayerOverstatLinks(
+        [playerOut, playerIn],
+        { requireLinkFor: [playerOut.discordId] },
+      );
     const result = await this.repository.writeSubRequest({
       teamDivision,
       teamName,
@@ -106,9 +149,15 @@ export class LeagueService {
       rowNumber: result.rowNumber,
       sheetUrl: result.url,
       tabName: result.tabName,
+      playerOut: resolvedOut,
+      playerIn: resolvedIn,
     };
   }
 
+  /**
+   * Requests a roster change. The player leaving needs an overstat link,
+   * given or stored, unless the request says they have none.
+   */
   async rosterChange(
     teamDivision: string,
     teamName: string,
@@ -116,16 +165,12 @@ export class LeagueService {
     playerIn: LeaguePlayer,
     commandUser: DiscordUserRef,
     additionalComments: string,
-  ): Promise<{
-    rowNumber: number | null;
-    sheetUrl: string | null;
-    tabName: string | null;
-  }> {
+  ): Promise<LeagueChangeResult> {
     const [resolvedOut, resolvedIn] =
-      await this.overstatService.resolvePlayerOverstatLinks([
-        playerOut,
-        playerIn,
-      ]);
+      await this.overstatService.resolvePlayerOverstatLinks(
+        [playerOut, playerIn],
+        { requireLinkFor: [playerOut.discordId] },
+      );
     const result = await this.repository.writeRosterChange({
       teamDivision,
       teamName,
@@ -138,7 +183,18 @@ export class LeagueService {
       rowNumber: result.rowNumber,
       sheetUrl: result.url,
       tabName: result.tabName,
+      playerOut: resolvedOut,
+      playerIn: resolvedIn,
     };
+  }
+
+  // Division names as the VesaDivision enum spells them. Lower is higher.
+  private divisionRank(division: string): VesaDivision {
+    const rank = VesaDivision[division as keyof typeof VesaDivision];
+    if (rank === undefined) {
+      throw Error(`Unknown division: ${division}`);
+    }
+    return rank;
   }
 
   async getRosterDiscordIds(): Promise<Map<string, string>> {
