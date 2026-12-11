@@ -30,6 +30,7 @@ WITH roles (role_name, discord_role_id, groups) AS (
     ('Scrim Admin',             '1060737998423072778', ARRAY['scrim_admin','scrim_staff','all_staff']),
     ('Deputy Moderator',        '1393339580647997481', ARRAY['mods','dept_heads','all_staff']),
     ('Moderator',               '1248707187652431872', ARRAY['mods','all_staff']),
+    ('Head of Operations',      '1294816629170896896', ARRAY['scrim_admin','scrim_staff','mods','league_admin','dept_heads','all_staff']),
     -- League server
     ('Chief Executive Officer', '1352276055494496356', ARRAY['scrim_admin','scrim_staff','mods','league_admin','dept_heads','all_staff']),
     ('Head of League',          '1292423291436535828', ARRAY['league_admin','dept_heads','all_staff']),
@@ -39,7 +40,8 @@ WITH roles (role_name, discord_role_id, groups) AS (
     ('League Admin',            '1292423438484377660', ARRAY['league_admin','all_staff']),
     ('Lobby Host',              '1292423525310664785', ARRAY['scrim_staff','all_staff']),
     ('Deputy Moderator',        '1393341242707939388', ARRAY['mods','dept_heads','all_staff']),
-    ('Moderator',               '1292423493400530955', ARRAY['mods','all_staff'])
+    ('Moderator',               '1292423493400530955', ARRAY['mods','all_staff']),
+    ('Head of Operations',      '1352277513497350205', ARRAY['scrim_admin','scrim_staff','mods','league_admin','dept_heads','all_staff'])
 ),
 group_permissions ("group", permission) AS (
     VALUES
