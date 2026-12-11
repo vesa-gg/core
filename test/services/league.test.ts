@@ -359,6 +359,33 @@ describe("League Service", () => {
       ).not.toHaveBeenCalled();
     });
 
+    it.each(["0", "4", "toString", "constructor", "__proto__", "Division9"])(
+      "Should reject %p as a division before saving anything",
+      async (division) => {
+        for (const [team, playerIn] of [
+          [division, "None"],
+          ["Division4", division],
+        ]) {
+          await expect(
+            leagueService.subRequest(
+              team,
+              subRequestData.teamName,
+              subRequestData.weekNumber,
+              playerOut,
+              subRequestData.playerIn,
+              playerIn,
+              subRequestData.commandUser,
+              subRequestData.additionalComments,
+            ),
+          ).rejects.toThrow(`Unknown division: ${division}`);
+        }
+        expect(
+          overstatServiceMock.resolvePlayerOverstatLinks,
+        ).not.toHaveBeenCalled();
+        expect(mockRepository.writeSubRequest).not.toHaveBeenCalled();
+      },
+    );
+
     it("Should allow a player with no division to sub in", async () => {
       mockRepository.writeSubRequest.mockResolvedValueOnce({
         rowNumber: 3,

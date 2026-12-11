@@ -190,8 +190,13 @@ export class LeagueService {
 
   // Division names as the VesaDivision enum spells them. Lower is higher.
   private divisionRank(division: string): VesaDivision {
-    const rank = VesaDivision[division as keyof typeof VesaDivision];
-    if (rank === undefined) {
+    // Own name keys only: a numeric enum also maps numbers back to names
+    // ("0" -> "None"), and plain lookups reach inherited properties
+    // ("toString", "__proto__").
+    const rank = Object.prototype.hasOwnProperty.call(VesaDivision, division)
+      ? VesaDivision[division as keyof typeof VesaDivision]
+      : undefined;
+    if (typeof rank !== "number") {
       throw Error(`Unknown division: ${division}`);
     }
     return rank;
