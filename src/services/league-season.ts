@@ -10,6 +10,8 @@ import {
   SPREADSHEET_MIME_TYPE,
 } from "../google/drive-client";
 import { SheetsClient } from "../google/sheets-client";
+import { Actor } from "../types/discord-ref";
+import { AuthService } from "./auth";
 
 /**
  * The templates admins keep in the "COPY THESE FOR NEW SEASON" folder, found
@@ -96,6 +98,10 @@ export interface CreatedSeason {
 
 export class SeasonSetupError extends Error {}
 
+/**
+ * Season setup for the website's league admin page. Every method requires
+ * `league_admin`.
+ */
 export class LeagueSeasonService {
   /**
    * @param drive the service account (`GoogleDriveClient.fromServiceAccount`);
@@ -106,16 +112,22 @@ export class LeagueSeasonService {
    */
   constructor(
     private db: DB,
+    private authService: AuthService,
     private drive: DriveClient,
     private sheets: SheetsClient,
     private config: SeasonTemplateConfig,
   ) {}
 
-  async getSeasons(): Promise<LeagueSeasonRecord[]> {
+  async getSeasons(actor: Actor): Promise<LeagueSeasonRecord[]> {
+    await this.authService.requirePermission(actor, "league_admin");
     return this.db.getLeagueSeasons();
   }
 
-  async createSeason(input: CreateSeasonInput): Promise<CreatedSeason> {
+  async createSeason(
+    actor: Actor,
+    input: CreateSeasonInput,
+  ): Promise<CreatedSeason> {
+    await this.authService.requirePermission(actor, "league_admin");
     const name = input.name.trim();
     if (!name) {
       throw new SeasonSetupError("Season name is required.");
@@ -204,9 +216,11 @@ export class LeagueSeasonService {
 
   /** Changes any of a season's dates, by season name. */
   async updateSeasonDates(
+    actor: Actor,
     seasonName: string,
     dates: Partial<LeagueSeasonDates>,
   ): Promise<LeagueSeasonRecord> {
+    await this.authService.requirePermission(actor, "league_admin");
     const seasons = await this.db.getLeagueSeasons();
     const season = seasons.find(
       (s) => s.name.toLowerCase() === seasonName.trim().toLowerCase(),
