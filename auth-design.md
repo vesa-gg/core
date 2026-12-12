@@ -4,15 +4,15 @@ How the Discord bot (scrim-bot) and the website (VESAWeb) decide who someone is 
 
 ## Status
 
-| Rollout step | Status |
-|---|---|
-| 1. Discord login on Nhost, drop the admin allowlist | Built on `feature/discord-auth` (core 0.3.0) |
-| 2. `permissions` and `role_permissions` tables | Built on `feature/discord-auth` (core 0.3.0) |
-| 3. `can()` / `permissionsFor()` in core, bot uses them | Core built on `feature/permissions` (core 0.4.0); bot switch on discord-bot `feature/permissions` |
-| 4. Worker verifies the Nhost JWT and looks up roles | Not started |
-| 5. Worker `/me`, admin dashboard on `/me`, lock down `/discord-api` | Not started |
-| 6. `auth.users` → `players` relationship, display-name refresh | Not started |
-| 7. Retire `scrim_admin_roles` | Code no longer reads it (core 0.4.0); dropping the table is still to do |
+| Rollout step                                                        | Status                                                                                            |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| 1. Discord login on Nhost, drop the admin allowlist                 | Built on `feature/discord-auth` (core 0.3.0)                                                      |
+| 2. `permissions` and `role_permissions` tables                      | Built on `feature/discord-auth` (core 0.3.0)                                                      |
+| 3. `can()` / `permissionsFor()` in core, bot uses them              | Core built on `feature/permissions` (core 0.4.0); bot switch on discord-bot `feature/permissions` |
+| 4. Worker verifies the Nhost JWT and looks up roles                 | Not started                                                                                       |
+| 5. Worker `/me`, admin dashboard on `/me`, lock down `/discord-api` | Not started                                                                                       |
+| 6. `auth.users` → `players` relationship, display-name refresh      | Not started                                                                                       |
+| 7. Retire `scrim_admin_roles`                                       | Code no longer reads it (core 0.4.0); dropping the table is still to do                           |
 
 ## The model in one paragraph
 
@@ -20,12 +20,12 @@ A person's **Discord user ID** is who they are. **Discord roles** decide server-
 
 ## Sources of truth
 
-| Question | Answered by | Why |
-|---|---|---|
-| Who is this person? | Their Discord user ID | Never changes; `players.discord_id` is what everything joins on. A website account is just a session that points at a Discord ID. |
-| Which staff roles do they hold? | Discord roles, read live | Staff already manage roles in Discord (with an audit log). Leaving the server removes every permission automatically. |
-| What are they responsible for in the app? | Our database (`lobby_hosts`, `league_staff`, when built) | Facts about our own records; Discord roles can't say "host of *this* lobby". |
-| What is their display name? | `players.display_name`, refreshed by the bot | One name everywhere. Nhost's `auth.users.display_name` is set once at sign-up and never refreshed (and on auth 0.33.0 it's in the old `name#0` format). |
+| Question                                  | Answered by                                              | Why                                                                                                                                                     |
+| ----------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who is this person?                       | Their Discord user ID                                    | Never changes; `players.discord_id` is what everything joins on. A website account is just a session that points at a Discord ID.                       |
+| Which staff roles do they hold?           | Discord roles, read live                                 | Staff already manage roles in Discord (with an audit log). Leaving the server removes every permission automatically.                                   |
+| What are they responsible for in the app? | Our database (`lobby_hosts`, `league_staff`, when built) | Facts about our own records; Discord roles can't say "host of _this_ lobby".                                                                            |
+| What is their display name?               | `players.display_name`, refreshed by the bot             | One name everywhere. Nhost's `auth.users.display_name` is set once at sign-up and never refreshed (and on auth 0.33.0 it's in the old `name#0` format). |
 
 The database would become the source of truth for staff roles only if we later need things Discord can't do: roles granted from the website, expiring roles, roles for people outside the servers, or approvals. The bot would then push roles out to Discord.
 
@@ -33,15 +33,28 @@ The database would become the source of truth for staff roles only if we later n
 
 Migration `1796005262385_add_role_permissions`:
 
-- **`permissions(name, description)`**: the fixed list of permissions. Tracked by Hasura as an **enum table**, so `role_permissions.permission` is a GraphQL enum (`permissions_enum`) and an unknown name is rejected by a foreign key. Adding a permission is a migration. Seeded with:
-  - `scrim_admin`: run scrims, manage signups, lobbies and other players
-  - `lobby_host`: host scrim lobbies
-  - `league_admin`: run league seasons, teams and rosters
-  - `moderator`: bans and prio
+- **`permissions(name, description)`**: the fixed list of permissions. Tracked by Hasura as an **enum table**, so `role_permissions.permission` is a GraphQL enum (`permissions_enum`) and an unknown name is rejected by a foreign key. Adding a permission is a migration. Seeded with `scrim_admin`, `lobby_host`, `league_admin` and `moderator`; `1797000000000_permission_groups` adds four more and rewords them (see Permission groups for the full list).
 - **`role_permissions(id, discord_role_id, guild_id, role_name, permission, created_at)`**: maps a Discord role, from either the scrim or the league server, to a permission. Unique on `(discord_role_id, permission)`; one role can grant several permissions and several roles can grant one. `guild_id` is informational only (Discord role IDs are unique across servers) and is null for carried-over rows.
-- **Carry-over:** the migration copies every `scrim_admin_roles` row into `role_permissions` as `scrim_admin`, because every one of those roles passes `memberIsAdmin` today. In production that is seven roles: Chief Executive Officer, Head of League, Head of Moderation, Head of Tech, League Admin, Lobby Host, The Void Admin. Nobody gains or loses access. Remapping some of them (for example Lobby Host → `lobby_host`) is a later, deliberate change.
-- **Local dev:** seeds run after migrations, so the copy finds nothing locally. Seed `1796005262386_role-permissions.sql` maps the dev "Scrim admin" role (`1324920593258250271`) to `scrim_admin`.
+- **Carry-over:** the migration copies every `scrim_admin_roles` row into `role_permissions` as `scrim_admin`, because every one of those roles passes `memberIsAdmin` today. In production that is seven roles: Chief Executive Officer, Head of League, Head of Moderation, Head of Tech, League Admin, Lobby Host, The Void Admin. Nobody gains or loses access. `1797000000000_permission_groups` later replaced all of these rows (see Permission groups).
+- **Local dev:** seeds run after migrations. Seed `1796005262386_role-permissions.sql` gives the dev "Scrim admin" role (`1324920593258250271`) every permission.
 - **No Hasura permissions** on either table: only admin-secret callers (the bot, the Worker) read them.
+
+### Permission groups
+
+Migration `1797000000000_permission_groups` adds a permission per kind of staff work, and sets `role_permissions` to the confirmed "Discord roles by group" table (Claude Doc "VESA bot staff command access"). It deletes every earlier row first, so The Void Admin and the `scrim_admin_roles` carry-over go away.
+
+| Permission            | Group in the table | Commands / service checks                                                                                                                   |
+| --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scrim_admin`         | Scrim Admin        | `/create-scrim`, bans, prio                                                                                                                 |
+| `scrim_staff`         | Scrim Staff        | `/compute-scrim`, `/close-scrim`                                                                                                            |
+| `manage_signups`      | Scrim Staff, Mods  | `/get-signups`, MMR, subbing / dropping / renaming another team, signing up with a missing Overstat link (only when that requirement is on) |
+| `manage_player_links` | All staff          | Overstat links for other players, `/get-user`                                                                                               |
+| `league_admin`        | League Admin       | `/role-assign`                                                                                                                              |
+| `manage_permissions`  | Department heads   | `/grant-permission`, `/revoke-permission`, `/list-permissions`                                                                              |
+
+`lobby_host` and `moderator` stay in the enum but nothing checks them yet. Roles hold them only so they can grant them: Head of Moderation holds `moderator`, Head Of Scrims and Head of League hold `lobby_host`, and Chief Executive Officer, Head of Tech and Head of Operations hold both.
+
+Granting and revoking (`AuthService.grantPermission` / `revokePermission`) need `manage_permissions` **and** the permission being changed, so nobody can hand out more than they hold. Revoking `manage_permissions` from the last role that has it throws `LastPermissionHolderError`. A role with no rows simply grants nothing; granting to it inserts its first row.
 
 Planned, not built: `lobby_hosts(lobby_id, player_id)`, `league_staff(season_id, player_id, permission)`, optional `audit_log(actor_discord_id, action, target, at)`.
 
@@ -54,27 +67,33 @@ No admin roles were changed with the old commands after `add_role_permissions` d
 ## Enforcement
 
 ```ts
-authService.can(actor, "scrim_admin")              // Promise<boolean>
-authService.can(actor, "lobby_host", { lobbyId })  // scope accepted, not read yet
-authService.permissionsFor(actor)                  // Promise<Set<Permission>>, for building UI
-authService.requirePermission(actor, "scrim_admin") // throws UnauthorizedError
-authService.grantPermission(actor, [{ discordRoleId, roleName, guildId }], "lobby_host")
-authService.revokePermission(actor, [discordRoleId], "lobby_host")
+authService.can(actor, "scrim_admin"); // Promise<boolean>
+authService.can(actor, "lobby_host", { lobbyId }); // scope accepted, not read yet
+authService.permissionsFor(actor); // Promise<Set<Permission>>, for building UI
+authService.requirePermission(actor, "scrim_admin"); // throws UnauthorizedError
+authService.grantPermission(
+  actor,
+  [{ discordRoleId, roleName, guildId }],
+  "lobby_host",
+);
+authService.revokePermission(actor, [discordRoleId], "lobby_host");
 ```
 
-**Admin actions check inside core (core 0.6.0).** Every admin-only service method takes the `Actor` as its first argument and calls `requirePermission(actor, "scrim_admin")` before touching any data, so neither the bot nor the Worker can skip the check. Today that is:
+**Admin actions check inside core (core 0.6.0).** Every admin-only service method takes the `Actor` as its first argument and calls `requirePermission(actor, <permission>)` before touching any data, so neither the bot nor the Worker can skip the check. Today that is:
 
-| Service | Methods |
-|---|---|
-| `SignupService` | `banPlayers`, `removeSignupsWithBannedPlayers` |
-| `BanService` | `addBans`, `expungeBans`, `findSignupsWithBannedPlayers` |
-| `PrioService` | `addPrio`, `setPlayerPrio`, `expungePlayerPrio` |
-| `ScrimService` | `createScrim`, `computeScrim`, `closeScrim` |
-| `AuthService` | `grantPermission`, `revokePermission` |
-| `OverstatService` | `getPlayerFromOverstatLink` |
-| `MmrService` | `getMmrMap` |
+| Service           | Methods                                                  | Permission                                            |
+| ----------------- | -------------------------------------------------------- | ----------------------------------------------------- |
+| `SignupService`   | `banPlayers`, `removeSignupsWithBannedPlayers`           | `scrim_admin`                                         |
+| `BanService`      | `addBans`, `expungeBans`, `findSignupsWithBannedPlayers` | `scrim_admin`                                         |
+| `PrioService`     | `addPrio`, `setPlayerPrio`, `expungePlayerPrio`          | `scrim_admin`                                         |
+| `ScrimService`    | `createScrim`                                            | `scrim_admin`                                         |
+| `ScrimService`    | `computeScrim`, `closeScrim`                             | `scrim_staff`                                         |
+| `MmrService`      | `getMmrMap`                                              | `manage_signups`                                      |
+| `OverstatService` | `getPlayerFromOverstatLink`                              | `manage_player_links`                                 |
+| `AuthService`     | `grantPermission`, `revokePermission`                    | `manage_permissions` and the permission being changed |
+| `AuthService`     | `listRolePermissions`                                    | `manage_permissions`                                  |
 
-A new admin method follows the same rule. Methods that members also call (`addTeam`, roster changes, `getPlayerOverstat`, league signups) are not on this list. **Signups are public:** `getSignups` (teams, rosters, order, and each team's prio amount and reasons) takes no actor, and players' `elo` is already public through Hasura's `public` role. **MMR is private:** `getMmrMap` requires `scrim_admin`, so MMR seeding (`seedLobbiesByMmr`) only works on data an admin fetched. Of the member-callable methods, the ones that need a self-or-admin rule check it inside the method: `RosterService`, and `OverstatService.linkOverstat` / `getOverstatLink`, which let a member act on themselves and require `scrim_admin` for anyone else. The only other way to set an overstat is `resolvePlayerOverstatLinks`, which `LeagueService` runs on every signup, sub and roster change: whoever names a player can set their first link, but never change one already stored. `addPlayerOverstatLink`, which overwrites, is private. Pure helpers that read no data, like `seedLobbiesByMmr`, take no actor. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. Every admin method checks `scrim_admin` because that is what the bot's `AdminCommand` checks; moving league or moderation actions onto `league_admin` / `moderator` is a later change.
+A new admin method follows the same rule, with the permission for that kind of work (see Permission groups). Methods that members also call (`addTeam`, roster changes, `getPlayerOverstat`, league signups) are not on this list. **Signups are public:** `getSignups` (teams, rosters, order, and each team's prio amount and reasons) takes no actor, and players' `elo` is already public through Hasura's `public` role. **MMR is private:** `getMmrMap` requires `manage_signups`, so MMR seeding (`seedLobbiesByMmr`) only works on data staff fetched. Of the member-callable methods, the ones that need a self-or-staff rule check it inside the method with `can()`: `RosterService` lets a team's own players change it and needs `manage_signups` for anyone else; `SignupService.addTeam` lets `manage_signups` holders sign up players missing an Overstat link when that requirement is on; `OverstatService.linkOverstat` / `getOverstatLink` let a member act on themselves and require `manage_player_links` for anyone else. The only other way to set an overstat is `resolvePlayerOverstatLinks`, which `LeagueService` runs on every signup, sub and roster change: whoever names a player can set their first link, but never change one already stored. `addPlayerOverstatLink`, which overwrites, is private. Pure helpers that read no data, like `seedLobbiesByMmr`, take no actor. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. The bot's `AdminCommand` checks the same permission the command's core method requires.
 
 As built (core 0.4.0):
 
@@ -104,18 +123,18 @@ Called for the scrim and the league server in parallel, role lists combined. A 4
 
 Finding the Discord ID from a session: `auth.user_providers` has `provider_id = 'discord'` and `provider_user_id = <Discord user ID>` for the user. Whether a custom JWT claim can expose it (so the Worker skips the lookup) is still open.
 
-| Credential | Acts as | Used for |
-|---|---|---|
+| Credential               | Acts as               | Used for                                                                                            |
+| ------------------------ | --------------------- | --------------------------------------------------------------------------------------------------- |
 | OAuth client ID + secret | Our app, during login | Nhost runs "Sign in with Discord" with them (`DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` secrets) |
-| A user's OAuth token | That user | Held by Nhost; we don't use it |
-| Bot token | The bot account | Everything the bot does, including reading members and roles |
+| A user's OAuth token     | That user             | Held by Nhost; we don't use it                                                                      |
+| Bot token                | The bot account       | Everything the bot does, including reading members and roles                                        |
 
 ## Freshness
 
-| Surface | Role changes apply |
-|---|---|
-| Bot commands | Immediately (roles come with each interaction) |
-| Website | Within the Worker's cache, about 60 seconds |
+| Surface          | Role changes apply                                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| Bot commands     | Immediately (roles come with each interaction)                                                                 |
+| Website          | Within the Worker's cache, about 60 seconds                                                                    |
 | Website sessions | Unaffected: the access token (15 min) and refresh token (30 days) prove identity only and carry no permissions |
 
 ## Security rules
@@ -150,7 +169,7 @@ Don't toggle sign-in methods in the dashboard: every deploy overwrites dashboard
 ## Testing locally
 
 1. `nhost up --apply-seeds` (after `nhost down --volumes` for a clean start).
-2. `select * from permissions;` → 4 rows. `select * from role_permissions;` → the seeded Scrim admin row.
+2. `select * from permissions;` → 8 rows. `select * from role_permissions;` → the migration's rows for the real servers' roles, plus 8 rows for the seeded Scrim admin role (one per permission).
 3. Sign in: open `https://local.auth.local.nhost.run/v1/signin/provider/discord?redirectTo=http://localhost:4200` and copy `refreshToken` from the address bar.
 4. Exchange it: `curl -s https://local.auth.local.nhost.run/v1/token -H 'Content-Type: application/json' -d '{"refreshToken":"..."}'`. Refresh tokens are single-use.
 5. Decode `accessToken` (jwt.io): `https://hasura.io/jwt/claims` has `x-hasura-user-id`, no `x-hasura-is-admin`.
@@ -162,5 +181,4 @@ Don't toggle sign-in methods in the dashboard: every deploy overwrites dashboard
 - Does `/discord-api` already restrict which endpoints it forwards?
 - Can a Nhost custom claim expose the Discord ID from `auth.user_providers`, or does the Worker look it up and cache it?
 - Does fetching a single member need the Server Members privileged intent? scrim-bot has it, so this only matters for a different bot.
-- Which permissions beyond `scrim_admin` are needed on day one, and which roles grant them?
 - Is `audit_log` in the first release?

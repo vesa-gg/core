@@ -20,6 +20,17 @@ export class UnauthorizedError extends Error {
   }
 }
 
+// Thrown by AuthService.revokePermission when the revoke would leave no role
+// holding manage_permissions.
+export class LastPermissionHolderError extends Error {
+  constructor(public readonly permission: Permission) {
+    super(
+      `Can't remove ${permission} from every role: at least one role must keep it`,
+    );
+    this.name = "LastPermissionHolderError";
+  }
+}
+
 // Every check reads role_permissions fresh, so a role granted or revoked in
 // the bot applies on the next command. See auth-design.md.
 export class AuthService {
@@ -68,14 +79,15 @@ export class AuthService {
     return permissions;
   }
 
-  // Grants `permission` to each role. Re-granting is a no-op apart from
-  // refreshing the stored role name.
+  // Grants `permission` to each role. The actor needs manage_permissions and
+  // must hold `permission` themselves, so nobody can hand out more than they
+  // have. Re-granting is a no-op apart from refreshing the stored role name.
   async grantPermission(
     actor: PermissionSubject,
     roles: (DiscordRole & { guildId?: string | null })[],
     permission: Permission,
   ): Promise<string[]> {
-    await this.requirePermission(actor, "scrim_admin");
+    await this.requireCanManage(actor, permission);
     const rows: RolePermission[] = roles.map((role) => ({
       discordRoleId: role.discordRoleId,
       roleName: role.roleName,
@@ -85,14 +97,49 @@ export class AuthService {
     return this.db.addRolePermissions(rows);
   }
 
-  // Revokes `permission` from each role. Other permissions those roles hold
-  // are left alone.
+  // Revokes `permission` from each role, with the same rules as granting.
+  // Other permissions those roles hold are left alone. Returns the removed
+  // rows' ids: empty means none of the roles had it. Refuses to remove the
+  // last role holding manage_permissions, which would lock everyone out.
   async revokePermission(
     actor: PermissionSubject,
     roleIds: string[],
     permission: Permission,
   ): Promise<string[]> {
-    await this.requirePermission(actor, "scrim_admin");
+    await this.requireCanManage(actor, permission);
+    if (permission === "manage_permissions") {
+      const revoking = new Set(roleIds);
+      const rows = await this.db.getRolePermissions();
+      const remaining = rows.filter(
+        (row) =>
+          row.permission === "manage_permissions" &&
+          !revoking.has(row.discordRoleId),
+      );
+      if (remaining.length === 0) {
+        throw new LastPermissionHolderError(permission);
+      }
+    }
     return this.db.removeRolePermissions(roleIds, permission);
+  }
+
+  // Every role -> permission row, for staff to audit who can do what.
+  async listRolePermissions(
+    actor: PermissionSubject,
+  ): Promise<RolePermission[]> {
+    await this.requirePermission(actor, "manage_permissions");
+    return this.db.getRolePermissions();
+  }
+
+  private async requireCanManage(
+    actor: PermissionSubject,
+    permission: Permission,
+  ): Promise<void> {
+    const held = await this.permissionsFor(actor);
+    if (!held.has("manage_permissions")) {
+      throw new UnauthorizedError("manage_permissions");
+    }
+    if (!held.has(permission)) {
+      throw new UnauthorizedError(permission);
+    }
   }
 }

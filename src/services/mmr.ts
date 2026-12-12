@@ -33,7 +33,7 @@ export class MmrService {
     actor: Actor,
     forceRefresh = false,
   ): Promise<Map<string, number>> {
-    await this.authService.requirePermission(actor, "scrim_admin");
+    await this.authService.requirePermission(actor, "manage_signups");
     if (!forceRefresh) {
       const cached = this.readCache();
       if (cached) {

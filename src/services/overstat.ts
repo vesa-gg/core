@@ -84,7 +84,7 @@ export class OverstatService {
   }
 
   // Sets (and overwrites) a player's overstat. Private: the only ways in are
-  // linkOverstat (self or admin) and resolvePlayerOverstatLinks (first link
+  // linkOverstat (self or manage_player_links) and resolvePlayerOverstatLinks (first link
   // only), so nothing can overwrite someone else's link unchecked.
   private async addPlayerOverstatLink(
     user: DiscordUserRef,
@@ -104,7 +104,7 @@ export class OverstatService {
   /**
    * Links an overstat to `player`, or to the actor when no player is given.
    * Members may link only themselves; linking anyone else requires
-   * `scrim_admin`. Returns the player the link was set for.
+   * `manage_player_links`. Returns the player the link was set for.
    */
   async linkOverstat(
     actor: Actor,
@@ -118,7 +118,8 @@ export class OverstatService {
 
   /**
    * The overstat url of `player`, or of the actor when no player is given.
-   * Members may look up only themselves; anyone else requires `scrim_admin`.
+   * Members may look up only themselves; anyone else requires
+   * `manage_player_links`.
    */
   async getOverstatLink(
     actor: Actor,
@@ -135,7 +136,7 @@ export class OverstatService {
     if (!player || player.id === actor.id) {
       return { id: actor.id, displayName: actor.displayName };
     }
-    await this.authService.requirePermission(actor, "scrim_admin");
+    await this.authService.requirePermission(actor, "manage_player_links");
     return player;
   }
 
@@ -156,7 +157,8 @@ export class OverstatService {
    * - A link: it must be a valid overstat player link. If the player already
    *   has one stored it must match; if not, it is saved to the player. Whoever
    *   names the player (usually the team captain) can set the first link;
-   *   after that only the player or an admin can change it, via linkOverstat.
+   *   after that only the player or a manage_player_links holder can change
+   *   it, via linkOverstat.
    *
    * A player named more than once (say, as both sub out and sub in) gets one
    * link: every link given for them must match, and a "none" mention gets
@@ -255,7 +257,7 @@ export class OverstatService {
     actor: Actor,
     overstatLink: string,
   ): Promise<Player | undefined> {
-    await this.authService.requirePermission(actor, "scrim_admin");
+    await this.authService.requirePermission(actor, "manage_player_links");
     const overstatId = this.validateLinkUrl(overstatLink);
     return this.db.getPlayerFromOverstatId(overstatId);
   }

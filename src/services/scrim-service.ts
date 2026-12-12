@@ -56,7 +56,7 @@ export class ScrimService {
     discordChannelID: string,
     overstatLinks: string[],
   ) {
-    await this.authService.requirePermission(actor, "scrim_admin");
+    await this.authService.requirePermission(actor, "scrim_staff");
     const scrims = await this.db.getScrimsByDiscordChannel(discordChannelID);
     if (!scrims.length) {
       throw Error("No scrim found for that channel");
@@ -161,7 +161,7 @@ export class ScrimService {
   }
 
   async closeScrim(actor: Actor, discordChannelID: string) {
-    await this.authService.requirePermission(actor, "scrim_admin");
+    await this.authService.requirePermission(actor, "scrim_staff");
     const scrimId = (await this.getScrim(discordChannelID))?.id;
     if (!scrimId) {
       throw Error("No scrim found for that channel");
