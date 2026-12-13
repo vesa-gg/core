@@ -28,6 +28,13 @@ import {
 export const sheetText = (s: string): string =>
   /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
 
+/**
+ * Application answers are always stored as plain text: with
+ * USER_ENTERED, Sheets would turn short answers like "1-2" or "5/11" into
+ * dates or numbers. The leading ' isn't displayed. Empty answers stay empty.
+ */
+const sheetAnswer = (s: string): string => (s === "" ? s : `'${s}`);
+
 export class LeagueSheetRepository implements LeagueDataRepository {
   /**
    * @param sheets e.g. `new GoogleSheetsClient(serviceAccountKeyJson)`; the
@@ -79,7 +86,7 @@ export class LeagueSheetRepository implements LeagueDataRepository {
           ? leagueApplicationSheetCells(
               data.application.form.questions,
               data.application.answers,
-            ).map(sheetText)
+            ).map(sheetAnswer)
           : []),
       ],
     ];

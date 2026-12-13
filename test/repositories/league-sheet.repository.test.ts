@@ -217,15 +217,33 @@ describe("LeagueSheetRepository", () => {
 
       const row = sheetsClient.appendRow.mock.calls[0][2];
       expect(row[9]).toBe("'=Old Team");
+      // Answers are always plain text, so Sheets can't reformat them.
       expect(row.slice(-7)).toEqual([
         "Additional comments provided by the user",
-        "Compete in VESA League; Practice and improve",
+        "'Compete in VESA League; Practice and improve",
         "",
-        "Play it out as a duo",
+        "'Play it out as a duo",
         "",
         "'+A friend",
-        "9 PM Eastern",
+        "'9 PM Eastern",
       ]);
+    });
+
+    it("Should keep short answers like 1-2 or 5/11 from becoming dates", async () => {
+      const form = applicationForm();
+      const textKey = form.questions.find((q) => q.type === "text")!.key;
+      await repo.writeSignup({
+        ...signupData,
+        application: {
+          form,
+          answers: { ...validAnswers(), [textKey]: "5/11" },
+        },
+        submittedByDiscordId: player1.discordId,
+      });
+
+      const row = sheetsClient.appendRow.mock.calls[0][2];
+      expect(row).toContain("'5/11");
+      expect(row).not.toContain("5/11");
     });
 
     it("Should throw error if google did a bad", async () => {
