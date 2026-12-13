@@ -89,6 +89,27 @@ describe("LeagueApplicationService", () => {
       );
     });
 
+    it("tells no open season apart from an open season with no form", async () => {
+      const season = jest.spyOn(db, "getActiveLeagueSeason");
+      season.mockResolvedValueOnce(null);
+      expect(await service.getOpenSignup(now)).toBeNull();
+
+      season.mockResolvedValueOnce({
+        signupEndDate: "2026-12-20T00:00:00Z",
+        applicationFormId: null,
+      } as Awaited<ReturnType<DbMock["getActiveLeagueSeason"]>>);
+      expect(await service.getOpenSignup(now)).toEqual({
+        signupEndDate: "2026-12-20T00:00:00Z",
+        form: null,
+      });
+
+      season.mockResolvedValueOnce({
+        signupEndDate: "2026-12-20T00:00:00Z",
+        applicationFormId: "form-uuid",
+      } as Awaited<ReturnType<DbMock["getActiveLeagueSeason"]>>);
+      expect((await service.getOpenSignup(now))?.form?.id).toBe("form-uuid");
+    });
+
     it("needs no application when the season has no form", async () => {
       jest.spyOn(db, "getActiveLeagueSeason").mockResolvedValue({
         applicationFormId: null,

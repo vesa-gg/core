@@ -46,6 +46,13 @@ const MAX_NOTES_LENGTH = 5000;
  *   record a review.
  * - A form locks at its first submission; to change questions, copy it.
  */
+/** What the website's signup page needs: whether signups are open, and the form. */
+export interface OpenLeagueSignup {
+  signupEndDate: string;
+  /** Null when the season takes signups without an application. */
+  form: LeagueApplicationForm | null;
+}
+
 export class LeagueApplicationService {
   private repository: LeagueApplicationRepository;
 
@@ -55,6 +62,24 @@ export class LeagueApplicationService {
     repository?: LeagueApplicationRepository,
   ) {
     this.repository = repository ?? new LeagueApplicationRepository(db);
+  }
+
+  /**
+   * The season whose signups are open, and its application form if it has
+   * one. Null when no season is open for signups. A season without a form
+   * still takes signups, just without an application.
+   */
+  async getOpenSignup(
+    now: Date = new Date(),
+  ): Promise<OpenLeagueSignup | null> {
+    const season = await this.db.getActiveLeagueSeason(now);
+    if (!season) {
+      return null;
+    }
+    const form = season.applicationFormId
+      ? await this.requireForm(season.applicationFormId)
+      : null;
+    return { signupEndDate: season.signupEndDate, form };
   }
 
   /** The form teams fill in for the season whose signups are open, if it has one. */
