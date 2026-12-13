@@ -94,7 +94,7 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 
 ## Concerns and known gaps
 
-- **Bot signups break once a season has a form:** `LeagueDbRepository` refuses a signup without an application, so the bot needs the link change (future work 5) before a form is set in production.
+- **Bot signups go half-written once a season has a form:** `LeagueDbRepository` refuses a signup without an application, but the bot writes through `MirrorLeagueRepository` with the sheet as primary and Nhost as shadow. A shadow failure is only alerted, so an upgraded bot would tell the team they signed up while only the sheet has them. The bot needs the link change (future work 5), or Nhost as its primary, before a form is set in production.
 - **Edits and reviews check what was loaded:** an edit passes back the `updatedAt` it loaded, and a review passes back `updatedAt` and `reviewedAt`. If the application changed since, it's refused (409), so teammates can't overwrite each other and reviewers can't accept answers they haven't read. Timestamps must be passed back exactly as returned.
 - **Sheets backup only has the first submission:** edits update Nhost but not the sheet, because the sheet is append-only. Appending an "edited" row is an option if admins rely on the sheet.
 - **Website signups now need Discord login and an Nhost season.** The old Worker route wrote a prebuilt row straight to the sheet with no sign-in; the new one goes through core, so production needs `discordLogin` turned on and a `league_seasons` row with open signups and its `signup_sheet` before the new signup page can be used.

@@ -39,21 +39,21 @@ describe("validateLeagueApplication", () => {
     expect(result).not.toHaveProperty("somethingElse");
   });
 
-  it("lists every missing required answer and skips optional ones", () => {
+  it("lists every missing required answer by its label and skips optional ones", () => {
     expect(problemsFor({})).toEqual([
-      "goals is required",
-      "subDenied is required",
-      "gameStartTime is required",
+      '"Main goals" needs an answer',
+      '"Your sub request was denied. What do you do?" needs an answer',
+      '"What time do games start?" needs an answer',
     ]);
   });
 
   it("requires follow-ups only when they are shown", () => {
     expect(problemsFor({ ...validAnswers(), subDenied: "other" })).toEqual([
-      "subDeniedOther is required",
+      '"What would you do instead?" needs an answer',
     ]);
     expect(
       problemsFor({ ...validAnswers(), goals: ["highest_level"] }),
-    ).toEqual(["competitionPriorities is required"]);
+    ).toEqual(['"How will you balance other competitions?" needs an answer']);
   });
 
   it("drops answers to hidden follow-ups", () => {
@@ -66,17 +66,17 @@ describe("validateLeagueApplication", () => {
 
   it("rejects unknown options, wrong types and long text", () => {
     expect(problemsFor({ ...validAnswers(), subDenied: "rage_quit" })).toEqual([
-      "subDenied has an unknown option",
+      `"Your sub request was denied. What do you do?" has an answer that isn't one of its options`,
     ]);
     expect(problemsFor({ ...validAnswers(), goals: "practice" })).toEqual([
-      "goals has an unknown option",
+      `"Main goals" has an answer that isn't one of its options`,
     ]);
     expect(problemsFor({ ...validAnswers(), gameStartTime: 9 })).toEqual([
-      "gameStartTime must be text",
+      '"What time do games start?" must be text',
     ]);
     expect(
       problemsFor({ ...validAnswers(), howFoundVesa: "x".repeat(201) }),
-    ).toEqual(["howFoundVesa is longer than 200 characters"]);
+    ).toEqual(['"How did you find VESA?" is longer than 200 characters']);
   });
 
   it("rejects input that is not an object", () => {

@@ -246,10 +246,6 @@ export class LeagueApplicationRepository {
   }
 
   /**
-   * Replaces the answers while the application is still pending. Returns
-   * false when nothing was updated (it was reviewed in the meantime).
-   */
-  /**
    * Replaces the answers if the application is still pending and unchanged
    * since `loadedUpdatedAt` (its updated_at as read, passed back exactly).
    * Returns the new updated_at, or null when nothing was changed.

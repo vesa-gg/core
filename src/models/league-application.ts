@@ -252,20 +252,22 @@ export function validateLeagueApplication(
       continue;
     }
     const value = raw[question.key];
+    // Teams see these messages, so name the question by its label.
+    const name = `"${question.label || question.key}"`;
 
     if (question.type === "text") {
       if (value !== undefined && typeof value !== "string") {
-        problems.push(`${question.key} must be text`);
+        problems.push(`${name} must be text`);
         continue;
       }
       const text = (value ?? "").trim();
       const max = question.maxLength ?? MAX_TEXT_LENGTH;
       if (text.length > max) {
-        problems.push(`${question.key} is longer than ${max} characters`);
+        problems.push(`${name} is longer than ${max} characters`);
       } else if (text) {
         clean[question.key] = text;
       } else if (question.required) {
-        problems.push(`${question.key} is required`);
+        problems.push(`${name} needs an answer`);
       }
       continue;
     }
@@ -273,9 +275,9 @@ export function validateLeagueApplication(
     const allowed = (question.options ?? []).map((option) => option.value);
     if (question.type === "choice") {
       if (value === undefined || value === "") {
-        if (question.required) problems.push(`${question.key} is required`);
+        if (question.required) problems.push(`${name} needs an answer`);
       } else if (typeof value !== "string" || !allowed.includes(value)) {
-        problems.push(`${question.key} has an unknown option`);
+        problems.push(`${name} has an answer that isn't one of its options`);
       } else {
         clean[question.key] = value;
       }
@@ -283,12 +285,12 @@ export function validateLeagueApplication(
     }
 
     if (value === undefined || (Array.isArray(value) && value.length === 0)) {
-      if (question.required) problems.push(`${question.key} is required`);
+      if (question.required) problems.push(`${name} needs an answer`);
     } else if (
       !Array.isArray(value) ||
       value.some((v) => typeof v !== "string" || !allowed.includes(v))
     ) {
-      problems.push(`${question.key} has an unknown option`);
+      problems.push(`${name} has an answer that isn't one of its options`);
     } else {
       // Keep the options' own order and drop duplicates.
       clean[question.key] = allowed.filter((option) => value.includes(option));
