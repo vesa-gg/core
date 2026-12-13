@@ -9,9 +9,10 @@ import {
 } from "./league-data.repository";
 
 /**
- * Mirrors every write to both a primary repository and a shadow repository concurrently.
+ * Mirrors every write to a primary repository, then to a shadow repository.
  *
- * - Primary failure  → the error is rethrown; the command fails as normal.
+ * - Primary failure  → the error is rethrown and the shadow is not written, so a write
+ *                      the primary refused (e.g. an invalid application) never reaches the shadow.
  * - Shadow failure   → the error is swallowed and reported via AlertSink; the command succeeds.
  *
  * Reads (getRosterDiscordIds) are served from the primary only.
@@ -56,16 +57,13 @@ export class MirrorLeagueRepository implements LeagueDataRepository {
     primary: () => Promise<T>,
     shadow: () => Promise<T>,
   ): Promise<T> {
-    const [primaryResult, shadowResult] = await Promise.allSettled([
-      primary(),
-      shadow(),
-    ]);
+    const result = await primary();
 
-    if (shadowResult.status === "rejected") {
+    try {
+      await shadow();
+    } catch (error) {
       const reason =
-        shadowResult.reason instanceof Error
-          ? (shadowResult.reason.stack ?? shadowResult.reason.message)
-          : String(shadowResult.reason);
+        error instanceof Error ? (error.stack ?? error.message) : String(error);
       try {
         await this.alertService.error(
           `MirrorLeagueRepository: shadow ${opName} failed: ${reason}`,
@@ -75,10 +73,6 @@ export class MirrorLeagueRepository implements LeagueDataRepository {
       }
     }
 
-    if (primaryResult.status === "rejected") {
-      throw primaryResult.reason;
-    }
-
-    return primaryResult.value;
+    return result;
   }
 }

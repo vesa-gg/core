@@ -39,6 +39,7 @@ export interface LeagueTeamPlayerInsert {
   apexRank: string;
   platform: string;
   prevSeasonDivision: string;
+  prevSeasonTeamName?: string | null;
   elo: number | null;
 }
 

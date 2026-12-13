@@ -51,6 +51,7 @@ Migration `1797000000000_permission_groups` adds a permission per kind of staff 
 | `manage_player_links` | All staff          | Overstat links for other players, `/get-user`                                                                                               |
 | `league_admin`        | League Admin       | `/role-assign`                                                                                                                              |
 | `manage_permissions`  | Department heads   | `/grant-permission`, `/revoke-permission`, `/list-permissions`                                                                              |
+| `league_application_reviewer` | League Admin | League applications: read every application, record reviews, edit forms (`LeagueApplicationService`). The `1797000000100_league_applications` migration gives it to every role holding `league_admin` |
 
 `lobby_host` and `moderator` stay in the enum but nothing checks them yet. Roles hold them only so they can grant them: Head of Moderation holds `moderator`, Head Of Scrims and Head of League hold `lobby_host`, and Chief Executive Officer, Head of Tech and Head of Operations hold both.
 

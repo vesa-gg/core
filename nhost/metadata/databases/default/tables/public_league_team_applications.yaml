@@ -1,0 +1,16 @@
+table:
+  name: league_team_applications
+  schema: public
+object_relationships:
+  - name: form
+    using:
+      foreign_key_constraint_on: form_id
+  - name: league_team
+    using:
+      foreign_key_constraint_on: team_id
+  - name: reviewed_by
+    using:
+      foreign_key_constraint_on: reviewed_by_player_id
+  - name: submitted_by
+    using:
+      foreign_key_constraint_on: submitted_by_player_id
