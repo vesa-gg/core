@@ -177,35 +177,6 @@ export class LeagueApplicationRepository {
     `);
   }
 
-  /** Stores a new application and locks its form, in one transaction. */
-  async insertApplication(
-    teamId: string,
-    formId: string,
-    answers: LeagueApplicationAnswers,
-    submittedByPlayerId: string,
-  ): Promise<void> {
-    await this.db.customQuery(`
-      mutation InsertLeagueApplication {
-        insert_league_team_applications_one(
-          object: {
-            team_id: ${gqlLiteral(teamId)}
-            form_id: ${gqlLiteral(formId)}
-            answers: ${gqlLiteral(answers as GqlInput)}
-            submitted_by_player_id: ${gqlLiteral(submittedByPlayerId)}
-          }
-        ) {
-          team_id
-        }
-        update_league_application_forms(
-          where: { id: { _eq: ${gqlLiteral(formId)} }, locked_at: { _is_null: true } }
-          _set: { locked_at: "now" }
-        ) {
-          affected_rows
-        }
-      }
-    `);
-  }
-
   async getApplication(
     teamId: string,
   ): Promise<StoredLeagueApplication | null> {

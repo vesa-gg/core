@@ -93,38 +93,6 @@ describe("LeagueApplicationRepository", () => {
     expect(query).toContain("max_length: 1000, options: null");
   });
 
-  it("escapes free text so it can't change the query", async () => {
-    customQuerySpy.mockResolvedValue({});
-    const attack = '"} ) { delete_players(where: {}) { affected_rows } } #';
-
-    await repo.insertApplication(
-      "team-uuid",
-      "form-uuid",
-      { why: attack },
-      "p1",
-    );
-
-    expect(lastQuery()).toContain(`answers: {why: ${JSON.stringify(attack)}}`);
-    expect(lastQuery()).not.toContain(`why: "${attack}"`);
-  });
-
-  it("locks the form in the same request that stores the application", async () => {
-    customQuerySpy.mockResolvedValue({});
-    await repo.insertApplication(
-      "team-uuid",
-      "form-uuid",
-      { why: "fun" },
-      "p1",
-    );
-
-    const query = lastQuery();
-    expect(query).toContain("insert_league_team_applications_one");
-    expect(query).toContain('submitted_by_player_id: "p1"');
-    expect(query).toMatch(
-      /update_league_application_forms\(\s*where: \{ id: \{ _eq: "form-uuid" \}, locked_at: \{ _is_null: true \} \}\s*_set: \{ locked_at: "now" \}/,
-    );
-  });
-
   it("only replaces questions of an unlocked form", async () => {
     customQuerySpy.mockResolvedValue({});
     await repo.replaceFormQuestions("form-uuid", "S16", questionInputs);

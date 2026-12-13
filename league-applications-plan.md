@@ -49,10 +49,10 @@ Migration `nhost/migrations/default/*_league_applications`.
 ## Code in core
 
 - `src/models/league-application.ts` — types, `isQuestionVisible`, `validateLeagueApplication`, `findQuestionProblems`, `leagueApplicationSheetCells` (the sheet repository makes each cell formula-safe with `sheetText`).
-- `src/repositories/league-application.repository.ts` — every query for forms and applications. All values go through `gqlLiteral` (`src/db/graphql-literal.ts`). Storing an application and locking its form happen in one request, so one transaction.
+- `src/repositories/league-application.repository.ts` — every query for forms and applications. All values go through `gqlLiteral` (`src/db/graphql-literal.ts`). The application itself is stored by `DB.insertLeagueSignup` (below).
 - `src/services/league-application.ts` — the rules above: `getActiveSeasonForm`, `prepareSignupApplication`, `listOwnApplications`, `getTeamApplication`, `editTeamApplication`, `listApplicationsForReview`, `getApplicationForReview`, `reviewApplication`, and for forms `getForm`, `createForm`, `copyForm`, `updateForm`, `setSeasonForm`. Throws `LeagueApplicationAccessError` (→ 403), `LeagueApplicationStateError` (→ 409) and `LeagueApplicationValidationError` (→ 400, with a list of problems).
 - **Signup.** `LeagueService.signup` takes an optional `{ application, submittedByDiscordId }`.
-  - `LeagueDbRepository.writeSignup` refuses a signup with no application when the season has a form, checks the application was answered on that form, checks the submitter is one of the three players, and stores the application after the team.
+  - `LeagueDbRepository.writeSignup` refuses a signup with no application when the season has a form, checks the application was answered on that form, and checks the submitter is one of the three players. `DB.insertLeagueSignup` then saves the team, its players and the application, and locks the form, in one GraphQL mutation, which Hasura runs as one transaction: a failed signup leaves nothing behind. The team id is generated in core so every part can use it.
   - `LeagueSheetRepository.writeSignup` adds each player's previous team name and one column per question after the comments, with typed text made formula-safe.
 - **Local dev seed.** `nhost/seeds/default/*_league-application-form.sql` loads the admins' sheet as a form on the seeded S14 season.
 

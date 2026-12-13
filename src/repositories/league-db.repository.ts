@@ -1,7 +1,6 @@
 import { DB } from "../db/db";
 import { Platform, PlayerRank, VesaDivision } from "../models/league-models";
 import { OverstatService } from "../services/overstat";
-import { LeagueApplicationRepository } from "./league-application.repository";
 import {
   LeagueDataRepository,
   RosterChangeData,
@@ -12,16 +11,10 @@ import {
 } from "./league-data.repository";
 
 export class LeagueDbRepository implements LeagueDataRepository {
-  private applicationRepository: LeagueApplicationRepository;
-
   constructor(
     private db: DB,
     private overstatService: OverstatService,
-    applicationRepository?: LeagueApplicationRepository,
-  ) {
-    this.applicationRepository =
-      applicationRepository ?? new LeagueApplicationRepository(db);
-  }
+  ) {}
 
   async writeSignup(data: SignupData): Promise<SignupResult | null> {
     const activeSeason = await this.db.getActiveLeagueSeason();
@@ -77,7 +70,12 @@ export class LeagueDbRepository implements LeagueDataRepository {
       );
     }
 
-    const { teamId, signupNumber } = await this.db.insertLeagueSignup(
+    const submitter = application
+      ? [dbPlayer1, dbPlayer2, dbPlayer3][
+          playerDiscordIds.indexOf(data.submittedByDiscordId!)
+        ]
+      : null;
+    const { signupNumber } = await this.db.insertLeagueSignup(
       activeSeason.id,
       {
         teamName: data.teamName,
@@ -120,19 +118,14 @@ export class LeagueDbRepository implements LeagueDataRepository {
           elo: data.player3.elo ?? null,
         },
       ],
+      application && submitter
+        ? {
+            formId: application.form.id,
+            answers: application.answers,
+            submittedByPlayerId: submitter.id,
+          }
+        : undefined,
     );
-
-    if (application) {
-      const submitter = [dbPlayer1, dbPlayer2, dbPlayer3][
-        playerDiscordIds.indexOf(data.submittedByDiscordId!)
-      ];
-      await this.applicationRepository.insertApplication(
-        teamId,
-        application.form.id,
-        application.answers,
-        submitter.id,
-      );
-    }
 
     return {
       rowNumber: signupNumber,

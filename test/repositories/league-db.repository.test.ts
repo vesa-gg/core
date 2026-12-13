@@ -17,7 +17,6 @@ import { LeagueTeamPlayerInsert } from "../../src/db/table.interfaces";
 import { OverstatService } from "../../src/services/overstat";
 import { provideMagickalMock } from "../mocks/magickal-mock";
 import SpyInstance = jest.SpyInstance;
-import { LeagueApplicationRepository } from "../../src/repositories/league-application.repository";
 import {
   applicationForm,
   validAnswers,
@@ -228,6 +227,7 @@ describe("LeagueDbRepository", () => {
           additionalComments: "Some comments",
         },
         expectedPlayers,
+        undefined,
       );
     });
 
@@ -264,19 +264,12 @@ describe("LeagueDbRepository", () => {
     });
 
     describe("with a league application", () => {
-      let insertApplicationSpy: SpyInstance;
-
       beforeEach(() => {
         getActiveLeagueSeasonSpy.mockResolvedValue({
           ...activeSeason,
           applicationFormId: "form-uuid",
         });
-        insertApplicationSpy = jest
-          .spyOn(LeagueApplicationRepository.prototype, "insertApplication")
-          .mockResolvedValue();
       });
-
-      afterEach(() => insertApplicationSpy.mockRestore());
 
       it("Should store the application against the new team, submitted by that player", async () => {
         await repo.writeSignup({
@@ -289,12 +282,12 @@ describe("LeagueDbRepository", () => {
         expect(
           insertLeagueSignupSpy.mock.calls[0][2][1].prevSeasonTeamName,
         ).toBe("Old Team");
-        expect(insertApplicationSpy).toHaveBeenCalledWith(
-          "team-uuid",
-          "form-uuid",
-          validAnswers(),
-          "p2-uuid",
-        );
+        // Saved with the team in one request (DB.insertLeagueSignup).
+        expect(insertLeagueSignupSpy.mock.calls[0][3]).toEqual({
+          formId: "form-uuid",
+          answers: validAnswers(),
+          submittedByPlayerId: "p2-uuid",
+        });
       });
 
       it("Should refuse a signup without one when the season has a form", async () => {
