@@ -36,21 +36,46 @@ const S15: LeagueSeasonRecord = {
   signupEndDate: "2026-08-06T04:00:00+00:00",
   startDate: "2026-08-10T04:00:00+00:00",
   signupSheet: {
+    id: "row-signup",
     spreadsheetId: "a",
     tabName: "Discord Submittals",
     rangeStart: "A1",
   },
-  subSheet: { spreadsheetId: "b", tabName: "DIV 1 Log", rangeStart: "A1" },
+  subSheet: {
+    id: "row-sub",
+    spreadsheetId: "b",
+    tabName: "DIV 1 Log",
+    rangeStart: "A1",
+  },
   rosterChangeSheet: {
+    id: "row-change",
     spreadsheetId: "b",
     tabName: "Roster Change Requests",
     rangeStart: "A1",
   },
   rosterSheet: {
+    id: "row-roster",
     spreadsheetId: S15_ROSTERS_ID,
     tabName: "DIV 1",
     rangeStart: "A2",
   },
+};
+
+const S14: LeagueSeasonRecord = {
+  id: "s14",
+  name: "S14",
+  signupStartDate: "2026-03-01T05:00:00+00:00",
+  signupPrioEndDate: "2026-03-10T05:00:00+00:00",
+  signupEndDate: "2026-03-12T05:00:00+00:00",
+  startDate: "2026-03-16T04:00:00+00:00",
+  signupSheet: { ...S15.signupSheet, id: "s14-signup", spreadsheetId: "s14a" },
+  subSheet: { ...S15.subSheet, id: "s14-sub", spreadsheetId: "s14b" },
+  rosterChangeSheet: {
+    ...S15.rosterChangeSheet,
+    id: "s14-change",
+    spreadsheetId: "s14b",
+  },
+  rosterSheet: { ...S15.rosterSheet, id: "s14-roster", spreadsheetId: "s14c" },
 };
 
 const S16: CreateSeasonInput = {
@@ -135,7 +160,7 @@ describe("LeagueSeasonService", () => {
   let db: {
     getLeagueSeasons: jest.Mock;
     insertLeagueSeason: jest.Mock;
-    updateLeagueSeasonDates: jest.Mock;
+    updateLeagueSeason: jest.Mock;
   };
   let service: LeagueSeasonService;
 
@@ -151,7 +176,7 @@ describe("LeagueSeasonService", () => {
     db = {
       getLeagueSeasons: jest.fn().mockResolvedValue([S15]),
       insertLeagueSeason: jest.fn().mockResolvedValue("s16"),
-      updateLeagueSeasonDates: jest.fn().mockResolvedValue(undefined),
+      updateLeagueSeason: jest.fn().mockResolvedValue(undefined),
     };
     service = new LeagueSeasonService(db as unknown as DB, authService, sheets);
   });
@@ -325,12 +350,12 @@ describe("LeagueSeasonService", () => {
         );
       }
       await expect(
-        service.updateSeasonDates(LEAGUE_ADMIN, "S15", {}),
+        service.updateSeason(LEAGUE_ADMIN, "S15", { name: "S15b" }),
       ).rejects.toThrow(UnauthorizedError);
       expect(sheets.getSheetTitles).not.toHaveBeenCalled();
       expect(db.getLeagueSeasons).not.toHaveBeenCalled();
       expect(db.insertLeagueSeason).not.toHaveBeenCalled();
-      expect(db.updateLeagueSeasonDates).not.toHaveBeenCalled();
+      expect(db.updateLeagueSeason).not.toHaveBeenCalled();
     });
 
     it("lists seasons for any league_admin or manage_seasons holder, and no one else", async () => {
@@ -342,30 +367,154 @@ describe("LeagueSeasonService", () => {
     });
   });
 
-  describe("updateSeasonDates", () => {
-    it("updates only the given dates after validating the merged result", async () => {
-      const newClose = new Date("2026-08-09T04:00:00Z");
-      const updated = await service.updateSeasonDates(HEAD_OF_LEAGUE, "S15", {
-        signupEndDate: newClose,
-      });
-      expect(db.updateLeagueSeasonDates).toHaveBeenCalledWith("s15", {
-        signupEndDate: newClose,
-      });
-      expect(updated.signupEndDate).toBe(newClose.toISOString());
+  describe("updateSeason", () => {
+    beforeEach(() => {
+      db.getLeagueSeasons.mockResolvedValue([S15, S14]);
     });
 
-    it("rejects an update that makes the dates inconsistent", async () => {
+    it("updates only the given dates after validating the merged result", async () => {
+      const newClose = new Date("2026-08-09T04:00:00Z");
+      const updated = await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+        dates: { signupEndDate: newClose },
+      });
+      expect(db.updateLeagueSeason).toHaveBeenCalledWith("s15", {
+        dates: { signupEndDate: newClose },
+      });
+      expect(updated.signupEndDate).toBe(newClose.toISOString());
+      expect(sheets.getSheetTitles).not.toHaveBeenCalled();
+    });
+
+    it("renames the season and its sheet rows", async () => {
+      const updated = await service.updateSeason(HEAD_OF_LEAGUE, "s15", {
+        name: " S15 Split 2 ",
+      });
+      expect(db.updateLeagueSeason).toHaveBeenCalledWith("s15", {
+        name: "S15 Split 2",
+        sheets: [
+          {
+            id: "row-signup",
+            name: "S15 Split 2 signup sheet",
+            spreadsheetId: "a",
+          },
+          {
+            id: "row-sub",
+            name: "S15 Split 2 sub request",
+            spreadsheetId: "b",
+          },
+          {
+            id: "row-change",
+            name: "S15 Split 2 roster change",
+            spreadsheetId: "b",
+          },
+          {
+            id: "row-roster",
+            name: "S15 Split 2 roster",
+            spreadsheetId: S15_ROSTERS_ID,
+          },
+        ],
+      });
+      expect(updated.name).toBe("S15 Split 2");
+    });
+
+    it("repoints both sheets in the Sub Input Log after checking the new one", async () => {
+      const updated = await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+        spreadsheets: { subLog: sheetUrl(SUBLOG_ID) },
+      });
+      expect(sheets.getSheetTitles.mock.calls).toEqual([[SUBLOG_ID]]);
+      expect(db.updateLeagueSeason).toHaveBeenCalledWith("s15", {
+        sheets: [
+          { id: "row-sub", name: "S15 sub request", spreadsheetId: SUBLOG_ID },
+          {
+            id: "row-change",
+            name: "S15 roster change",
+            spreadsheetId: SUBLOG_ID,
+          },
+        ],
+      });
+      expect(updated.subSheet).toEqual({
+        ...S15.subSheet,
+        spreadsheetId: SUBLOG_ID,
+      });
+      expect(updated.rosterChangeSheet.spreadsheetId).toBe(SUBLOG_ID);
+      expect(updated.signupSheet).toEqual(S15.signupSheet);
+    });
+
+    it("treats a link to the current spreadsheet as no change", async () => {
+      await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+        spreadsheets: { rosters: sheetUrl(S15_ROSTERS_ID) },
+      });
+      expect(sheets.getSheetTitles).not.toHaveBeenCalled();
+      expect(db.updateLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("rejects a new link the service account can't use", async () => {
+      sheets.getSheetTitles.mockResolvedValueOnce(["Sheet1"]);
       await expect(
-        service.updateSeasonDates(HEAD_OF_LEAGUE, "S15", {
-          signupEndDate: new Date("2026-07-01T00:00:00Z"),
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+          spreadsheets: { rosters: ROSTERS_ID },
+        }),
+      ).rejects.toThrow("The Rosters spreadsheet is missing tab(s): DIV 1.");
+      expect(db.updateLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("rejects another season's spreadsheet", async () => {
+      db.getLeagueSeasons.mockResolvedValue([
+        S15,
+        {
+          ...S14,
+          rosterSheet: { ...S14.rosterSheet, spreadsheetId: ROSTERS_ID },
+        },
+      ]);
+      await expect(
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+          spreadsheets: { rosters: ROSTERS_ID },
+        }),
+      ).rejects.toThrow(
+        "The Rosters spreadsheet is already linked to S14. Copy a fresh one from the template.",
+      );
+      expect(db.updateLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("rejects pointing two spreadsheets at the same file", async () => {
+      await expect(
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+          spreadsheets: {
+            rosters: sheetUrl(S15_ROSTERS_ID),
+            signups: S15_ROSTERS_ID,
+          },
+        }),
+      ).rejects.toThrow(
+        "The Signups and Rosters links are the same spreadsheet.",
+      );
+    });
+
+    it("rejects renaming onto another season's name", async () => {
+      await expect(
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", { name: "s14" }),
+      ).rejects.toThrow("A season named S14 already exists.");
+      await expect(
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", { name: "  " }),
+      ).rejects.toThrow("Season name is required.");
+      expect(db.updateLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("rejects dates that overlap another season or are out of order", async () => {
+      await expect(
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+          dates: { signupStartDate: new Date("2026-03-05T00:00:00Z") },
+        }),
+      ).rejects.toThrow(/overlap S14/);
+      await expect(
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+          dates: { signupEndDate: new Date("2026-07-01T00:00:00Z") },
         }),
       ).rejects.toThrow(SeasonSetupError);
-      expect(db.updateLeagueSeasonDates).not.toHaveBeenCalled();
+      expect(db.updateLeagueSeason).not.toHaveBeenCalled();
     });
 
     it("rejects an unknown season", async () => {
       await expect(
-        service.updateSeasonDates(HEAD_OF_LEAGUE, "S99", {}),
+        service.updateSeason(HEAD_OF_LEAGUE, "S99", {}),
       ).rejects.toThrow("No season named S99.");
     });
   });

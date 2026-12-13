@@ -1,10 +1,10 @@
--- manage_seasons: create league seasons and change their dates
+-- manage_seasons: create and edit league seasons
 -- (LeagueSeasonService). Head of League holds it, plus the roles that hold
 -- every permission (Chief Executive Officer, Head of Tech, Head of
 -- Operations), on both servers. Grant other roles with
 -- AuthService.grantPermission.
 INSERT INTO public.permissions (name, description) VALUES
-    ('manage_seasons', 'Create league seasons and change their dates')
+    ('manage_seasons', 'Create and edit league seasons')
 ON CONFLICT (name) DO NOTHING;
 
 INSERT INTO public.role_permissions (discord_role_id, role_name, permission) VALUES

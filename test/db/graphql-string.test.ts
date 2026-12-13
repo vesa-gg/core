@@ -189,8 +189,13 @@ describe("league season queries", () => {
     });
   });
 
-  it("getLeagueSeasons maps rows and a missing roster sheet", async () => {
-    const row = { sheet_id: "x", tab_name: "t", range_start: "A1" };
+  it("getLeagueSeasons maps rows with their sheet row ids", async () => {
+    const row = {
+      id: "row-1",
+      sheet_id: "x",
+      tab_name: "t",
+      range_start: "A1",
+    };
     mockResponse = {
       data: {
         league_seasons: [
@@ -204,7 +209,7 @@ describe("league season queries", () => {
             signup_sheet: row,
             sub_sheet: row,
             roster_change_sheet: row,
-            roster_sheet: null,
+            roster_sheet: { ...row, id: "row-4" },
           },
         ],
       },
@@ -215,8 +220,51 @@ describe("league season queries", () => {
       id: "s15",
       name: "S15",
       signupEndDate: "2026-08-06T04:00:00+00:00",
-      signupSheet: { spreadsheetId: "x", tabName: "t", rangeStart: "A1" },
-      rosterSheet: null,
+      signupSheet: {
+        id: "row-1",
+        spreadsheetId: "x",
+        tabName: "t",
+        rangeStart: "A1",
+      },
+      rosterSheet: { id: "row-4" },
     });
+  });
+
+  it("updateLeagueSeason changes the season and its sheet rows in one mutation", async () => {
+    mockResponse = {
+      data: { season: { id: "s15" }, sheet0: { id: "row-1" } },
+    };
+    await db.updateLeagueSeason("s15", {
+      name: 'S15", start_date: "1999',
+      dates: { signupEndDate: new Date("2026-08-09T04:00:00Z") },
+      sheets: [{ id: "row-1", name: "S15 signup sheet", spreadsheetId: "new" }],
+    });
+    const op = parse(lastQuery).definitions[0] as OperationDefinitionNode;
+    expect(op.operation).toBe("mutation");
+    const [season, sheet] = op.selectionSet.selections as FieldNode[];
+    expect(season.name.value).toBe("update_league_seasons_by_pk");
+    expect(
+      objectFields(argument(season, "_set").value as ObjectValueNode),
+    ).toEqual({
+      name: 'S15", start_date: "1999',
+      signup_end_date: "2026-08-09T04:00:00.000Z",
+    });
+    expect(sheet.name.value).toBe("update_google_sheets_by_pk");
+    expect(
+      objectFields(argument(sheet, "_set").value as ObjectValueNode),
+    ).toEqual({ name: "S15 signup sheet", sheet_id: "new" });
+  });
+
+  it("updateLeagueSeason throws when a row is missing", async () => {
+    mockResponse = { data: { season: null } };
+    await expect(
+      db.updateLeagueSeason("gone", { name: "S15" }),
+    ).rejects.toThrow("found no row for: season");
+  });
+
+  it("updateLeagueSeason sends nothing when there is nothing to change", async () => {
+    lastQuery = "";
+    await db.updateLeagueSeason("s15", {});
+    expect(lastQuery).toBe("");
   });
 });

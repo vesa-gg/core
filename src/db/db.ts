@@ -48,6 +48,11 @@ export interface LeagueSeasonInsert extends LeagueSeasonDates {
   rosterSheet: GoogleSheetInsert;
 }
 
+/** A season's google_sheets row, with its id so it can be changed. */
+export interface LeagueSeasonSheet extends GoogleSheetConfig {
+  id: string;
+}
+
 export interface LeagueSeasonRecord {
   id: string;
   name: string;
@@ -55,10 +60,18 @@ export interface LeagueSeasonRecord {
   signupPrioEndDate: string;
   signupEndDate: string;
   startDate: string;
-  signupSheet: GoogleSheetConfig;
-  subSheet: GoogleSheetConfig;
-  rosterChangeSheet: GoogleSheetConfig;
-  rosterSheet: GoogleSheetConfig | null;
+  signupSheet: LeagueSeasonSheet;
+  subSheet: LeagueSeasonSheet;
+  rosterChangeSheet: LeagueSeasonSheet;
+  rosterSheet: LeagueSeasonSheet;
+}
+
+/** Changes to a season; anything left out stays as it is. */
+export interface LeagueSeasonUpdate {
+  name?: string;
+  dates?: Partial<LeagueSeasonDates>;
+  /** google_sheets rows to repoint or rename, by row id. */
+  sheets?: { id: string; name: string; spreadsheetId: string }[];
 }
 
 export abstract class DB {
@@ -566,7 +579,7 @@ export abstract class DB {
 
   /** Every league season, newest signup window first. */
   async getLeagueSeasons(): Promise<LeagueSeasonRecord[]> {
-    const sheetFields = "{ sheet_id tab_name range_start }";
+    const sheetFields = "{ id sheet_id tab_name range_start }";
     const query = `
       query {
         league_seasons(order_by: { signup_start_date: desc }) {
@@ -583,8 +596,14 @@ export abstract class DB {
         }
       }
     `;
-    type SheetRow = { sheet_id: string; tab_name: string; range_start: string };
-    const toConfig = (row: SheetRow): GoogleSheetConfig => ({
+    type SheetRow = {
+      id: string;
+      sheet_id: string;
+      tab_name: string;
+      range_start: string;
+    };
+    const toConfig = (row: SheetRow): LeagueSeasonSheet => ({
+      id: row.id,
       spreadsheetId: row.sheet_id,
       tabName: row.tab_name,
       rangeStart: row.range_start,
@@ -600,7 +619,7 @@ export abstract class DB {
         signup_sheet: SheetRow;
         sub_sheet: SheetRow;
         roster_change_sheet: SheetRow;
-        roster_sheet: SheetRow | null;
+        roster_sheet: SheetRow;
       }[];
     };
     return result.league_seasons.map((row) => ({
@@ -613,13 +632,17 @@ export abstract class DB {
       signupSheet: toConfig(row.signup_sheet),
       subSheet: toConfig(row.sub_sheet),
       rosterChangeSheet: toConfig(row.roster_change_sheet),
-      rosterSheet: row.roster_sheet ? toConfig(row.roster_sheet) : null,
+      rosterSheet: toConfig(row.roster_sheet),
     }));
   }
 
-  async updateLeagueSeasonDates(
+  /**
+   * Changes a season and its google_sheets rows in one mutation, which Hasura
+   * runs as one transaction: either every change lands or none does.
+   */
+  async updateLeagueSeason(
     seasonId: string,
-    dates: Partial<LeagueSeasonDates>,
+    update: LeagueSeasonUpdate,
   ): Promise<void> {
     const columns: Record<keyof LeagueSeasonDates, string> = {
       signupStartDate: "signup_start_date",
@@ -627,18 +650,38 @@ export abstract class DB {
       signupEndDate: "signup_end_date",
       startDate: "start_date",
     };
-    const fields: Record<string, Date> = {};
-    for (const [key, column] of Object.entries(columns)) {
-      const value = dates[key as keyof LeagueSeasonDates];
-      if (value) fields[column] = value;
+    const set: string[] = [];
+    if (update.name !== undefined) {
+      set.push(`name: ${gqlString(update.name)}`);
     }
-    if (Object.keys(fields).length === 0) return;
-    await this.update(
-      DbTable.leagueSeasons,
-      { fieldName: "id", comparator: "eq", value: seasonId },
-      fields,
-      ["id"],
-    );
+    for (const [key, column] of Object.entries(columns)) {
+      const value = update.dates?.[key as keyof LeagueSeasonDates];
+      if (value) set.push(`${column}: ${gqlString(value)}`);
+    }
+    const fields: string[] = [];
+    if (set.length) {
+      fields.push(
+        `season: update_league_seasons_by_pk(pk_columns: { id: ${gqlString(seasonId)} }, _set: { ${set.join(", ")} }) { id }`,
+      );
+    }
+    (update.sheets ?? []).forEach((sheet, i) => {
+      fields.push(
+        `sheet${i}: update_google_sheets_by_pk(pk_columns: { id: ${gqlString(sheet.id)} }, _set: { name: ${gqlString(sheet.name)}, sheet_id: ${gqlString(sheet.spreadsheetId)} }) { id }`,
+      );
+    });
+    if (!fields.length) return;
+    const result = (await this.customQuery(
+      `mutation {\n${fields.join("\n")}\n}`,
+    )) as Record<string, { id: string } | null>;
+    const missing = Object.entries(result)
+      .filter(([, row]) => row === null)
+      .map(([field]) => field);
+    if (missing.length) {
+      // Hasura has already committed the rows it did find.
+      throw new Error(
+        `League season update found no row for: ${missing.join(", ")}`,
+      );
+    }
   }
 
   async getScrimSignupsWithPlayers(

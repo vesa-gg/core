@@ -17,7 +17,7 @@ export const PERMISSIONS = [
   "league_admin",
   // Grant and revoke permissions on roles.
   "manage_permissions",
-  // Create league seasons and change their dates.
+  // Create and edit league seasons.
   "manage_seasons",
   // Not checked by any code yet.
   "lobby_host",

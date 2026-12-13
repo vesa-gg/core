@@ -3,6 +3,7 @@ import {
   GoogleSheetInsert,
   LeagueSeasonDates,
   LeagueSeasonRecord,
+  LeagueSeasonUpdate,
 } from "../db/db";
 import { SheetsClient } from "../google/sheets-client";
 import { Actor } from "../types/discord-ref";
@@ -69,6 +70,12 @@ const SHEET_LINKS: Record<
   },
 };
 
+type SheetLink = keyof typeof SHEET_LINKS;
+const SHEET_LINK_KEYS = Object.keys(SHEET_LINKS) as SheetLink[];
+const SPREADSHEET_KEYS = Object.keys(
+  SPREADSHEET_SPECS,
+) as SeasonSpreadsheetKey[];
+
 export interface CreateSeasonInput extends LeagueSeasonDates {
   /** e.g. "S16". */
   name: string;
@@ -87,12 +94,20 @@ export interface CreatedSeason {
   spreadsheetIds: Record<SeasonSpreadsheetKey, string>;
 }
 
+/** What to change on a season; anything left out stays as it is. */
+export interface SeasonChanges {
+  name?: string;
+  dates?: Partial<LeagueSeasonDates>;
+  /** New links (or IDs) for any of the season's spreadsheets. */
+  spreadsheets?: Partial<Record<SeasonSpreadsheetKey, string>>;
+}
+
 export class SeasonSetupError extends Error {}
 
 /**
  * Season setup for the website's league admin page. Any `league_admin` or
  * `manage_seasons` holder can list seasons; only `manage_seasons` (Head of
- * League) can create a season or change its dates.
+ * League) can create or edit a season.
  *
  * Core never creates Google files: the admin copies the season spreadsheets
  * from the templates in Drive and pastes their links. Core checks that the
@@ -121,34 +136,20 @@ export class LeagueSeasonService {
     input: CreateSeasonInput,
   ): Promise<CreatedSeason> {
     await this.authService.requirePermission(actor, "manage_seasons");
-    const name = input.name.trim();
-    if (!name) {
-      throw new SeasonSetupError("Season name is required.");
-    }
+    const name = input.name?.trim() ?? "";
     validateDates(input);
-    const spreadsheetIds = parseSpreadsheetLinks(input.spreadsheets);
+    const spreadsheetIds = {} as Record<SeasonSpreadsheetKey, string>;
+    for (const key of SPREADSHEET_KEYS) {
+      spreadsheetIds[key] = parseSpreadsheetLink(
+        key,
+        input.spreadsheets?.[key],
+      );
+    }
+    rejectSameSpreadsheetTwice(spreadsheetIds);
 
     const existing = await this.db.getLeagueSeasons();
-    const duplicate = existing.find(
-      (s) => s.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (duplicate) {
-      throw new SeasonSetupError(
-        `A season named ${duplicate.name} already exists.`,
-      );
-    }
-    const overlapping = existing.find((s) =>
-      windowsOverlap(input, {
-        start: new Date(s.signupStartDate),
-        end: new Date(s.signupEndDate),
-      }),
-    );
-    if (overlapping) {
-      throw new SeasonSetupError(
-        `Signups would overlap ${overlapping.name} (${formatDate(overlapping.signupStartDate)} to ${formatDate(overlapping.signupEndDate)}). ` +
-          "The bot and website only use one season with open signups at a time.",
-      );
-    }
+    checkName(name, existing);
+    checkOverlap(input, existing);
     rejectReusedSpreadsheets(spreadsheetIds, existing);
     await this.checkTabs(spreadsheetIds);
 
@@ -178,11 +179,18 @@ export class LeagueSeasonService {
     return { seasonId, name, dates, spreadsheetIds };
   }
 
-  /** Changes any of a season's dates, by season name. */
-  async updateSeasonDates(
+  /**
+   * Edits a season, found by name: its name, any of its dates, and any of its
+   * spreadsheet links. The result is checked like a new season (date order,
+   * overlap, duplicate name, and each new spreadsheet's link, sharing and
+   * tabs). The sheets' tab names and ranges come from the templates and
+   * aren't editable. Changing a spreadsheet only moves where the bot writes
+   * from now on; rows already in the old one stay there.
+   */
+  async updateSeason(
     actor: Actor,
     seasonName: string,
-    dates: Partial<LeagueSeasonDates>,
+    changes: SeasonChanges,
   ): Promise<LeagueSeasonRecord> {
     await this.authService.requirePermission(actor, "manage_seasons");
     const seasons = await this.db.getLeagueSeasons();
@@ -192,48 +200,90 @@ export class LeagueSeasonService {
     if (!season) {
       throw new SeasonSetupError(`No season named ${seasonName}.`);
     }
-    const merged: LeagueSeasonDates = {
-      signupStartDate:
-        dates.signupStartDate ?? new Date(season.signupStartDate),
-      signupPrioEndDate:
-        dates.signupPrioEndDate ?? new Date(season.signupPrioEndDate),
-      signupEndDate: dates.signupEndDate ?? new Date(season.signupEndDate),
-      startDate: dates.startDate ?? new Date(season.startDate),
-    };
-    validateDates(merged);
-    const overlapping = seasons.find(
-      (s) =>
-        s.id !== season.id &&
-        windowsOverlap(merged, {
-          start: new Date(s.signupStartDate),
-          end: new Date(s.signupEndDate),
-        }),
-    );
-    if (overlapping) {
-      throw new SeasonSetupError(
-        `Signups would overlap ${overlapping.name} (${formatDate(overlapping.signupStartDate)} to ${formatDate(overlapping.signupEndDate)}).`,
-      );
+    const others = seasons.filter((s) => s.id !== season.id);
+
+    const name = changes.name === undefined ? season.name : changes.name.trim();
+    if (name !== season.name) {
+      checkName(name, others);
     }
-    await this.db.updateLeagueSeasonDates(season.id, dates);
+
+    const dates: LeagueSeasonDates = {
+      signupStartDate:
+        changes.dates?.signupStartDate ?? new Date(season.signupStartDate),
+      signupPrioEndDate:
+        changes.dates?.signupPrioEndDate ?? new Date(season.signupPrioEndDate),
+      signupEndDate:
+        changes.dates?.signupEndDate ?? new Date(season.signupEndDate),
+      startDate: changes.dates?.startDate ?? new Date(season.startDate),
+    };
+    validateDates(dates);
+    checkOverlap(dates, others);
+
+    const spreadsheetIds = currentSpreadsheetIds(season);
+    const changed: Partial<Record<SeasonSpreadsheetKey, string>> = {};
+    for (const key of SPREADSHEET_KEYS) {
+      const link = changes.spreadsheets?.[key];
+      if (link === undefined) continue;
+      const id = parseSpreadsheetLink(key, link);
+      if (id !== spreadsheetIds[key]) {
+        changed[key] = id;
+        spreadsheetIds[key] = id;
+      }
+    }
+    rejectSameSpreadsheetTwice(spreadsheetIds);
+    rejectReusedSpreadsheets(changed, others);
+    await this.checkTabs(changed);
+
+    const sheets: NonNullable<LeagueSeasonUpdate["sheets"]> = [];
+    const updatedSheets = {} as Pick<LeagueSeasonRecord, SheetLink>;
+    for (const link of SHEET_LINK_KEYS) {
+      const spec = SHEET_LINKS[link];
+      const row = season[link];
+      const updated = {
+        ...row,
+        spreadsheetId: spreadsheetIds[spec.spreadsheet],
+      };
+      updatedSheets[link] = updated;
+      if (updated.spreadsheetId !== row.spreadsheetId || name !== season.name) {
+        sheets.push({
+          id: row.id,
+          name: `${name} ${spec.label}`,
+          spreadsheetId: updated.spreadsheetId,
+        });
+      }
+    }
+
+    const update: LeagueSeasonUpdate = {};
+    if (name !== season.name) update.name = name;
+    if (changes.dates && Object.values(changes.dates).some(Boolean)) {
+      update.dates = changes.dates;
+    }
+    if (sheets.length) update.sheets = sheets;
+    if (Object.keys(update).length) {
+      await this.db.updateLeagueSeason(season.id, update);
+    }
     return {
       ...season,
-      signupStartDate: merged.signupStartDate.toISOString(),
-      signupPrioEndDate: merged.signupPrioEndDate.toISOString(),
-      signupEndDate: merged.signupEndDate.toISOString(),
-      startDate: merged.startDate.toISOString(),
+      ...updatedSheets,
+      name,
+      signupStartDate: dates.signupStartDate.toISOString(),
+      signupPrioEndDate: dates.signupPrioEndDate.toISOString(),
+      signupEndDate: dates.signupEndDate.toISOString(),
+      startDate: dates.startDate.toISOString(),
     };
   }
 
+  /** Checks the service account can open each spreadsheet and its tabs. */
   private async checkTabs(
-    spreadsheetIds: Record<SeasonSpreadsheetKey, string>,
+    spreadsheetIds: Partial<Record<SeasonSpreadsheetKey, string>>,
   ): Promise<void> {
-    for (const [key, spec] of Object.entries(SPREADSHEET_SPECS) as [
-      SeasonSpreadsheetKey,
-      SpreadsheetSpec,
-    ][]) {
+    for (const key of SPREADSHEET_KEYS) {
+      const id = spreadsheetIds[key];
+      if (id === undefined) continue;
+      const spec: SpreadsheetSpec = SPREADSHEET_SPECS[key];
       let tabs: string[];
       try {
-        tabs = await this.sheets.getSheetTitles(spreadsheetIds[key]);
+        tabs = await this.sheets.getSheetTitles(id);
       } catch (err) {
         throw new SeasonSetupError(
           `The service account can't open the ${spec.label} spreadsheet. Check the link, and share the spreadsheet with the service account as an Editor. (${(err as Error).message})`,
@@ -267,25 +317,24 @@ export function parseSpreadsheetId(link: string): string | null {
   return SPREADSHEET_ID.test(trimmed) ? trimmed : null;
 }
 
-function parseSpreadsheetLinks(
-  links: Record<SeasonSpreadsheetKey, string>,
-): Record<SeasonSpreadsheetKey, string> {
-  const ids = {} as Record<SeasonSpreadsheetKey, string>;
-  for (const [key, spec] of Object.entries(SPREADSHEET_SPECS) as [
-    SeasonSpreadsheetKey,
-    SpreadsheetSpec,
-  ][]) {
-    const id = parseSpreadsheetId(links?.[key] ?? "");
-    if (!id) {
-      throw new SeasonSetupError(
-        `The ${spec.label} link isn't a Google Sheets link.`,
-      );
-    }
-    ids[key] = id;
+function parseSpreadsheetLink(
+  key: SeasonSpreadsheetKey,
+  link: string | undefined,
+): string {
+  const id = parseSpreadsheetId(link ?? "");
+  if (!id) {
+    throw new SeasonSetupError(
+      `The ${SPREADSHEET_SPECS[key].label} link isn't a Google Sheets link.`,
+    );
   }
-  const keys = Object.keys(ids) as SeasonSpreadsheetKey[];
-  for (const [i, a] of keys.entries()) {
-    for (const b of keys.slice(i + 1)) {
+  return id;
+}
+
+function rejectSameSpreadsheetTwice(
+  ids: Record<SeasonSpreadsheetKey, string>,
+): void {
+  for (const [i, a] of SPREADSHEET_KEYS.entries()) {
+    for (const b of SPREADSHEET_KEYS.slice(i + 1)) {
       if (ids[a] === ids[b]) {
         throw new SeasonSetupError(
           `The ${SPREADSHEET_SPECS[a].label} and ${SPREADSHEET_SPECS[b].label} links are the same spreadsheet.`,
@@ -293,12 +342,53 @@ function parseSpreadsheetLinks(
       }
     }
   }
+}
+
+function currentSpreadsheetIds(
+  season: LeagueSeasonRecord,
+): Record<SeasonSpreadsheetKey, string> {
+  const ids = {} as Record<SeasonSpreadsheetKey, string>;
+  for (const link of SHEET_LINK_KEYS) {
+    ids[SHEET_LINKS[link].spreadsheet] = season[link].spreadsheetId;
+  }
   return ids;
+}
+
+function checkName(name: string, others: LeagueSeasonRecord[]): void {
+  if (!name) {
+    throw new SeasonSetupError("Season name is required.");
+  }
+  const duplicate = others.find(
+    (s) => s.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (duplicate) {
+    throw new SeasonSetupError(
+      `A season named ${duplicate.name} already exists.`,
+    );
+  }
+}
+
+function checkOverlap(
+  dates: LeagueSeasonDates,
+  others: LeagueSeasonRecord[],
+): void {
+  const overlapping = others.find((s) =>
+    windowsOverlap(dates, {
+      start: new Date(s.signupStartDate),
+      end: new Date(s.signupEndDate),
+    }),
+  );
+  if (overlapping) {
+    throw new SeasonSetupError(
+      `Signups would overlap ${overlapping.name} (${formatDate(overlapping.signupStartDate)} to ${formatDate(overlapping.signupEndDate)}). ` +
+        "The bot and website only use one season with open signups at a time.",
+    );
+  }
 }
 
 /** Catches pasting last season's link: each season has its own copies. */
 function rejectReusedSpreadsheets(
-  ids: Record<SeasonSpreadsheetKey, string>,
+  ids: Partial<Record<SeasonSpreadsheetKey, string>>,
   seasons: LeagueSeasonRecord[],
 ): void {
   for (const season of seasons) {
@@ -307,7 +397,7 @@ function rejectReusedSpreadsheets(
       season.subSheet,
       season.rosterChangeSheet,
       season.rosterSheet,
-    ].map((sheet) => sheet?.spreadsheetId);
+    ].map((sheet) => sheet.spreadsheetId);
     for (const [key, id] of Object.entries(ids) as [
       SeasonSpreadsheetKey,
       string,
