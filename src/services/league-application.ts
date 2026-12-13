@@ -46,6 +46,12 @@ const MAX_NOTES_LENGTH = 5000;
  *   record a review.
  * - A form locks at its first submission; to change questions, copy it.
  */
+/** One of a player's own applications, with the form it answered. */
+export interface OwnLeagueApplication {
+  application: LeagueApplicationView;
+  form: LeagueApplicationForm;
+}
+
 /** What the website's signup page needs: whether signups are open, and the form. */
 export interface OpenLeagueSignup {
   signupEndDate: string;
@@ -117,9 +123,7 @@ export class LeagueApplicationService {
    */
   async listOwnApplications(
     actor: DiscordUserRef,
-  ): Promise<
-    { application: LeagueApplicationView; form: LeagueApplicationForm }[]
-  > {
+  ): Promise<OwnLeagueApplication[]> {
     const applications = await this.repository.listPlayerApplications(actor.id);
     const forms = new Map<string, LeagueApplicationForm>();
     for (const formId of new Set(applications.map((a) => a.formId))) {
