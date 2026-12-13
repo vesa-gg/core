@@ -240,6 +240,8 @@ describe("LeagueDbRepository", () => {
       const result = await repo.writeSignup(signupData);
 
       expect(result?.rowNumber).toBe(5);
+      // So the website can link straight to the team's application.
+      expect(result?.teamId).toBe("team-uuid");
     });
 
     it("Should return correct seasonInfo", async () => {

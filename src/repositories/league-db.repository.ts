@@ -75,7 +75,7 @@ export class LeagueDbRepository implements LeagueDataRepository {
           playerDiscordIds.indexOf(data.submittedByDiscordId!)
         ]
       : null;
-    const { signupNumber } = await this.db.insertLeagueSignup(
+    const { teamId, signupNumber } = await this.db.insertLeagueSignup(
       activeSeason.id,
       {
         teamName: data.teamName,
@@ -129,6 +129,7 @@ export class LeagueDbRepository implements LeagueDataRepository {
 
     return {
       rowNumber: signupNumber,
+      teamId,
       seasonInfo: {
         signupPrioEndDate: activeSeason.signupPrioEndDate,
         startDate: activeSeason.startDate,

@@ -22,6 +22,12 @@ export interface SignupData {
 
 export interface SignupResult {
   rowNumber: number | null;
+  /**
+   * league_teams.id of the new team, from repositories that write Nhost
+   * (LeagueDbRepository). Through MirrorLeagueRepository it's there only
+   * when Nhost is the primary, as on the website.
+   */
+  teamId?: string;
   seasonInfo: {
     signupPrioEndDate: string;
     startDate: string;
