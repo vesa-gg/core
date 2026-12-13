@@ -121,6 +121,36 @@ export function isQuestionVisible(
 }
 
 /**
+ * Questions as they're saved: labels, help, option values and labels, and
+ * the values a follow-up's condition names, all trimmed. Check the result
+ * with findQuestionProblems, so a condition naming "other " is compared with
+ * the saved option "other" and can't pass validation and then never match.
+ */
+export function normalizeQuestions(
+  questions: ApplicationQuestionInput[],
+): ApplicationQuestionInput[] {
+  return questions.map((question) => ({
+    ...question,
+    label: question.label?.trim() ?? "",
+    ...(question.help != null && { help: question.help.trim() || null }),
+    ...(question.options && {
+      options: question.options.map((option) => ({
+        value: option.value?.trim() ?? "",
+        label: option.label?.trim() ?? "",
+      })),
+    }),
+    ...(question.showIf && {
+      showIf: {
+        questionKey: question.showIf.questionKey?.trim() ?? "",
+        anyOf: (question.showIf.anyOf ?? []).map((value) =>
+          typeof value === "string" ? value.trim() : value,
+        ),
+      },
+    }),
+  }));
+}
+
+/**
  * Checks a form's questions before they're saved. Returns the list of
  * problems; empty means the form is valid.
  */

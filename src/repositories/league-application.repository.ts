@@ -297,6 +297,7 @@ function toQuestion(row: QuestionRow): ApplicationQuestion {
   };
 }
 
+/** Questions arrive trimmed and checked (LeagueApplicationService's checkForm). */
 function toQuestionRow(
   question: ApplicationQuestionInput,
   position: number,
@@ -307,15 +308,15 @@ function toQuestionRow(
     key: question.key,
     section: question.section,
     type: question.type,
-    label: question.label.trim(),
-    help: question.help?.trim() || null,
+    label: question.label,
+    help: question.help ?? null,
     required: question.required,
     max_length: isText ? (question.maxLength ?? null) : null,
     options: isText
       ? null
       : (question.options ?? []).map((o) => ({
-          value: o.value.trim(),
-          label: o.label.trim(),
+          value: o.value,
+          label: o.label,
         })),
     show_if: question.showIf
       ? {

@@ -284,6 +284,40 @@ describe("LeagueApplicationService", () => {
       );
     });
 
+    it("trims options and conditions before checking, so a follow-up still matches", async () => {
+      const createSpy = jest
+        .spyOn(repo, "createForm")
+        .mockResolvedValue("new-form");
+      const questions = questionInputs.map((q) =>
+        q.options
+          ? {
+              ...q,
+              label: ` ${q.label} `,
+              options: q.options.map((o) => ({ ...o, value: `${o.value} ` })),
+            }
+          : q.showIf
+            ? {
+                ...q,
+                showIf: {
+                  ...q.showIf,
+                  anyOf: q.showIf.anyOf.map((v) => ` ${v}`),
+                },
+              }
+            : q,
+      );
+
+      await service.createForm(reviewer, "S16", questions);
+
+      const saved = createSpy.mock.calls[0][2];
+      const parent = saved.find((q) => q.options)!;
+      const followUp = saved.find((q) => q.showIf)!;
+      expect(parent.label).toBe(parent.label.trim());
+      expect(parent.options!.every((o) => o.value === o.value.trim())).toBe(
+        true,
+      );
+      expect(followUp.showIf!.anyOf.every((v) => v === v.trim())).toBe(true);
+    });
+
     it("refuses to edit a locked form", async () => {
       jest
         .spyOn(repo, "getForm")

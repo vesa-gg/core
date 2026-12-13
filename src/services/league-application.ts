@@ -3,6 +3,7 @@ import {
   ApplicationQuestionInput,
   APPLICATION_REVIEW_STATUSES,
   findQuestionProblems,
+  normalizeQuestions,
   LeagueApplicationForm,
   LeagueApplicationReview,
   LeagueApplicationReviewView,
@@ -234,12 +235,12 @@ export class LeagueApplicationService {
     questions: ApplicationQuestionInput[],
   ): Promise<string> {
     await this.requireReviewer(actor);
-    checkForm(name, questions);
+    const checked = checkForm(name, questions);
     const creator = await this.db.insertPlayerIfNotExists(
       actor.id,
       actor.displayName,
     );
-    return this.repository.createForm(name.trim(), creator.id, questions);
+    return this.repository.createForm(name.trim(), creator.id, checked);
   }
 
   /** Copies a form, locked or not, into a new editable one. */
@@ -260,8 +261,8 @@ export class LeagueApplicationService {
         "Teams have already applied with this form, so it can't be changed. Copy it and edit the copy.",
       );
     }
-    checkForm(name, questions);
-    await this.repository.replaceFormQuestions(formId, name.trim(), questions);
+    const checked = checkForm(name, questions);
+    await this.repository.replaceFormQuestions(formId, name.trim(), checked);
   }
 
   async setSeasonForm(
@@ -323,7 +324,12 @@ function toTeamView(
   };
 }
 
-function checkForm(name: string, questions: ApplicationQuestionInput[]): void {
+/** Trims the questions, checks them, and returns them as they should be saved. */
+function checkForm(
+  name: string,
+  rawQuestions: ApplicationQuestionInput[],
+): ApplicationQuestionInput[] {
+  const questions = normalizeQuestions(rawQuestions);
   const problems = findQuestionProblems(questions);
   if (!name?.trim()) {
     problems.unshift("The form needs a name");
@@ -334,6 +340,7 @@ function checkForm(name: string, questions: ApplicationQuestionInput[]): void {
   if (problems.length > 0) {
     throw new LeagueApplicationValidationError(problems);
   }
+  return questions;
 }
 
 function checkReview(review: LeagueApplicationReview): void {
