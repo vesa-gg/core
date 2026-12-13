@@ -9,7 +9,6 @@ import { AuthService, UnauthorizedError } from "../../src/services/auth";
 import { Actor } from "../../src/types/discord-ref";
 import {
   LeagueSeasonService,
-  NotSeasonCreatorError,
   SeasonSetupError,
 } from "../../src/services/league-season";
 
@@ -74,12 +73,19 @@ const S16_DATES = {
   startDate: new Date("2027-01-04T05:00:00Z"),
 };
 
-const HEAD_OF_LEAGUE_OPS_ROLE = "head-of-league-ops";
+const HEAD_OF_LEAGUE_ROLE = "head-of-league";
+const SEASON_MANAGER_ROLE = "season-manager";
 const LEAGUE_ADMIN_ROLE = "league-admin";
 const HEAD_OF_LEAGUE: Actor = {
   id: "head",
-  displayName: "Head of League Operations",
-  roleIds: [HEAD_OF_LEAGUE_OPS_ROLE],
+  displayName: "Head of League",
+  roleIds: [HEAD_OF_LEAGUE_ROLE],
+};
+/** Holds manage_seasons without league_admin. */
+const SEASON_MANAGER: Actor = {
+  id: "season-manager",
+  displayName: "Season manager",
+  roleIds: [SEASON_MANAGER_ROLE],
 };
 const LEAGUE_ADMIN: Actor = {
   id: "admin",
@@ -91,25 +97,21 @@ const SCRIM_ADMIN: Actor = {
   displayName: "Scrim admin",
   roleIds: ["scrim-admin"],
 };
-/** Named by Discord ID, with no league role. */
-const NAMED_CREATOR: Actor = {
-  id: "171280984753307649",
-  displayName: "Named creator",
-  roleIds: [],
-};
-const CREATORS = {
-  roleIds: [HEAD_OF_LEAGUE_OPS_ROLE],
-  discordIds: [NAMED_CREATOR.id],
-};
 const GRANTS: Record<string, string[]> = {
-  [HEAD_OF_LEAGUE_OPS_ROLE]: ["league_admin"],
+  [HEAD_OF_LEAGUE_ROLE]: ["league_admin", "manage_seasons"],
+  [SEASON_MANAGER_ROLE]: ["manage_seasons"],
   [LEAGUE_ADMIN_ROLE]: ["league_admin"],
 };
 
 describe("LeagueSeasonService", () => {
+  const holds = (actor: Actor, permission: string) =>
+    actor.roleIds.some((r) => GRANTS[r]?.includes(permission));
   const authService = {
+    can: jest.fn(async (actor: Actor, permission: string) =>
+      holds(actor, permission),
+    ),
     requirePermission: jest.fn(async (actor: Actor, permission: string) => {
-      if (!actor.roleIds.some((r) => GRANTS[r]?.includes(permission))) {
+      if (!holds(actor, permission)) {
         throw new UnauthorizedError(permission as "league_admin");
       }
     }),
@@ -160,7 +162,6 @@ describe("LeagueSeasonService", () => {
       {
         templateFolderId: "template-folder",
       },
-      CREATORS,
     );
   });
 
@@ -227,7 +228,6 @@ describe("LeagueSeasonService", () => {
           templateFolderId: "template-folder",
           destinationFolderId: "elsewhere",
         },
-        CREATORS,
       );
       await service.createSeason(HEAD_OF_LEAGUE, { name: "S16", ...S16_DATES });
       expect(drive.getFile).not.toHaveBeenCalled();
@@ -364,16 +364,9 @@ describe("LeagueSeasonService", () => {
   });
 
   describe("permissions", () => {
-    it("lets the creator roles and named Discord users create seasons", () => {
-      expect(service.canCreateSeasons(HEAD_OF_LEAGUE)).toBe(true);
-      expect(service.canCreateSeasons(NAMED_CREATOR)).toBe(true);
-      expect(service.canCreateSeasons(LEAGUE_ADMIN)).toBe(false);
-      expect(service.canCreateSeasons(SCRIM_ADMIN)).toBe(false);
-    });
-
-    it("creates a season for a named Discord user without a league role", async () => {
+    it("creates a season for any manage_seasons holder", async () => {
       await expect(
-        service.createSeason(NAMED_CREATOR, { name: "S16", ...S16_DATES }),
+        service.createSeason(SEASON_MANAGER, { name: "S16", ...S16_DATES }),
       ).resolves.toMatchObject({ seasonId: "s16" });
     });
 
@@ -381,19 +374,19 @@ describe("LeagueSeasonService", () => {
       for (const actor of [LEAGUE_ADMIN, SCRIM_ADMIN]) {
         await expect(
           service.createSeason(actor, { name: "S16", ...S16_DATES }),
-        ).rejects.toThrow(NotSeasonCreatorError);
+        ).rejects.toThrow(UnauthorizedError);
       }
       await expect(
         service.updateSeasonDates(LEAGUE_ADMIN, "S15", {}),
-      ).rejects.toThrow(NotSeasonCreatorError);
+      ).rejects.toThrow(UnauthorizedError);
       expect(drive.listFolder).not.toHaveBeenCalled();
       expect(db.insertLeagueSeason).not.toHaveBeenCalled();
       expect(db.updateLeagueSeasonDates).not.toHaveBeenCalled();
     });
 
-    it("lists seasons for any league_admin or creator, and no one else", async () => {
+    it("lists seasons for any league_admin or manage_seasons holder, and no one else", async () => {
       await expect(service.getSeasons(LEAGUE_ADMIN)).resolves.toEqual([S15]);
-      await expect(service.getSeasons(NAMED_CREATOR)).resolves.toEqual([S15]);
+      await expect(service.getSeasons(SEASON_MANAGER)).resolves.toEqual([S15]);
       await expect(service.getSeasons(SCRIM_ADMIN)).rejects.toThrow(
         UnauthorizedError,
       );

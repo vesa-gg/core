@@ -236,7 +236,7 @@ export class SignupService {
     if (!(await this.staticValueService.requireOverstatForSignup())) {
       return;
     }
-    if (await this.authService.can({ roleIds }, "scrim_admin")) {
+    if (await this.authService.can({ roleIds }, "manage_signups")) {
       return;
     }
     for (const player of players) {

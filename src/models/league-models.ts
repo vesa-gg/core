@@ -40,5 +40,7 @@ export interface SheetsPlayer extends LeaguePlayer {
   elo: number | undefined;
   rank: PlayerRank;
   previous_season_vesa_division: VesaDivision;
+  /** Team the player was on last VESA season, if any. */
+  previous_season_team_name?: string;
   platform: Platform;
 }

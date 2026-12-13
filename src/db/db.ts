@@ -1,4 +1,6 @@
 import { gqlString } from "./graphql-string";
+import { GqlInput, gqlLiteral } from "./graphql-literal";
+import { LeagueApplicationAnswers } from "../models/league-application";
 import { Player, PlayerInsert } from "../models/Player";
 import {
   LeagueRosterChangeInsert,
@@ -462,7 +464,10 @@ export abstract class DB {
     rosterChangeSheet: GoogleSheetConfig;
     rosterSheet: GoogleSheetConfig | null;
     signupPrioEndDate: string;
+    signupEndDate: string;
     startDate: string;
+    /** The season's league application form, if it has one. */
+    applicationFormId: string | null;
   } | null> {
     const dbData = await this.get(
       DbTable.leagueSeasons,
@@ -484,7 +489,9 @@ export abstract class DB {
       [
         "id",
         "signup_prio_end_date",
+        "signup_end_date",
         "start_date",
+        "application_form_id",
         { signup_sheet: ["sheet_id", "tab_name", "range_start"] },
         { sub_sheet: ["sheet_id", "tab_name", "range_start"] },
         { roster_change_sheet: ["sheet_id", "tab_name", "range_start"] },
@@ -497,7 +504,9 @@ export abstract class DB {
       return {
         id: row.id as string,
         signupPrioEndDate: row.signup_prio_end_date as string,
+        signupEndDate: row.signup_end_date as string,
         startDate: row.start_date as string,
+        applicationFormId: (row.application_form_id as string | null) ?? null,
         signupSheet: {
           spreadsheetId: row.signup_sheet.sheet_id as string,
           tabName: row.signup_sheet.tab_name as string,
@@ -919,6 +928,13 @@ export abstract class DB {
     return result.delete_role_permissions.returning.map((row) => row.id);
   }
 
+  /**
+   * Inserts a league team, its three players and, when given, its league
+   * application, in one GraphQL request. Hasura runs every field of one
+   * mutation in a single transaction, so either all of it is saved or none
+   * of it is. Storing an application also locks its form, so its questions can't
+   * change under answers that exist.
+   */
   async insertLeagueSignup(
     seasonId: string,
     team: {
@@ -928,33 +944,67 @@ export abstract class DB {
       additionalComments: string | null;
     },
     players: LeagueTeamPlayerInsert[],
+    application?: {
+      formId: string;
+      /** The form's updatedAt the answers were checked against. */
+      formUpdatedAt: string;
+      answers: LeagueApplicationAnswers;
+      submittedByPlayerId: string;
+    },
   ): Promise<{ teamId: string; signupNumber: number }> {
     const submittedAt = new Date();
 
-    const [teamId] = await this.post(DbTable.leagueTeams, [
-      {
-        season_id: seasonId,
-        team_name: team.teamName,
-        days_unable_to_play: team.daysUnableToPlay,
-        comp_knowledge: team.compKnowledge,
-        additional_comments: team.additionalComments,
-        status: "pending",
-        submitted_at: submittedAt,
+    // Nested inserts: Hasura inserts the team, then its players and
+    // application with the team id Postgres generated.
+    const teamRow = gqlLiteral({
+      season_id: seasonId,
+      team_name: team.teamName,
+      days_unable_to_play: team.daysUnableToPlay,
+      comp_knowledge: team.compKnowledge,
+      additional_comments: team.additionalComments,
+      status: "pending",
+      submitted_at: submittedAt.toISOString(),
+      league_team_players: {
+        data: players.map((p) => ({
+          player_id: p.playerId,
+          slot: p.slot,
+          apex_rank: p.apexRank,
+          platform: p.platform,
+          prev_season_division: p.prevSeasonDivision,
+          prev_season_team_name: p.prevSeasonTeamName ?? null,
+          elo: p.elo ?? null,
+        })),
       },
-    ]);
+      ...(application && {
+        application: {
+          data: {
+            form_id: application.formId,
+            // Fails the form version key if the form was edited since.
+            form_updated_at: application.formUpdatedAt,
+            answers: application.answers as GqlInput,
+            submitted_by_player_id: application.submittedByPlayerId,
+          },
+        },
+      }),
+    });
+    const lockForm = application
+      ? `
+        update_league_application_forms(
+          where: { id: { _eq: ${gqlLiteral(application.formId)} }, locked_at: { _is_null: true } }
+          _set: { locked_at: "now" }
+        ) {
+          affected_rows
+        }`
+      : "";
 
-    await this.post(
-      DbTable.leagueTeamPlayers,
-      players.map((p) => ({
-        team_id: teamId,
-        player_id: p.playerId,
-        slot: p.slot,
-        apex_rank: p.apexRank,
-        platform: p.platform,
-        prev_season_division: p.prevSeasonDivision,
-        elo: p.elo,
-      })),
-    );
+    const inserted = (await this.customQuery(`
+      mutation InsertLeagueSignup {
+        insert_league_teams_one(object: ${teamRow}) {
+          id
+        }${lockForm}
+      }
+    `)) as { insert_league_teams_one: { id: string } };
+    const teamId = inserted.insert_league_teams_one.id;
 
     const countQuery = `
       query GetLeagueTeamSignupNumber {

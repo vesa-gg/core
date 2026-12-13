@@ -17,6 +17,10 @@ import { LeagueTeamPlayerInsert } from "../../src/db/table.interfaces";
 import { OverstatService } from "../../src/services/overstat";
 import { provideMagickalMock } from "../mocks/magickal-mock";
 import SpyInstance = jest.SpyInstance;
+import {
+  applicationForm,
+  validAnswers,
+} from "../mocks/league-application-form.mock";
 
 describe("LeagueDbRepository", () => {
   let mockDb: DbMock;
@@ -32,7 +36,9 @@ describe("LeagueDbRepository", () => {
   const activeSeason = {
     id: "season-uuid",
     signupPrioEndDate: "2025-12-25T00:00:00Z",
+    signupEndDate: "2025-12-31T00:00:00Z",
     startDate: "2026-01-01T00:00:00Z",
+    applicationFormId: null as string | null,
     signupSheet: {
       spreadsheetId: "sheet_id",
       tabName: "tab",
@@ -189,6 +195,7 @@ describe("LeagueDbRepository", () => {
           apexRank: "Bronze",
           platform: "pc",
           prevSeasonDivision: "Division1",
+          prevSeasonTeamName: null,
           elo: null,
         },
         {
@@ -197,6 +204,7 @@ describe("LeagueDbRepository", () => {
           apexRank: "Silver",
           platform: "playstation",
           prevSeasonDivision: "Division2",
+          prevSeasonTeamName: null,
           elo: null,
         },
         {
@@ -205,6 +213,7 @@ describe("LeagueDbRepository", () => {
           apexRank: "Gold",
           platform: "xbox",
           prevSeasonDivision: "None",
+          prevSeasonTeamName: null,
           elo: null,
         },
       ];
@@ -218,6 +227,7 @@ describe("LeagueDbRepository", () => {
           additionalComments: "Some comments",
         },
         expectedPlayers,
+        undefined,
       );
     });
 
@@ -230,6 +240,8 @@ describe("LeagueDbRepository", () => {
       const result = await repo.writeSignup(signupData);
 
       expect(result?.rowNumber).toBe(5);
+      // So the website can link straight to the team's application.
+      expect(result?.teamId).toBe("team-uuid");
     });
 
     it("Should return correct seasonInfo", async () => {
@@ -251,6 +263,81 @@ describe("LeagueDbRepository", () => {
 
       const teamArg = insertLeagueSignupSpy.mock.calls[0][1];
       expect(teamArg.additionalComments).toBeNull();
+    });
+
+    describe("with a league application", () => {
+      beforeEach(() => {
+        getActiveLeagueSeasonSpy.mockResolvedValue({
+          ...activeSeason,
+          applicationFormId: "form-uuid",
+        });
+      });
+
+      it("Should store the application against the new team, submitted by that player", async () => {
+        await repo.writeSignup({
+          ...signupData,
+          player2: { ...player2, previous_season_team_name: " Old Team " },
+          application: { form: applicationForm(), answers: validAnswers() },
+          submittedByDiscordId: "player2id",
+        });
+
+        expect(
+          insertLeagueSignupSpy.mock.calls[0][2][1].prevSeasonTeamName,
+        ).toBe("Old Team");
+        // Saved with the team in one request (DB.insertLeagueSignup).
+        expect(insertLeagueSignupSpy.mock.calls[0][3]).toEqual({
+          formId: "form-uuid",
+          formUpdatedAt: applicationForm().updatedAt,
+          answers: validAnswers(),
+          submittedByPlayerId: "p2-uuid",
+        });
+      });
+
+      it("Should explain a form edited after the answers were checked", async () => {
+        insertLeagueSignupSpy.mockRejectedValueOnce(
+          new Error(
+            'Foreign key violation. insert or update on table "league_team_applications" violates foreign key constraint "league_team_applications_form_version_fkey"',
+          ),
+        );
+        await expect(
+          repo.writeSignup({
+            ...signupData,
+            application: { form: applicationForm(), answers: validAnswers() },
+            submittedByDiscordId: "player1id",
+          }),
+        ).rejects.toThrow("questions changed while you were filling them in");
+      });
+
+      it("Should refuse a signup without one when the season has a form", async () => {
+        await expect(repo.writeSignup(signupData)).rejects.toThrow(
+          "needs a league application",
+        );
+        expect(insertLeagueSignupSpy).not.toHaveBeenCalled();
+      });
+
+      it("Should refuse an application on another form", async () => {
+        await expect(
+          repo.writeSignup({
+            ...signupData,
+            application: {
+              form: applicationForm({ id: "old-form" }),
+              answers: validAnswers(),
+            },
+            submittedByDiscordId: "player1id",
+          }),
+        ).rejects.toThrow("different form");
+      });
+
+      it("Should refuse a submitter who isn't one of the three players", async () => {
+        await expect(
+          repo.writeSignup({
+            ...signupData,
+            application: { form: applicationForm(), answers: validAnswers() },
+            submittedByDiscordId: "someone-else",
+          }),
+        ).rejects.toThrow("one of the team's three players");
+        expect(insertLeagueSignupSpy).not.toHaveBeenCalled();
+      });
     });
 
     it("Should throw if no active season", async () => {

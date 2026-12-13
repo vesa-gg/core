@@ -2,6 +2,13 @@ table:
   name: league_teams
   schema: public
 object_relationships:
+  - name: application
+    using:
+      foreign_key_constraint_on:
+        column: team_id
+        table:
+          name: league_team_applications
+          schema: public
   - name: league_season
     using:
       foreign_key_constraint_on: season_id

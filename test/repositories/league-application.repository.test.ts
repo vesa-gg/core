@@ -1,0 +1,264 @@
+import { LeagueApplicationRepository } from "../../src/repositories/league-application.repository";
+import { DbMock } from "../mocks/db.mock";
+import { questionInputs } from "../mocks/league-application-form.mock";
+
+describe("LeagueApplicationRepository", () => {
+  let db: DbMock;
+  let repo: LeagueApplicationRepository;
+  let customQuerySpy: jest.SpyInstance;
+
+  const lastQuery = () => customQuerySpy.mock.calls.at(-1)![0] as string;
+
+  beforeEach(() => {
+    db = new DbMock();
+    repo = new LeagueApplicationRepository(db);
+    customQuerySpy = jest.spyOn(db, "customQuery");
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("maps a form and its questions", async () => {
+    customQuerySpy.mockResolvedValue({
+      league_application_forms_by_pk: {
+        id: "form-uuid",
+        name: "S16",
+        locked_at: null,
+        questions: [
+          {
+            id: "q1",
+            position: 0,
+            key: "why",
+            section: "team",
+            type: "text",
+            label: "Why?",
+            help: null,
+            required: true,
+            max_length: 500,
+            options: null,
+            show_if: null,
+          },
+        ],
+      },
+    });
+
+    expect(await repo.getForm("form-uuid")).toEqual({
+      id: "form-uuid",
+      name: "S16",
+      lockedAt: null,
+      questions: [
+        {
+          id: "q1",
+          position: 0,
+          key: "why",
+          section: "team",
+          type: "text",
+          label: "Why?",
+          help: null,
+          required: true,
+          maxLength: 500,
+          options: null,
+          showIf: null,
+        },
+      ],
+    });
+    expect(lastQuery()).toContain(
+      'league_application_forms_by_pk(id: "form-uuid")',
+    );
+  });
+
+  it("returns null for a missing form", async () => {
+    customQuerySpy.mockResolvedValue({ league_application_forms_by_pk: null });
+    expect(await repo.getForm("nope")).toBeNull();
+  });
+
+  it("creates a form with its questions in position order", async () => {
+    customQuerySpy.mockResolvedValue({
+      insert_league_application_forms_one: { id: "new-form" },
+    });
+
+    expect(await repo.createForm("S16", "player-uuid", questionInputs)).toBe(
+      "new-form",
+    );
+    const query = lastQuery();
+    expect(query).toContain('name: "S16"');
+    expect(query).toContain('created_by_player_id: "player-uuid"');
+    expect(query).toContain('position: 0, key: "goals"');
+    expect(query).toContain(
+      'show_if: {questionKey: "goals", anyOf: ["highest_level"]}',
+    );
+    // Text questions have no options; choice questions have no max length.
+    expect(query).toContain(
+      'max_length: null, options: [{value: "highest_level"',
+    );
+    expect(query).toContain("max_length: 1000, options: null");
+  });
+
+  it("only replaces questions of an unlocked form nobody changed since", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_application_forms: {
+        returning: [{ updated_at: "2026-11-02T00:00:00+00:00" }],
+      },
+    });
+    const updatedAt = await repo.replaceFormQuestions(
+      "form-uuid",
+      "S16",
+      questionInputs,
+      "2026-11-01T00:00:00.5+00:00",
+    );
+
+    const query = lastQuery();
+    const unlocked = 'id: { _eq: "form-uuid" }, locked_at: { _is_null: true }';
+    // The form update is the guard: it runs first, on the unchanged form,
+    // and the delete only runs if it matched (updated_at is now "now").
+    expect(query.indexOf("update_league_application_forms")).toBeLessThan(
+      query.indexOf("delete_league_application_questions"),
+    );
+    expect(query.indexOf("delete_league_application_questions")).toBeLessThan(
+      query.indexOf("insert_league_application_questions"),
+    );
+    expect(query).toContain(
+      `where: { ${unlocked}, updated_at: { _eq: "2026-11-01T00:00:00.5+00:00" } }`,
+    );
+    expect(query).toContain(`delete_league_application_questions(
+          where: { form: { ${unlocked}, updated_at: { _eq: "now" } } }`);
+    expect(query).toContain('_set: { name: "S16", updated_at: "now" }');
+    expect(query).toContain('form_id: "form-uuid"');
+    expect(updatedAt).toBe("2026-11-02T00:00:00+00:00");
+  });
+
+  it("only updates answers of a pending application nobody changed since", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: { returning: [] },
+    });
+
+    expect(
+      await repo.updateAnswers(
+        "team-uuid",
+        { why: "fun" },
+        "2026-12-02T00:00:00.123456+00:00",
+      ),
+    ).toBeNull();
+    expect(lastQuery()).toContain('review_status: { _eq: "pending" }');
+    expect(lastQuery()).toContain(
+      'updated_at: { _eq: "2026-12-02T00:00:00.123456+00:00" }',
+    );
+  });
+
+  it("returns the new updated_at after an edit", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: {
+        returning: [{ updated_at: "2026-12-03T00:00:00+00:00" }],
+      },
+    });
+
+    expect(
+      await repo.updateAnswers("team-uuid", { why: "fun" }, "2026-12-02"),
+    ).toBe("2026-12-03T00:00:00+00:00");
+  });
+
+  it("maps an application with its team and season", async () => {
+    customQuerySpy.mockResolvedValue({
+      league_team_applications_by_pk: {
+        team_id: "team-uuid",
+        form_id: "form-uuid",
+        answers: { why: "fun" },
+        submitted_by_player_id: "p1",
+        submitted_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-02T00:00:00Z",
+        review_status: "pending",
+        vesa_affinity_score: "7.5",
+        review_notes: null,
+        reviewed_by_player_id: null,
+        reviewed_at: null,
+        league_team: {
+          team_name: "Night Owls",
+          season_id: "season-uuid",
+          league_season: { signup_end_date: "2026-12-20T00:00:00Z" },
+          league_team_players: [
+            { player: { discord_id: "d1" } },
+            { player: { discord_id: "d2" } },
+            { player: { discord_id: "d3" } },
+          ],
+        },
+      },
+    });
+
+    const application = await repo.getApplication("team-uuid");
+
+    expect(application).toMatchObject({
+      teamId: "team-uuid",
+      vesaAffinityScore: 7.5,
+      teamName: "Night Owls",
+      signupEndDate: "2026-12-20T00:00:00Z",
+      playerDiscordIds: ["d1", "d2", "d3"],
+    });
+  });
+
+  it("finds a player's applications by Discord ID", async () => {
+    customQuerySpy.mockResolvedValue({ league_team_applications: [] });
+    await repo.listPlayerApplications('d1"');
+
+    expect(lastQuery()).toContain('discord_id: { _eq: "d1\\"" }');
+    expect(lastQuery()).toContain("order_by: { submitted_at: desc }");
+  });
+
+  it("writes a review only on the answers and review the reviewer loaded", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: {
+        returning: [{ reviewed_at: "2026-12-05T00:00:00+00:00" }],
+      },
+    });
+    const reviewedAt = await repo.setReview(
+      "team-uuid",
+      { reviewStatus: "accepted", vesaAffinityScore: 8, reviewNotes: null },
+      "reviewer-uuid",
+      { updatedAt: "2026-12-02T00:00:00+00:00", reviewedAt: null },
+    );
+
+    const query = lastQuery();
+    expect(reviewedAt).toBe("2026-12-05T00:00:00+00:00");
+    expect(query).toContain('review_status: "accepted"');
+    expect(query).toContain("vesa_affinity_score: 8");
+    expect(query).toContain("review_notes: null");
+    expect(query).toContain('reviewed_by_player_id: "reviewer-uuid"');
+    expect(query).toContain('updated_at: { _eq: "2026-12-02T00:00:00+00:00" }');
+    expect(query).toContain("reviewed_at: { _is_null: true }");
+  });
+
+  it("matches an earlier review's time when re-reviewing", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: { returning: [] },
+    });
+    expect(
+      await repo.setReview(
+        "team-uuid",
+        {
+          reviewStatus: "rejected",
+          vesaAffinityScore: null,
+          reviewNotes: null,
+        },
+        "reviewer-uuid",
+        { updatedAt: "u", reviewedAt: "2026-12-04T00:00:00+00:00" },
+      ),
+    ).toBeNull();
+    expect(lastQuery()).toContain(
+      'reviewed_at: { _eq: "2026-12-04T00:00:00+00:00" }',
+    );
+  });
+
+  it("reports a season that doesn't exist", async () => {
+    customQuerySpy.mockResolvedValue({ update_league_seasons_by_pk: null });
+    expect(await repo.setSeasonForm("nope", "form-uuid")).toBeNull();
+
+    customQuerySpy.mockResolvedValue({
+      update_league_seasons_by_pk: {
+        id: "season-uuid",
+        application_form_id: "form-uuid",
+      },
+    });
+    expect(await repo.setSeasonForm("season-uuid", "form-uuid")).toEqual({
+      seasonId: "season-uuid",
+      applicationFormId: "form-uuid",
+    });
+  });
+});

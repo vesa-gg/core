@@ -70,7 +70,13 @@ describe("Rosters", () => {
       signupServiceMock,
       alertServiceMock,
     );
-    jest.spyOn(authService, "can").mockReturnValue(Promise.resolve(true));
+    // Staff here hold manage_signups and nothing else, so a check for any other
+    // permission fails these tests.
+    jest
+      .spyOn(authService, "can")
+      .mockImplementation((_actor, permission) =>
+        Promise.resolve(permission === "manage_signups"),
+      );
     jest
       .spyOn(banServiceMock, "teamHasBan")
       .mockResolvedValue({ hasBan: false, reason: "" });

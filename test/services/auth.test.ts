@@ -1,4 +1,8 @@
-import { AuthService, UnauthorizedError } from "../../src/services/auth";
+import {
+  AuthService,
+  LastPermissionHolderError,
+  UnauthorizedError,
+} from "../../src/services/auth";
 import { DbMock } from "../mocks/db.mock";
 import { RolePermission } from "../../src/models/Permission";
 import SpyInstance = jest.SpyInstance;
@@ -147,45 +151,86 @@ describe("Auth", () => {
     });
   });
 
-  describe("grantPermission / revokePermission", () => {
-    const admin = { roleIds: ["admin role"] };
-    const nonAdmin = { roleIds: ["host role"] };
+  describe("grantPermission / revokePermission / listRolePermissions", () => {
+    // "head role" manages permissions and holds scrim_admin + lobby_host;
+    // "mod role" only manages permissions; "host role" only hosts lobbies.
+    const row = (
+      discordRoleId: string,
+      permission: RolePermission["permission"],
+    ): RolePermission => ({
+      discordRoleId,
+      roleName: discordRoleId,
+      permission,
+      guildId: null,
+    });
+    const head = { roleIds: ["head role"] };
+    const modHead = { roleIds: ["mod role"] };
+    const host = { roleIds: ["host role"] };
+    let rows: RolePermission[];
+    let addSpy: SpyInstance;
+    let removeSpy: SpyInstance;
 
     beforeEach(() => {
-      getRolePermissionsSpy.mockResolvedValue([scrimAdminRole, lobbyHostRole]);
+      rows = [
+        row("head role", "manage_permissions"),
+        row("head role", "scrim_admin"),
+        row("head role", "lobby_host"),
+        row("mod role", "manage_permissions"),
+        row("host role", "lobby_host"),
+      ];
+      getRolePermissionsSpy.mockImplementation(() => Promise.resolve(rows));
+      addSpy = jest
+        .spyOn(dbMock, "addRolePermissions")
+        .mockResolvedValue(["db id"]);
+      removeSpy = jest
+        .spyOn(dbMock, "removeRolePermissions")
+        .mockResolvedValue(["db id"]);
     });
 
-    it("Should refuse to grant or revoke for a non-admin", async () => {
-      const addSpy = jest.spyOn(dbMock, "addRolePermissions");
-      const removeSpy = jest.spyOn(dbMock, "removeRolePermissions");
+    it("Should refuse to grant, revoke or list without manage_permissions", async () => {
       await expect(
         service.grantPermission(
-          nonAdmin,
-          [{ discordRoleId: "host role", roleName: "Lobby Host" }],
+          host,
+          [{ discordRoleId: "x", roleName: "X" }],
+          "lobby_host",
+        ),
+      ).rejects.toThrow(new UnauthorizedError("manage_permissions"));
+      await expect(
+        service.revokePermission(host, ["x"], "lobby_host"),
+      ).rejects.toThrow(new UnauthorizedError("manage_permissions"));
+      await expect(service.listRolePermissions(host)).rejects.toThrow(
+        UnauthorizedError,
+      );
+      expect(addSpy).not.toHaveBeenCalled();
+      expect(removeSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should refuse to grant or revoke a permission the actor doesn't hold", async () => {
+      await expect(
+        service.grantPermission(
+          modHead,
+          [{ discordRoleId: "mod role", roleName: "Mod" }],
           "scrim_admin",
         ),
-      ).rejects.toThrow(UnauthorizedError);
+      ).rejects.toThrow(new UnauthorizedError("scrim_admin"));
       await expect(
-        service.revokePermission(nonAdmin, ["admin role"], "scrim_admin"),
-      ).rejects.toThrow(UnauthorizedError);
+        service.revokePermission(modHead, ["head role"], "scrim_admin"),
+      ).rejects.toThrow(new UnauthorizedError("scrim_admin"));
       expect(addSpy).not.toHaveBeenCalled();
       expect(removeSpy).not.toHaveBeenCalled();
     });
 
     it("Should write the roles to role_permissions with the permission", async () => {
-      const addSpy = jest
-        .spyOn(dbMock, "addRolePermissions")
-        .mockResolvedValue(["db id"]);
       const ids = await service.grantPermission(
-        admin,
+        head,
         [{ discordRoleId: "host role", roleName: "Lobby Host", guildId: "g" }],
-        "lobby_host",
+        "scrim_admin",
       );
       expect(addSpy).toHaveBeenCalledWith([
         {
           discordRoleId: "host role",
           roleName: "Lobby Host",
-          permission: "lobby_host",
+          permission: "scrim_admin",
           guildId: "g",
         },
       ]);
@@ -193,28 +238,46 @@ describe("Auth", () => {
     });
 
     it("Should store a null guild when none is given", async () => {
-      const addSpy = jest
-        .spyOn(dbMock, "addRolePermissions")
-        .mockResolvedValue(["db id"]);
       await service.grantPermission(
-        admin,
+        head,
         [{ discordRoleId: "admin role", roleName: "VESA Admin" }],
         "scrim_admin",
       );
       expect(addSpy).toHaveBeenCalledWith([scrimAdminRole]);
     });
 
-    it("Should revoke only the given permission", async () => {
-      const removeSpy = jest
-        .spyOn(dbMock, "removeRolePermissions")
-        .mockResolvedValue(["db id"]);
+    it("Should revoke only the given permission and return what was removed", async () => {
+      removeSpy.mockResolvedValue([]);
       const ids = await service.revokePermission(
-        admin,
+        head,
         ["host role"],
-        "moderator",
+        "scrim_admin",
       );
-      expect(removeSpy).toHaveBeenCalledWith(["host role"], "moderator");
-      expect(ids).toEqual(["db id"]);
+      expect(removeSpy).toHaveBeenCalledWith(["host role"], "scrim_admin");
+      expect(ids).toEqual([]);
+    });
+
+    it("Should let manage_permissions be revoked while another role keeps it", async () => {
+      await service.revokePermission(head, ["mod role"], "manage_permissions");
+      expect(removeSpy).toHaveBeenCalledWith(
+        ["mod role"],
+        "manage_permissions",
+      );
+    });
+
+    it("Should refuse to revoke manage_permissions from the last roles holding it", async () => {
+      await expect(
+        service.revokePermission(
+          head,
+          ["head role", "mod role"],
+          "manage_permissions",
+        ),
+      ).rejects.toThrow(LastPermissionHolderError);
+      expect(removeSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should list every role permission for a manager", async () => {
+      expect(await service.listRolePermissions(modHead)).toEqual(rows);
     });
   });
 });

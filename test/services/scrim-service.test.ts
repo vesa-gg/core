@@ -80,25 +80,39 @@ describe("ScrimService", () => {
       );
     });
 
-    it("Should not create, compute or close a scrim for a non-admin", async () => {
+    it("Should not create a scrim without scrim_admin", async () => {
       const createSpy = jest.spyOn(dbMock, "createNewScrim");
-      const getScrimsSpy = jest.spyOn(dbMock, "getScrimsByDiscordChannel");
-      const closeSpy = jest.spyOn(dbMock, "closeScrim");
       await expect(
         service.createScrim(admin, "channel", new Date()),
       ).rejects.toThrow(UnauthorizedError);
-      await expect(
-        service.computeScrim(admin, "channel", ["link"]),
-      ).rejects.toThrow(UnauthorizedError);
-      await expect(service.closeScrim(admin, "channel")).rejects.toThrow(
-        UnauthorizedError,
-      );
       expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
         admin,
         "scrim_admin",
       );
       expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should not compute a scrim without scrim_staff", async () => {
+      const getScrimsSpy = jest.spyOn(dbMock, "getScrimsByDiscordChannel");
+      await expect(
+        service.computeScrim(admin, "channel", ["link"]),
+      ).rejects.toThrow(UnauthorizedError);
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_staff",
+      );
       expect(getScrimsSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should not close a scrim without scrim_staff", async () => {
+      const closeSpy = jest.spyOn(dbMock, "closeScrim");
+      await expect(service.closeScrim(admin, "channel")).rejects.toThrow(
+        UnauthorizedError,
+      );
+      expect(authServiceMock.requirePermission).toHaveBeenCalledWith(
+        admin,
+        "scrim_staff",
+      );
       expect(closeSpy).not.toHaveBeenCalled();
     });
   });
