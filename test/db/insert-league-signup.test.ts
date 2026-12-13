@@ -94,7 +94,7 @@ describe("DB.insertLeagueSignup", () => {
     const check = customQuerySpy.mock.calls[0][0] as string;
     expect(check).toContain('player_id: { _in: ["p1", "p2", "p3"] }');
     expect(check).toContain(
-      'league_team: { season_id: { _eq: "season-uuid" }, status: { _neq: "dropped" } }',
+      'league_team: { season_id: { _eq: "season-uuid" }, status: { _neq: "dropped" }, _not: { application: { review_status: { _eq: "rejected" } } } }',
     );
     expect(check).not.toContain("mutation");
   });

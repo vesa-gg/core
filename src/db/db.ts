@@ -1005,8 +1005,8 @@ export abstract class DB {
    * change under answers that exist.
    *
    * Before saving, refuses the signup when any of the players is already on a
-   * team this season that hasn't dropped, so a retried or repeated signup
-   * can't make a second team. The signup number is counted in that same
+   * team this season that hasn't dropped or been rejected in review, so a
+   * retried or repeated signup can't make a second team. The signup number is counted in that same
    * read, so nothing that can fail runs after the team is saved.
    */
   async insertLeagueSignup(
@@ -1027,7 +1027,9 @@ export abstract class DB {
     },
   ): Promise<{ teamId: string; signupNumber: number }> {
     const submittedAt = new Date();
-    const activeTeams = `{ season_id: { _eq: ${gqlString(seasonId)} }, status: { _neq: "dropped" } }`;
+    // Teams still in this season: not dropped, and not turned down in review,
+    // so a rejected team's players can sign up again on a new team.
+    const activeTeams = `{ season_id: { _eq: ${gqlString(seasonId)} }, status: { _neq: "dropped" }, _not: { application: { review_status: { _eq: "rejected" } } } }`;
     const before = (await this.customQuery(`
       query LeagueSignupCheck {
         league_teams_aggregate(where: ${activeTeams}) {
