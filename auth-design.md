@@ -43,15 +43,18 @@ Migration `1796005262385_add_role_permissions`:
 
 Migration `1797000000000_permission_groups` adds a permission per kind of staff work, and sets `role_permissions` to the confirmed "Discord roles by group" table (Claude Doc "VESA bot staff command access"). It deletes every earlier row first, so The Void Admin and the `scrim_admin_roles` carry-over go away.
 
-| Permission            | Group in the table | Commands / service checks                                                                                                                   |
-| --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scrim_admin`         | Scrim Admin        | `/create-scrim`, bans, prio                                                                                                                 |
-| `scrim_staff`         | Scrim Staff        | `/compute-scrim`, `/close-scrim`                                                                                                            |
-| `manage_signups`      | Scrim Staff, Mods  | `/get-signups`, MMR, subbing / dropping / renaming another team, signing up with a missing Overstat link (only when that requirement is on) |
-| `manage_player_links` | All staff          | Overstat links for other players, `/get-user`                                                                                               |
-| `league_admin`        | League Admin       | `/role-assign`                                                                                                                              |
-| `manage_permissions`  | Department heads   | `/grant-permission`, `/revoke-permission`, `/list-permissions`                                                                              |
-| `league_application_reviewer` | League Admin | League applications: read every application, record reviews, edit forms (`LeagueApplicationService`). The `1797000000100_league_applications` migration gives it to every role holding `league_admin` |
+| Permission                    | Group in the table | Commands / service checks                                                                                                                                                                             |
+| ----------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scrim_admin`                 | Scrim Admin        | `/create-scrim`, bans, prio                                                                                                                                                                           |
+| `scrim_staff`                 | Scrim Staff        | `/compute-scrim`, `/close-scrim`                                                                                                                                                                      |
+| `manage_signups`              | Scrim Staff, Mods  | `/get-signups`, MMR, subbing / dropping / renaming another team, signing up with a missing Overstat link (only when that requirement is on)                                                           |
+| `manage_player_links`         | All staff          | Overstat links for other players, `/get-user`                                                                                                                                                         |
+| `league_admin`                | League Admin       | `/role-assign`                                                                                                                                                                                        |
+| `manage_permissions`          | Department heads   | `/grant-permission`, `/revoke-permission`, `/list-permissions`                                                                                                                                        |
+| `league_application_reviewer` | League Admin       | League applications: read every application, record reviews, edit forms (`LeagueApplicationService`). The `1797000000100_league_applications` migration gives it to every role holding `league_admin` |
+| `manage_seasons`              | Head of League     | Create and edit league seasons (`LeagueSeasonService`). Migration `1797000000200_manage_seasons` gives it to Head of League and the all-permissions roles on both servers                             |
+
+**Chief Executive Officer, Head of Tech and Head of Operations hold every permission**, on both servers. A migration that adds a permission also grants it to those six roles, so they can always grant and revoke it.
 
 `lobby_host` and `moderator` stay in the enum but nothing checks them yet. Roles hold them only so they can grant them: Head of Moderation holds `moderator`, Head Of Scrims and Head of League hold `lobby_host`, and Chief Executive Officer, Head of Tech and Head of Operations hold both.
 
@@ -82,19 +85,21 @@ authService.revokePermission(actor, [discordRoleId], "lobby_host");
 
 **Admin actions check inside core (core 0.6.0).** Every admin-only service method takes the `Actor` as its first argument and calls `requirePermission(actor, <permission>)` before touching any data, so neither the bot nor the Worker can skip the check. Today that is:
 
-| Service           | Methods                                                  | Permission                                            |
-| ----------------- | -------------------------------------------------------- | ----------------------------------------------------- |
-| `SignupService`   | `banPlayers`, `removeSignupsWithBannedPlayers`           | `scrim_admin`                                         |
-| `BanService`      | `addBans`, `expungeBans`, `findSignupsWithBannedPlayers` | `scrim_admin`                                         |
-| `PrioService`     | `addPrio`, `setPlayerPrio`, `expungePlayerPrio`          | `scrim_admin`                                         |
-| `ScrimService`    | `createScrim`                                            | `scrim_admin`                                         |
-| `ScrimService`    | `computeScrim`, `closeScrim`                             | `scrim_staff`                                         |
-| `MmrService`      | `getMmrMap`                                              | `manage_signups`                                      |
-| `OverstatService` | `getPlayerFromOverstatLink`                              | `manage_player_links`                                 |
-| `AuthService`     | `grantPermission`, `revokePermission`                    | `manage_permissions` and the permission being changed |
-| `AuthService`     | `listRolePermissions`                                    | `manage_permissions`                                  |
+| Service               | Methods                                                  | Permission                                            |
+| --------------------- | -------------------------------------------------------- | ----------------------------------------------------- |
+| `SignupService`       | `banPlayers`, `removeSignupsWithBannedPlayers`           | `scrim_admin`                                         |
+| `BanService`          | `addBans`, `expungeBans`, `findSignupsWithBannedPlayers` | `scrim_admin`                                         |
+| `PrioService`         | `addPrio`, `setPlayerPrio`, `expungePlayerPrio`          | `scrim_admin`                                         |
+| `ScrimService`        | `createScrim`                                            | `scrim_admin`                                         |
+| `ScrimService`        | `computeScrim`, `closeScrim`                             | `scrim_staff`                                         |
+| `MmrService`          | `getMmrMap`                                              | `manage_signups`                                      |
+| `OverstatService`     | `getPlayerFromOverstatLink`                              | `manage_player_links`                                 |
+| `AuthService`         | `grantPermission`, `revokePermission`                    | `manage_permissions` and the permission being changed |
+| `AuthService`         | `listRolePermissions`                                    | `manage_permissions`                                  |
+| `LeagueSeasonService` | `getSeasons`                                             | `league_admin` or `manage_seasons`                    |
+| `LeagueSeasonService` | `createSeason`, `updateSeason`                           | `manage_seasons`                                      |
 
-A new admin method follows the same rule, with the permission for that kind of work (see Permission groups). Methods that members also call (`addTeam`, roster changes, `getPlayerOverstat`, league signups) are not on this list. **Signups are public:** `getSignups` (teams, rosters, order, and each team's prio amount and reasons) takes no actor, and players' `elo` is already public through Hasura's `public` role. **MMR is private:** `getMmrMap` requires `manage_signups`, so MMR seeding (`seedLobbiesByMmr`) only works on data staff fetched. Of the member-callable methods, the ones that need a self-or-staff rule check it inside the method with `can()`: `RosterService` lets a team's own players change it and needs `manage_signups` for anyone else; `SignupService.addTeam` lets `manage_signups` holders sign up players missing an Overstat link when that requirement is on; `OverstatService.linkOverstat` / `getOverstatLink` let a member act on themselves and require `manage_player_links` for anyone else. The only other way to set an overstat is `resolvePlayerOverstatLinks`, which `LeagueService` runs on every signup, sub and roster change: whoever names a player can set their first link, but never change one already stored. `addPlayerOverstatLink`, which overwrites, is private. Pure helpers that read no data, like `seedLobbiesByMmr`, take no actor. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. The bot's `AdminCommand` checks the same permission the command's core method requires.
+A new admin method follows the same rule, with the permission for that kind of work (see Permission groups). Methods that members also call (`addTeam`, roster changes, `getPlayerOverstat`, league signups) are not on this list. **Signups are public:** `getSignups` (teams, rosters, order, and each team's prio amount and reasons) takes no actor, and players' `elo` is already public through Hasura's `public` role. **MMR is private:** `getMmrMap` requires `manage_signups`, so MMR seeding (`seedLobbiesByMmr`) only works on data staff fetched. Of the member-callable methods, the ones that need a self-or-staff rule check it inside the method with `can()`: `RosterService` lets a team's own players change it and needs `manage_signups` for anyone else; `SignupService.addTeam` lets `manage_signups` holders sign up players missing an Overstat link when that requirement is on; `OverstatService.linkOverstat` / `getOverstatLink` let a member act on themselves and require `manage_player_links` for anyone else. The only other way to set an overstat is `resolvePlayerOverstatLinks`, which `LeagueService` runs on every signup, sub and roster change: whoever names a player can set their first link, but never change one already stored. `addPlayerOverstatLink`, which overwrites, is private. Pure helpers that read no data, like `seedLobbiesByMmr`, take no actor. Callers can still call `can()` first to show a friendly message; core's check is the one that counts. The bot's `AdminCommand` checks the same permission the command's core method requires. `LeagueSeasonService` is only called from the website's league admin page: any `league_admin` sees the seasons, but creating or editing one needs `manage_seasons` (Head of League), because that changes which season and which spreadsheets the bot and website use.
 
 As built (core 0.4.0):
 

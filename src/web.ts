@@ -34,6 +34,7 @@ export * from "./services/auth";
 export * from "./services/ban";
 export * from "./services/league";
 export * from "./services/league-application";
+export * from "./services/league-season";
 export * from "./services/overstat";
 export * from "./services/prio";
 export * from "./services/rosters";
