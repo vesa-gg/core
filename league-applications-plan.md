@@ -70,7 +70,7 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 
 | Route | Core call |
 |---|---|
-| `GET /api/league-application/form` | `getActiveSeasonForm` (404 when none) |
+| `GET /api/league-signup` | `getOpenSignup`: `{ open: false }` when no season is open, else the season's form or null. A season without a form takes plain signups (Team & Roster only) |
 | `POST /api/league-signup` | `prepareSignupApplication`, then `LeagueService.signup` through `MirrorLeagueRepository` (Nhost primary, Sheets shadow, the reverse of the bot). Structured JSON with `application: { formId, answers }`, not a prebuilt row. A stale `formId` gets 409; ELO is read from Nhost |
 | `GET /api/league-application/mine` | `listOwnApplications` |
 | `PUT /api/league-application/teams/:teamId` | `editTeamApplication` |
