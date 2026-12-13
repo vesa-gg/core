@@ -133,6 +133,47 @@ describe("findQuestionProblems", () => {
     );
   });
 
+  it("reports missing or wrongly typed fields instead of throwing", () => {
+    const loose = (change: Record<string, unknown>) =>
+      findQuestionProblems(
+        withQuestion(change as Partial<ApplicationQuestionInput>, 0),
+      );
+    expect(loose({ key: undefined })).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("key must start with a lowercase letter"),
+      ]),
+    );
+    expect(loose({ key: null })).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("key must start with a lowercase letter"),
+      ]),
+    );
+    expect(loose({ required: undefined })).toEqual([
+      expect.stringContaining("required must be true or false"),
+    ]);
+    expect(loose({ label: 5 })).toEqual([
+      expect.stringContaining("label is empty"),
+    ]);
+    expect(loose({ help: 5 })).toEqual([
+      expect.stringContaining("help must be text"),
+    ]);
+    expect(loose({ options: [{ value: 1, label: "One" }, null] })).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("every option needs a value and a label"),
+      ]),
+    );
+    expect(
+      findQuestionProblems([null] as unknown as ApplicationQuestionInput[]),
+    ).toEqual(["Question 1: must be an object"]);
+    expect(
+      findQuestionProblems(
+        withQuestion({
+          showIf: { questionKey: "goals" },
+        } as unknown as Partial<ApplicationQuestionInput>),
+      ),
+    ).toEqual([expect.stringContaining("condition needs a question key")]);
+  });
+
   it("checks text lengths and choice options", () => {
     expect(findQuestionProblems(withQuestion({ maxLength: null }, 4))).toEqual([
       expect.stringContaining("max length"),

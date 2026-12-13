@@ -93,13 +93,32 @@ describe("LeagueApplicationRepository", () => {
     expect(query).toContain("max_length: 1000, options: null");
   });
 
-  it("only replaces questions of an unlocked form", async () => {
-    customQuerySpy.mockResolvedValue({});
-    await repo.replaceFormQuestions("form-uuid", "S16", questionInputs);
+  it("only replaces questions of an unlocked form nobody changed since", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_application_forms: {
+        returning: [{ updated_at: "2026-11-02T00:00:00+00:00" }],
+      },
+    });
+    const updatedAt = await repo.replaceFormQuestions(
+      "form-uuid",
+      "S16",
+      questionInputs,
+      "2026-11-01T00:00:00.5+00:00",
+    );
 
     const query = lastQuery();
-    expect(query).toContain("form: { locked_at: { _is_null: true } }");
+    const unchanged =
+      'id: { _eq: "form-uuid" }, locked_at: { _is_null: true }, updated_at: { _eq: "2026-11-01T00:00:00.5+00:00" }';
+    // The delete is the guard: it runs first, and only on the unchanged form.
+    expect(query.indexOf("delete_league_application_questions")).toBeLessThan(
+      query.indexOf("insert_league_application_questions"),
+    );
+    expect(query).toContain(`delete_league_application_questions(
+          where: { form: { ${unchanged} } }`);
+    expect(query).toContain(`where: { ${unchanged} }`);
+    expect(query).toContain('_set: { name: "S16", updated_at: "now" }');
     expect(query).toContain('form_id: "form-uuid"');
+    expect(updatedAt).toBe("2026-11-02T00:00:00+00:00");
   });
 
   it("only updates answers of a pending application nobody changed since", async () => {

@@ -13,6 +13,8 @@ import {
 /** An application plus what the edit rules need to know about its team and season. */
 export interface StoredLeagueApplication extends LeagueApplicationReviewView {
   seasonId: string;
+  /** league_teams.status: "pending", or "dropped" when the team left. */
+  teamStatus: string;
   /** Discord IDs of the team's three players. */
   playerDiscordIds: string[];
 }
@@ -45,6 +47,7 @@ interface ApplicationRow {
   reviewed_at: string | null;
   league_team: {
     team_name: string;
+    status: string;
     season_id: string;
     league_season: { signup_end_date: string };
     league_team_players: { player: { discord_id: string } }[];
@@ -60,6 +63,7 @@ const APPLICATION_FIELDS = `
   review_status vesa_affinity_score review_notes reviewed_by_player_id reviewed_at
   league_team {
     team_name
+    status
     season_id
     league_season { signup_end_date }
     league_team_players { player { discord_id } }
@@ -82,6 +86,7 @@ export class LeagueApplicationRepository {
           id
           name
           locked_at
+          updated_at
           questions(order_by: { position: asc }) { ${QUESTION_FIELDS} }
         }
       }
@@ -90,6 +95,7 @@ export class LeagueApplicationRepository {
         id: string;
         name: string;
         locked_at: string | null;
+        updated_at: string;
         questions: QuestionRow[];
       } | null;
     };
@@ -101,6 +107,7 @@ export class LeagueApplicationRepository {
       id: form.id,
       name: form.name,
       lockedAt: form.locked_at,
+      updatedAt: form.updated_at,
       questions: form.questions.map(toQuestion),
     };
   }
@@ -132,36 +139,55 @@ export class LeagueApplicationRepository {
    * delete only matches questions of an unlocked form; callers check the lock
    * first (LeagueApplicationService) so a locked form isn't half-edited.
    */
+  /**
+   * Replaces a form's name and questions in one transaction, if the form is
+   * still unlocked and unchanged since `loadedUpdatedAt` (its updated_at as
+   * read, passed back exactly). Returns the new updated_at, or null when it
+   * wasn't changed.
+   *
+   * GraphQL can't stop a mutation halfway, so the guard is the delete: it
+   * only removes the old questions when the form is unlocked and unchanged.
+   * Otherwise the old questions stay, the insert collides with them on
+   * (form_id, position), and Postgres rolls the whole request back. Forms
+   * always have at least one question (checkForm), so that collision is
+   * certain.
+   */
   async replaceFormQuestions(
     formId: string,
     name: string,
     questions: ApplicationQuestionInput[],
-  ): Promise<void> {
+    loadedUpdatedAt: string,
+  ): Promise<string | null> {
     const rows = questions.map((question, position) => ({
       ...toQuestionRow(question, position),
       form_id: formId,
     }));
-    await this.db.customQuery(`
+    const unchanged = `id: { _eq: ${gqlLiteral(formId)} }, locked_at: { _is_null: true }, updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }`;
+    const result = (await this.db.customQuery(`
       mutation ReplaceLeagueApplicationQuestions {
-        update_league_application_forms(
-          where: { id: { _eq: ${gqlLiteral(formId)} }, locked_at: { _is_null: true } }
-          _set: { name: ${gqlLiteral(name)} }
+        delete_league_application_questions(
+          where: { form: { ${unchanged} } }
         ) {
           affected_rows
         }
-        delete_league_application_questions(
-          where: {
-            form_id: { _eq: ${gqlLiteral(formId)} }
-            form: { locked_at: { _is_null: true } }
-          }
+        update_league_application_forms(
+          where: { ${unchanged} }
+          _set: { name: ${gqlLiteral(name)}, updated_at: "now" }
         ) {
-          affected_rows
+          returning {
+            updated_at
+          }
         }
         insert_league_application_questions(objects: ${gqlLiteral(rows)}) {
           affected_rows
         }
       }
-    `);
+    `)) as unknown as {
+      update_league_application_forms: { returning: { updated_at: string }[] };
+    };
+    return (
+      result.update_league_application_forms.returning[0]?.updated_at ?? null
+    );
   }
 
   /** Returns the season as changed, or null when no season has that id. */
@@ -387,6 +413,7 @@ function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
     seasonId: row.league_team.season_id,
     signupEndDate: row.league_team.league_season.signup_end_date,
     teamName: row.league_team.team_name,
+    teamStatus: row.league_team.status,
     playerDiscordIds: row.league_team.league_team_players.map(
       (p) => p.player.discord_id,
     ),

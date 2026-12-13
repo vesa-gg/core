@@ -54,6 +54,7 @@ describe("LeagueApplicationService", () => {
       seasonId: "season-uuid",
       signupEndDate: "2026-12-20T00:00:00Z",
       teamName: "Night Owls",
+      teamStatus: "pending",
       playerDiscordIds: ["d1", "d2", "d3"],
       ...overrides,
     };
@@ -296,6 +297,24 @@ describe("LeagueApplicationService", () => {
       });
     });
 
+    it("refuses to review a team that dropped out", async () => {
+      canSpy.mockResolvedValue(true);
+      jest
+        .spyOn(repo, "getApplication")
+        .mockResolvedValue(stored({ teamStatus: "dropped" }));
+      const setReviewSpy = jest.spyOn(repo, "setReview");
+
+      await expect(
+        service.reviewApplication(
+          reviewer,
+          "team-uuid",
+          { reviewStatus: "accepted", vesaAffinityScore: 9, reviewNotes: null },
+          loaded,
+        ),
+      ).rejects.toThrow("dropped out");
+      expect(setReviewSpy).not.toHaveBeenCalled();
+    });
+
     it("refuses a review of answers the reviewer didn't load", async () => {
       canSpy.mockResolvedValue(true);
       const setReviewSpy = jest.spyOn(repo, "setReview");
@@ -409,9 +428,70 @@ describe("LeagueApplicationService", () => {
       const replaceSpy = jest.spyOn(repo, "replaceFormQuestions");
 
       await expect(
-        service.updateForm(reviewer, "form-uuid", "S16", questionInputs),
+        service.updateForm(
+          reviewer,
+          "form-uuid",
+          "S16",
+          questionInputs,
+          "2026-11-01T00:00:00Z",
+        ),
       ).rejects.toThrow("Copy it and edit the copy");
       expect(replaceSpy).not.toHaveBeenCalled();
+    });
+
+    it("saves a form edit made on the latest copy", async () => {
+      const replaceSpy = jest
+        .spyOn(repo, "replaceFormQuestions")
+        .mockResolvedValue("2026-11-02T00:00:00Z");
+
+      expect(
+        await service.updateForm(
+          reviewer,
+          "form-uuid",
+          " S16 ",
+          questionInputs,
+          "2026-11-01T00:00:00Z",
+        ),
+      ).toBe("2026-11-02T00:00:00Z");
+      expect(replaceSpy).toHaveBeenCalledWith(
+        "form-uuid",
+        "S16",
+        expect.any(Array),
+        "2026-11-01T00:00:00Z",
+      );
+    });
+
+    it("refuses a form edit made on an older copy", async () => {
+      const replaceSpy = jest.spyOn(repo, "replaceFormQuestions");
+      await expect(
+        service.updateForm(
+          reviewer,
+          "form-uuid",
+          "S16",
+          questionInputs,
+          "2026-10-01T00:00:00Z",
+        ),
+      ).rejects.toThrow("Another reviewer changed this form");
+      expect(replaceSpy).not.toHaveBeenCalled();
+
+      // Another save lands between the check and the write: the repository's
+      // request fails, and reading the form again shows why.
+      replaceSpy.mockRejectedValueOnce(new Error("Uniqueness violation"));
+      jest
+        .spyOn(repo, "getForm")
+        .mockResolvedValueOnce(applicationForm())
+        .mockResolvedValueOnce(
+          applicationForm({ updatedAt: "2026-11-03T00:00:00Z" }),
+        );
+      await expect(
+        service.updateForm(
+          reviewer,
+          "form-uuid",
+          "S16",
+          questionInputs,
+          "2026-11-01T00:00:00Z",
+        ),
+      ).rejects.toThrow("Another reviewer changed this form");
     });
 
     it("copies a locked form into a new one", async () => {

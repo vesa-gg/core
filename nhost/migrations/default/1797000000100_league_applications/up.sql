@@ -18,6 +18,8 @@ CREATE TABLE public.league_application_forms (
     created_by_player_id uuid REFERENCES public.players (id)
         ON UPDATE CASCADE ON DELETE SET NULL,
     created_at timestamptz DEFAULT now() NOT NULL,
+    -- Bumped by every edit, so an editor working from an older copy is refused.
+    updated_at timestamptz DEFAULT now() NOT NULL,
     locked_at timestamptz
 );
 

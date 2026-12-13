@@ -55,6 +55,8 @@ export interface LeagueApplicationForm {
   name: string;
   /** Set when the first team submits; a locked form is never edited. */
   lockedAt: string | null;
+  /** Changes on every edit; pass it back to updateForm as loaded. */
+  updatedAt: string;
   /** In position order. */
   questions: ApplicationQuestion[];
 }
@@ -129,25 +131,43 @@ export function isQuestionVisible(
 export function normalizeQuestions(
   questions: ApplicationQuestionInput[],
 ): ApplicationQuestionInput[] {
-  return questions.map((question) => ({
-    ...question,
-    label: question.label?.trim() ?? "",
-    ...(question.help != null && { help: question.help.trim() || null }),
-    ...(question.options && {
-      options: question.options.map((option) => ({
-        value: option.value?.trim() ?? "",
-        label: option.label?.trim() ?? "",
-      })),
-    }),
-    ...(question.showIf && {
-      showIf: {
-        questionKey: question.showIf.questionKey?.trim() ?? "",
-        anyOf: (question.showIf.anyOf ?? []).map((value) =>
-          typeof value === "string" ? value.trim() : value,
+  // Only strings are trimmed; anything else is left for findQuestionProblems
+  // to report.
+  const trim = <T>(value: T): T =>
+    (typeof value === "string" ? value.trim() : value) as T;
+  return questions.map((question) => {
+    if (!isObject(question)) {
+      return question;
+    }
+    const { options, showIf } = question;
+    return {
+      ...question,
+      label: trim(question.label),
+      ...(typeof question.help === "string" && {
+        help: question.help.trim() || null,
+      }),
+      ...(Array.isArray(options) && {
+        options: options.map((option) =>
+          isObject(option)
+            ? {
+                ...option,
+                value: trim(option.value),
+                label: trim(option.label),
+              }
+            : option,
         ),
-      },
-    }),
-  }));
+      }),
+      ...(isObject(showIf) && {
+        showIf: {
+          ...showIf,
+          questionKey: trim(showIf.questionKey),
+          anyOf: Array.isArray(showIf.anyOf)
+            ? showIf.anyOf.map(trim)
+            : showIf.anyOf,
+        },
+      }),
+    };
+  });
 }
 
 /**
@@ -161,16 +181,29 @@ export function findQuestionProblems(
   const seen = new Map<string, ApplicationQuestionInput>();
 
   questions.forEach((question, index) => {
-    const name = `Question ${index + 1} (${question.key || "no key"})`;
-    if (!KEY_PATTERN.test(question.key)) {
+    if (!isObject(question)) {
+      problems.push(`Question ${index + 1}: must be an object`);
+      return;
+    }
+    // Input may come from an editor or JSON, so check types, not just values.
+    const validKey =
+      typeof question.key === "string" && KEY_PATTERN.test(question.key);
+    const name = `Question ${index + 1} (${validKey ? question.key : "no key"})`;
+    if (!validKey) {
       problems.push(
         `${name}: key must start with a lowercase letter and use only letters, digits and _`,
       );
     } else if (seen.has(question.key)) {
       problems.push(`${name}: key is used twice`);
     }
-    if (!question.label?.trim()) {
+    if (typeof question.label !== "string" || !question.label.trim()) {
       problems.push(`${name}: label is empty`);
+    }
+    if (question.help != null && typeof question.help !== "string") {
+      problems.push(`${name}: help must be text`);
+    }
+    if (typeof question.required !== "boolean") {
+      problems.push(`${name}: required must be true or false`);
     }
     if (question.section !== "team" && question.section !== "rules") {
       problems.push(`${name}: unknown section`);
@@ -184,34 +217,57 @@ export function findQuestionProblems(
         );
       }
     } else if (question.type === "choice" || question.type === "multi") {
-      const options = question.options ?? [];
-      const values = options.map((option) => option.value);
+      const options = Array.isArray(question.options) ? question.options : [];
+      const values = options.map((option) => option?.value);
       if (options.length < 2) {
         problems.push(`${name}: needs at least two options`);
       }
       if (new Set(values).size !== values.length) {
         problems.push(`${name}: two options share a value`);
       }
-      if (options.some((o) => !o.value?.trim() || !o.label?.trim())) {
+      if (
+        options.some(
+          (o) =>
+            !isObject(o) ||
+            typeof o.value !== "string" ||
+            typeof o.label !== "string" ||
+            !o.value.trim() ||
+            !o.label.trim(),
+        )
+      ) {
         problems.push(`${name}: every option needs a value and a label`);
       }
     } else {
       problems.push(`${name}: unknown type`);
     }
 
-    if (question.showIf) {
-      const parent = seen.get(question.showIf.questionKey);
-      if (!parent) {
+    if (question.showIf != null) {
+      const condition = question.showIf;
+      const parent =
+        isObject(condition) && typeof condition.questionKey === "string"
+          ? seen.get(condition.questionKey)
+          : undefined;
+      if (
+        !isObject(condition) ||
+        !Array.isArray(condition.anyOf) ||
+        condition.anyOf.some((value) => typeof value !== "string")
+      ) {
         problems.push(
-          `${name}: shows only after "${question.showIf.questionKey}", which must be an earlier question`,
+          `${name}: condition needs a question key and a list of option values`,
+        );
+      } else if (!parent) {
+        problems.push(
+          `${name}: shows only after "${condition.questionKey}", which must be an earlier question`,
         );
       } else if (parent.type === "text") {
         problems.push(`${name}: can only depend on a choice question`);
       } else {
-        const values = (parent.options ?? []).map((option) => option.value);
+        const values = (Array.isArray(parent.options) ? parent.options : [])
+          .filter(isObject)
+          .map((option) => option.value);
         if (
-          question.showIf.anyOf.length === 0 ||
-          question.showIf.anyOf.some((value) => !values.includes(value))
+          condition.anyOf.length === 0 ||
+          condition.anyOf.some((value) => !values.includes(value))
         ) {
           problems.push(
             `${name}: condition must name options of "${parent.key}"`,
@@ -220,12 +276,16 @@ export function findQuestionProblems(
       }
     }
 
-    if (KEY_PATTERN.test(question.key) && !seen.has(question.key)) {
+    if (validKey && !seen.has(question.key)) {
       seen.set(question.key, question);
     }
   });
 
   return problems;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**

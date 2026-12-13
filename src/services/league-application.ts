@@ -52,6 +52,10 @@ export interface OpenLeagueSignup {
 
 const STALE_EDIT =
   "Someone on your team changed this application since you opened it. Reload to see their changes, then edit again.";
+const STALE_FORM =
+  "Another reviewer changed this form since you opened it. Reload to see their changes, then edit again.";
+const LOCKED_FORM =
+  "Teams have already applied with this form, so it can't be changed. Copy it and edit the copy.";
 const STALE_REVIEW =
   "This application changed since you opened it (the team edited it, or another reviewer saved). Reload and review it again.";
 
@@ -229,6 +233,11 @@ export class LeagueApplicationService {
     if (!application) {
       throw new LeagueApplicationStateError("No application for this team");
     }
+    if (application.teamStatus === "dropped") {
+      throw new LeagueApplicationStateError(
+        "This team has dropped out, so its application can't be reviewed",
+      );
+    }
     if (
       application.updatedAt !== loaded.updatedAt ||
       application.reviewedAt !== loaded.reviewedAt
@@ -284,20 +293,50 @@ export class LeagueApplicationService {
     return this.createForm(actor, name, form.questions);
   }
 
+  /**
+   * Replaces an unlocked form's name and questions. `loadedUpdatedAt` is the
+   * form's updatedAt as the editor loaded it, passed back unchanged: if
+   * another reviewer saved since, the edit is refused instead of overwriting
+   * theirs. Returns the form's new updatedAt.
+   */
   async updateForm(
     actor: PermissionSubject,
     formId: string,
     name: string,
     questions: ApplicationQuestionInput[],
-  ): Promise<void> {
+    loadedUpdatedAt: string,
+  ): Promise<string> {
     const form = await this.getForm(actor, formId);
     if (form.lockedAt) {
-      throw new LeagueApplicationStateError(
-        "Teams have already applied with this form, so it can't be changed. Copy it and edit the copy.",
-      );
+      throw new LeagueApplicationStateError(LOCKED_FORM);
+    }
+    if (form.updatedAt !== loadedUpdatedAt) {
+      throw new LeagueApplicationStateError(STALE_FORM);
     }
     const checked = checkForm(name, questions);
-    await this.repository.replaceFormQuestions(formId, name.trim(), checked);
+    let updatedAt: string | null;
+    try {
+      updatedAt = await this.repository.replaceFormQuestions(
+        formId,
+        name.trim(),
+        checked,
+        loadedUpdatedAt,
+      );
+    } catch (err) {
+      // The repository makes a stale or locked save fail rather than half
+      // apply; tell that apart from other failures by reading the form again.
+      const now = await this.repository.getForm(formId);
+      if (now && (now.lockedAt || now.updatedAt !== loadedUpdatedAt)) {
+        throw new LeagueApplicationStateError(
+          now.lockedAt ? LOCKED_FORM : STALE_FORM,
+        );
+      }
+      throw err;
+    }
+    if (!updatedAt) {
+      throw new LeagueApplicationStateError(STALE_FORM);
+    }
+    return updatedAt;
   }
 
   /** Sets (or, with null, clears) a season's form. Returns the season as changed. */
@@ -369,9 +408,14 @@ function checkForm(
   name: string,
   rawQuestions: ApplicationQuestionInput[],
 ): ApplicationQuestionInput[] {
+  if (!Array.isArray(rawQuestions)) {
+    throw new LeagueApplicationValidationError([
+      "The form's questions must be a list",
+    ]);
+  }
   const questions = normalizeQuestions(rawQuestions);
   const problems = findQuestionProblems(questions);
-  if (!name?.trim()) {
+  if (typeof name !== "string" || !name.trim()) {
     problems.unshift("The form needs a name");
   }
   if (questions.length === 0) {
