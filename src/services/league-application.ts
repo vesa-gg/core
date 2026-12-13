@@ -37,16 +37,6 @@ export class LeagueApplicationStateError extends Error {
 
 const MAX_NOTES_LENGTH = 5000;
 
-/**
- * League application rules:
- * - Anyone can read the active season's form.
- * - A team's three players can read their application and its review status
- *   (not the score or notes), and edit it until the season's signup_end_date
- *   while it is still pending.
- * - league_application_reviewer can edit forms, read every application and
- *   record a review.
- * - A form locks at its first submission; to change questions, copy it.
- */
 /** One of a player's own applications, with the form it answered. */
 export interface OwnLeagueApplication {
   application: LeagueApplicationView;
@@ -65,6 +55,16 @@ const STALE_EDIT =
 const STALE_REVIEW =
   "This application changed since you opened it (the team edited it, or another reviewer saved). Reload and review it again.";
 
+/**
+ * League application rules:
+ * - Anyone can read the active season's form.
+ * - A team's three players can read their application and its review status
+ *   (not the score or notes), and edit it until the season's signup_end_date
+ *   while it is still pending.
+ * - league_application_reviewer can edit forms, read every application and
+ *   record a review.
+ * - A form locks at its first submission; to change questions, copy it.
+ */
 export class LeagueApplicationService {
   private repository: LeagueApplicationRepository;
 

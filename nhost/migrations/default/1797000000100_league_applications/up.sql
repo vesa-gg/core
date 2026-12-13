@@ -80,6 +80,10 @@ CREATE INDEX league_team_applications_form_id_idx
 -- New per-player signup field: the team the player was on last VESA season.
 ALTER TABLE public.league_team_players ADD COLUMN prev_season_team_name text;
 
+-- ELO at signup is copied from players.elo, which is numeric (ELO can have
+-- decimals); as integer, a decimal ELO failed the whole signup.
+ALTER TABLE public.league_team_players ALTER COLUMN elo TYPE numeric;
+
 -- Reviewers: every Discord role that runs the league. Gives
 -- league_application_reviewer to each role holding league_admin (League
 -- Admin, Head of League, and CEO, Head of Tech and Head of Operations), in
