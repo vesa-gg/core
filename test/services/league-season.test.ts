@@ -1,4 +1,5 @@
 import { DB, LeagueSeasonInsert, LeagueSeasonRecord } from "../../src/db/db";
+import { LeagueApplicationRepository } from "../../src/repositories/league-application.repository";
 import { SheetsClient } from "../../src/google/sheets-client";
 import { AuthService, UnauthorizedError } from "../../src/services/auth";
 import { Actor } from "../../src/types/discord-ref";
@@ -59,6 +60,7 @@ const S15: LeagueSeasonRecord = {
     tabName: "DIV 1",
     rangeStart: "A2",
   },
+  applicationFormId: null,
 };
 
 const S14: LeagueSeasonRecord = {
@@ -76,6 +78,7 @@ const S14: LeagueSeasonRecord = {
     spreadsheetId: "s14b",
   },
   rosterSheet: { ...S15.rosterSheet, id: "s14-roster", spreadsheetId: "s14c" },
+  applicationFormId: null,
 };
 
 const S16: CreateSeasonInput = {
@@ -162,6 +165,7 @@ describe("LeagueSeasonService", () => {
     insertLeagueSeason: jest.Mock;
     updateLeagueSeason: jest.Mock;
   };
+  let forms: { getForm: jest.Mock };
   let service: LeagueSeasonService;
 
   beforeEach(() => {
@@ -178,7 +182,17 @@ describe("LeagueSeasonService", () => {
       insertLeagueSeason: jest.fn().mockResolvedValue("s16"),
       updateLeagueSeason: jest.fn().mockResolvedValue(undefined),
     };
-    service = new LeagueSeasonService(db as unknown as DB, authService, sheets);
+    forms = {
+      getForm: jest.fn(async (id: string) =>
+        id === "form-1" ? { id, name: "S16 application" } : null,
+      ),
+    };
+    service = new LeagueSeasonService(
+      db as unknown as DB,
+      authService,
+      sheets,
+      forms as unknown as LeagueApplicationRepository,
+    );
   });
 
   describe("createSeason", () => {
@@ -188,6 +202,7 @@ describe("LeagueSeasonService", () => {
       const insert: LeagueSeasonInsert = db.insertLeagueSeason.mock.calls[0][0];
       expect(insert).toEqual({
         name: "S16",
+        applicationFormId: null,
         signupStartDate: S16.signupStartDate,
         signupPrioEndDate: S16.signupPrioEndDate,
         signupEndDate: S16.signupEndDate,
@@ -231,7 +246,29 @@ describe("LeagueSeasonService", () => {
           subLog: SUBLOG_ID,
           rosters: ROSTERS_ID,
         },
+        applicationFormId: null,
       });
+    });
+
+    it("sets the application form when given one", async () => {
+      const result = await service.createSeason(HEAD_OF_LEAGUE, {
+        ...S16,
+        applicationFormId: "form-1",
+      });
+      expect(db.insertLeagueSeason.mock.calls[0][0].applicationFormId).toBe(
+        "form-1",
+      );
+      expect(result.applicationFormId).toBe("form-1");
+    });
+
+    it("rejects an application form that doesn't exist", async () => {
+      await expect(
+        service.createSeason(HEAD_OF_LEAGUE, {
+          ...S16,
+          applicationFormId: "missing",
+        }),
+      ).rejects.toThrow("That application form doesn't exist.");
+      expect(db.insertLeagueSeason).not.toHaveBeenCalled();
     });
 
     it("rejects a duplicate season name", async () => {
@@ -374,20 +411,31 @@ describe("LeagueSeasonService", () => {
 
     it("updates only the given dates after validating the merged result", async () => {
       const newClose = new Date("2026-08-09T04:00:00Z");
-      const updated = await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
-        dates: { signupEndDate: newClose },
-      });
+      const { season, changed } = await service.updateSeason(
+        HEAD_OF_LEAGUE,
+        "S15",
+        {
+          dates: {
+            signupEndDate: newClose,
+            // Same as now: not written, not reported.
+            startDate: new Date(S15.startDate),
+          },
+        },
+      );
       expect(db.updateLeagueSeason).toHaveBeenCalledWith("s15", {
         dates: { signupEndDate: newClose },
       });
-      expect(updated.signupEndDate).toBe(newClose.toISOString());
+      expect(season.signupEndDate).toBe(newClose.toISOString());
+      expect(changed).toEqual(["signupEndDate"]);
       expect(sheets.getSheetTitles).not.toHaveBeenCalled();
     });
 
     it("renames the season and its sheet rows", async () => {
-      const updated = await service.updateSeason(HEAD_OF_LEAGUE, "s15", {
-        name: " S15 Split 2 ",
-      });
+      const { season, changed } = await service.updateSeason(
+        HEAD_OF_LEAGUE,
+        "s15",
+        { name: " S15 Split 2 " },
+      );
       expect(db.updateLeagueSeason).toHaveBeenCalledWith("s15", {
         name: "S15 Split 2",
         sheets: [
@@ -413,13 +461,17 @@ describe("LeagueSeasonService", () => {
           },
         ],
       });
-      expect(updated.name).toBe("S15 Split 2");
+      expect(season.name).toBe("S15 Split 2");
+      expect(changed).toEqual(["name"]);
     });
 
     it("repoints both sheets in the Sub Input Log after checking the new one", async () => {
-      const updated = await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
-        spreadsheets: { subLog: sheetUrl(SUBLOG_ID) },
-      });
+      const { season: updated, changed } = await service.updateSeason(
+        HEAD_OF_LEAGUE,
+        "S15",
+        { spreadsheets: { subLog: sheetUrl(SUBLOG_ID) } },
+      );
+      expect(changed).toEqual(["subLog"]);
       expect(sheets.getSheetTitles.mock.calls).toEqual([[SUBLOG_ID]]);
       expect(db.updateLeagueSeason).toHaveBeenCalledWith("s15", {
         sheets: [
@@ -439,10 +491,19 @@ describe("LeagueSeasonService", () => {
       expect(updated.signupSheet).toEqual(S15.signupSheet);
     });
 
-    it("treats a link to the current spreadsheet as no change", async () => {
-      await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
-        spreadsheets: { rosters: sheetUrl(S15_ROSTERS_ID) },
-      });
+    it("treats values equal to the current ones as no change", async () => {
+      const { season, changed } = await service.updateSeason(
+        HEAD_OF_LEAGUE,
+        "S15",
+        {
+          name: "S15",
+          dates: { signupStartDate: new Date(S15.signupStartDate) },
+          spreadsheets: { rosters: sheetUrl(S15_ROSTERS_ID) },
+          applicationFormId: null,
+        },
+      );
+      expect(changed).toEqual([]);
+      expect(season).toEqual(S15);
       expect(sheets.getSheetTitles).not.toHaveBeenCalled();
       expect(db.updateLeagueSeason).not.toHaveBeenCalled();
     });
@@ -510,6 +571,54 @@ describe("LeagueSeasonService", () => {
         }),
       ).rejects.toThrow(SeasonSetupError);
       expect(db.updateLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("sets and clears the application form", async () => {
+      const set = await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+        applicationFormId: "form-1",
+      });
+      expect(set.changed).toEqual(["applicationForm"]);
+      expect(set.season.applicationFormId).toBe("form-1");
+      expect(db.updateLeagueSeason).toHaveBeenLastCalledWith("s15", {
+        applicationFormId: "form-1",
+      });
+
+      db.getLeagueSeasons.mockResolvedValue([
+        { ...S15, applicationFormId: "form-1" },
+        S14,
+      ]);
+      const cleared = await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+        applicationFormId: null,
+      });
+      expect(cleared.changed).toEqual(["applicationForm"]);
+      expect(db.updateLeagueSeason).toHaveBeenLastCalledWith("s15", {
+        applicationFormId: null,
+      });
+    });
+
+    it("rejects an application form that doesn't exist", async () => {
+      await expect(
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+          applicationFormId: "missing",
+        }),
+      ).rejects.toThrow("That application form doesn't exist.");
+      expect(db.updateLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("reports every kind of change in a fixed order", async () => {
+      const { changed } = await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+        applicationFormId: "form-1",
+        spreadsheets: { rosters: ROSTERS_ID, signups: SIGNUPS_ID },
+        dates: { startDate: new Date("2026-08-11T04:00:00Z") },
+        name: "S15b",
+      });
+      expect(changed).toEqual([
+        "name",
+        "startDate",
+        "signups",
+        "rosters",
+        "applicationForm",
+      ]);
     });
 
     it("rejects an unknown season", async () => {

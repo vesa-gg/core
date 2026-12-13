@@ -42,6 +42,8 @@ export interface LeagueSeasonDates {
 
 export interface LeagueSeasonInsert extends LeagueSeasonDates {
   name: string;
+  /** The season's league application form; null or left out for none. */
+  applicationFormId?: string | null;
   signupSheet: GoogleSheetInsert;
   subSheet: GoogleSheetInsert;
   rosterChangeSheet: GoogleSheetInsert;
@@ -64,12 +66,15 @@ export interface LeagueSeasonRecord {
   subSheet: LeagueSeasonSheet;
   rosterChangeSheet: LeagueSeasonSheet;
   rosterSheet: LeagueSeasonSheet;
+  applicationFormId: string | null;
 }
 
 /** Changes to a season; anything left out stays as it is. */
 export interface LeagueSeasonUpdate {
   name?: string;
   dates?: Partial<LeagueSeasonDates>;
+  /** A form id, or null to clear the form. */
+  applicationFormId?: string | null;
   /** google_sheets rows to repoint or rename, by row id. */
   sheets?: { id: string; name: string; spreadsheetId: string }[];
 }
@@ -552,21 +557,29 @@ export abstract class DB {
    * so a failure leaves nothing half-created. Returns the season id.
    */
   async insertLeagueSeason(season: LeagueSeasonInsert): Promise<string> {
-    const sheet = (s: GoogleSheetInsert) =>
-      `{ data: { name: ${gqlString(s.name)}, sheet_id: ${gqlString(s.spreadsheetId)}, tab_name: ${gqlString(s.tabName)}, range_start: ${gqlString(s.rangeStart)} } }`;
+    const sheet = (s: GoogleSheetInsert) => ({
+      data: {
+        name: s.name,
+        sheet_id: s.spreadsheetId,
+        tab_name: s.tabName,
+        range_start: s.rangeStart,
+      },
+    });
+    const object = gqlLiteral({
+      name: season.name,
+      signup_start_date: season.signupStartDate.toISOString(),
+      signup_prio_end_date: season.signupPrioEndDate.toISOString(),
+      signup_end_date: season.signupEndDate.toISOString(),
+      start_date: season.startDate.toISOString(),
+      application_form_id: season.applicationFormId ?? null,
+      signup_sheet: sheet(season.signupSheet),
+      sub_sheet: sheet(season.subSheet),
+      roster_change_sheet: sheet(season.rosterChangeSheet),
+      roster_sheet: sheet(season.rosterSheet),
+    });
     const query = `
       mutation {
-        insert_league_seasons_one(object: {
-          name: ${gqlString(season.name)},
-          signup_start_date: ${gqlString(season.signupStartDate)},
-          signup_prio_end_date: ${gqlString(season.signupPrioEndDate)},
-          signup_end_date: ${gqlString(season.signupEndDate)},
-          start_date: ${gqlString(season.startDate)},
-          signup_sheet: ${sheet(season.signupSheet)},
-          sub_sheet: ${sheet(season.subSheet)},
-          roster_change_sheet: ${sheet(season.rosterChangeSheet)},
-          roster_sheet: ${sheet(season.rosterSheet)}
-        }) {
+        insert_league_seasons_one(object: ${object}) {
           id
         }
       }
@@ -589,6 +602,7 @@ export abstract class DB {
           signup_prio_end_date
           signup_end_date
           start_date
+          application_form_id
           signup_sheet ${sheetFields}
           sub_sheet ${sheetFields}
           roster_change_sheet ${sheetFields}
@@ -616,6 +630,7 @@ export abstract class DB {
         signup_prio_end_date: string;
         signup_end_date: string;
         start_date: string;
+        application_form_id: string | null;
         signup_sheet: SheetRow;
         sub_sheet: SheetRow;
         roster_change_sheet: SheetRow;
@@ -633,12 +648,15 @@ export abstract class DB {
       subSheet: toConfig(row.sub_sheet),
       rosterChangeSheet: toConfig(row.roster_change_sheet),
       rosterSheet: toConfig(row.roster_sheet),
+      applicationFormId: row.application_form_id,
     }));
   }
 
   /**
    * Changes a season and its google_sheets rows in one mutation, which Hasura
-   * runs as one transaction: either every change lands or none does.
+   * runs as one transaction: if any field errors, none of the changes land.
+   * An id that matches no row isn't an error to Hasura, so that is checked
+   * afterwards (the other rows' changes have landed by then).
    */
   async updateLeagueSeason(
     seasonId: string,
@@ -650,23 +668,30 @@ export abstract class DB {
       signupEndDate: "signup_end_date",
       startDate: "start_date",
     };
-    const set: string[] = [];
+    const set: Record<string, GqlInput> = {};
     if (update.name !== undefined) {
-      set.push(`name: ${gqlString(update.name)}`);
+      set.name = update.name;
     }
     for (const [key, column] of Object.entries(columns)) {
       const value = update.dates?.[key as keyof LeagueSeasonDates];
-      if (value) set.push(`${column}: ${gqlString(value)}`);
+      if (value) set[column] = value.toISOString();
+    }
+    if (update.applicationFormId !== undefined) {
+      set.application_form_id = update.applicationFormId;
     }
     const fields: string[] = [];
-    if (set.length) {
+    if (Object.keys(set).length) {
       fields.push(
-        `season: update_league_seasons_by_pk(pk_columns: { id: ${gqlString(seasonId)} }, _set: { ${set.join(", ")} }) { id }`,
+        `season: update_league_seasons_by_pk(pk_columns: { id: ${gqlLiteral(seasonId)} }, _set: ${gqlLiteral(set)}) { id }`,
       );
     }
     (update.sheets ?? []).forEach((sheet, i) => {
+      const sheetSet = gqlLiteral({
+        name: sheet.name,
+        sheet_id: sheet.spreadsheetId,
+      });
       fields.push(
-        `sheet${i}: update_google_sheets_by_pk(pk_columns: { id: ${gqlString(sheet.id)} }, _set: { name: ${gqlString(sheet.name)}, sheet_id: ${gqlString(sheet.spreadsheetId)} }) { id }`,
+        `sheet${i}: update_google_sheets_by_pk(pk_columns: { id: ${gqlLiteral(sheet.id)} }, _set: ${sheetSet}) { id }`,
       );
     });
     if (!fields.length) return;
@@ -677,7 +702,6 @@ export abstract class DB {
       .filter(([, row]) => row === null)
       .map(([field]) => field);
     if (missing.length) {
-      // Hasura has already committed the rows it did find.
       throw new Error(
         `League season update found no row for: ${missing.join(", ")}`,
       );

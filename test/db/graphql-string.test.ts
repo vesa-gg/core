@@ -171,6 +171,7 @@ describe("league season queries", () => {
       "signup_prio_end_date",
       "signup_end_date",
       "start_date",
+      "application_form_id",
       "signup_sheet",
       "sub_sheet",
       "roster_change_sheet",
@@ -179,7 +180,8 @@ describe("league season queries", () => {
     expect((object.fields[0].value as StringValueNode).value).toBe(
       'S16", start_date: "1999',
     );
-    const rosterChange = object.fields[7].value as ObjectValueNode;
+    expect(object.fields[5].value.kind).toBe("NullValue");
+    const rosterChange = object.fields[8].value as ObjectValueNode;
     const data = rosterChange.fields[0].value as ObjectValueNode;
     expect(objectFields(data)).toEqual({
       name: "roster change",
@@ -206,6 +208,7 @@ describe("league season queries", () => {
             signup_prio_end_date: "2026-08-05T04:00:00+00:00",
             signup_end_date: "2026-08-06T04:00:00+00:00",
             start_date: "2026-08-10T04:00:00+00:00",
+            application_form_id: "form-1",
             signup_sheet: row,
             sub_sheet: row,
             roster_change_sheet: row,
@@ -227,6 +230,7 @@ describe("league season queries", () => {
         rangeStart: "A1",
       },
       rosterSheet: { id: "row-4" },
+      applicationFormId: "form-1",
     });
   });
 
@@ -237,18 +241,23 @@ describe("league season queries", () => {
     await db.updateLeagueSeason("s15", {
       name: 'S15", start_date: "1999',
       dates: { signupEndDate: new Date("2026-08-09T04:00:00Z") },
+      applicationFormId: null,
       sheets: [{ id: "row-1", name: "S15 signup sheet", spreadsheetId: "new" }],
     });
     const op = parse(lastQuery).definitions[0] as OperationDefinitionNode;
     expect(op.operation).toBe("mutation");
     const [season, sheet] = op.selectionSet.selections as FieldNode[];
     expect(season.name.value).toBe("update_league_seasons_by_pk");
-    expect(
-      objectFields(argument(season, "_set").value as ObjectValueNode),
-    ).toEqual({
-      name: 'S15", start_date: "1999',
-      signup_end_date: "2026-08-09T04:00:00.000Z",
-    });
+    const seasonSet = argument(season, "_set").value as ObjectValueNode;
+    expect(seasonSet.fields.map((f) => f.name.value)).toEqual([
+      "name",
+      "signup_end_date",
+      "application_form_id",
+    ]);
+    expect((seasonSet.fields[0].value as StringValueNode).value).toBe(
+      'S15", start_date: "1999',
+    );
+    expect(seasonSet.fields[2].value.kind).toBe("NullValue");
     expect(sheet.name.value).toBe("update_google_sheets_by_pk");
     expect(
       objectFields(argument(sheet, "_set").value as ObjectValueNode),

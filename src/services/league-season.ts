@@ -6,6 +6,7 @@ import {
   LeagueSeasonUpdate,
 } from "../db/db";
 import { SheetsClient } from "../google/sheets-client";
+import { LeagueApplicationRepository } from "../repositories/league-application.repository";
 import { Actor } from "../types/discord-ref";
 import { AuthService } from "./auth";
 
@@ -72,6 +73,12 @@ const SHEET_LINKS: Record<
 
 type SheetLink = keyof typeof SHEET_LINKS;
 const SHEET_LINK_KEYS = Object.keys(SHEET_LINKS) as SheetLink[];
+const DATE_KEYS: (keyof LeagueSeasonDates)[] = [
+  "signupStartDate",
+  "signupPrioEndDate",
+  "signupEndDate",
+  "startDate",
+];
 const SPREADSHEET_KEYS = Object.keys(
   SPREADSHEET_SPECS,
 ) as SeasonSpreadsheetKey[];
@@ -84,6 +91,8 @@ export interface CreateSeasonInput extends LeagueSeasonDates {
    * already copied from the templates and shared with the service account.
    */
   spreadsheets: Record<SeasonSpreadsheetKey, string>;
+  /** The league application form teams fill in; left out or null for none. */
+  applicationFormId?: string | null;
 }
 
 export interface CreatedSeason {
@@ -92,6 +101,7 @@ export interface CreatedSeason {
   dates: LeagueSeasonDates;
   /** The spreadsheet ID parsed from each link. */
   spreadsheetIds: Record<SeasonSpreadsheetKey, string>;
+  applicationFormId: string | null;
 }
 
 /** What to change on a season; anything left out stays as it is. */
@@ -100,6 +110,21 @@ export interface SeasonChanges {
   dates?: Partial<LeagueSeasonDates>;
   /** New links (or IDs) for any of the season's spreadsheets. */
   spreadsheets?: Partial<Record<SeasonSpreadsheetKey, string>>;
+  /** A form id, or null to remove the season's form. */
+  applicationFormId?: string | null;
+}
+
+/** A field updateSeason can change. */
+export type SeasonField =
+  "name" | keyof LeagueSeasonDates | SeasonSpreadsheetKey | "applicationForm";
+
+export interface UpdatedSeason {
+  season: LeagueSeasonRecord;
+  /**
+   * What actually changed, in a fixed order. Values equal to the current ones
+   * aren't listed (and aren't written), so it is empty when nothing changed.
+   */
+  changed: SeasonField[];
 }
 
 export class SeasonSetupError extends Error {}
@@ -118,11 +143,16 @@ export class LeagueSeasonService {
    * @param sheets the service account that writes the season's rows; used to
    *   check it can open the linked spreadsheets
    */
+  private forms: LeagueApplicationRepository;
+
   constructor(
     private db: DB,
     private authService: AuthService,
     private sheets: SheetsClient,
-  ) {}
+    forms?: LeagueApplicationRepository,
+  ) {
+    this.forms = forms ?? new LeagueApplicationRepository(db);
+  }
 
   async getSeasons(actor: Actor): Promise<LeagueSeasonRecord[]> {
     if (!(await this.authService.can(actor, "manage_seasons"))) {
@@ -151,6 +181,10 @@ export class LeagueSeasonService {
     checkName(name, existing);
     checkOverlap(input, existing);
     rejectReusedSpreadsheets(spreadsheetIds, existing);
+    const applicationFormId = input.applicationFormId ?? null;
+    if (applicationFormId) {
+      await this.requireForm(applicationFormId);
+    }
     await this.checkTabs(spreadsheetIds);
 
     const sheetLink = (link: keyof typeof SHEET_LINKS): GoogleSheetInsert => {
@@ -171,12 +205,13 @@ export class LeagueSeasonService {
     const seasonId = await this.db.insertLeagueSeason({
       name,
       ...dates,
+      applicationFormId,
       signupSheet: sheetLink("signupSheet"),
       subSheet: sheetLink("subSheet"),
       rosterChangeSheet: sheetLink("rosterChangeSheet"),
       rosterSheet: sheetLink("rosterSheet"),
     });
-    return { seasonId, name, dates, spreadsheetIds };
+    return { seasonId, name, dates, spreadsheetIds, applicationFormId };
   }
 
   /**
@@ -191,7 +226,7 @@ export class LeagueSeasonService {
     actor: Actor,
     seasonName: string,
     changes: SeasonChanges,
-  ): Promise<LeagueSeasonRecord> {
+  ): Promise<UpdatedSeason> {
     await this.authService.requirePermission(actor, "manage_seasons");
     const seasons = await this.db.getLeagueSeasons();
     const season = seasons.find(
@@ -218,6 +253,21 @@ export class LeagueSeasonService {
     };
     validateDates(dates);
     checkOverlap(dates, others);
+    const changedDates: Partial<LeagueSeasonDates> = {};
+    for (const key of DATE_KEYS) {
+      if (dates[key].getTime() !== new Date(season[key]).getTime()) {
+        changedDates[key] = dates[key];
+      }
+    }
+
+    const applicationFormId =
+      changes.applicationFormId === undefined
+        ? season.applicationFormId
+        : changes.applicationFormId;
+    const formChanged = applicationFormId !== season.applicationFormId;
+    if (formChanged && applicationFormId) {
+      await this.requireForm(applicationFormId);
+    }
 
     const spreadsheetIds = currentSpreadsheetIds(season);
     const changed: Partial<Record<SeasonSpreadsheetKey, string>> = {};
@@ -254,23 +304,45 @@ export class LeagueSeasonService {
     }
 
     const update: LeagueSeasonUpdate = {};
-    if (name !== season.name) update.name = name;
-    if (changes.dates && Object.values(changes.dates).some(Boolean)) {
-      update.dates = changes.dates;
+    const fields: SeasonField[] = [];
+    if (name !== season.name) {
+      update.name = name;
+      fields.push("name");
+    }
+    if (Object.keys(changedDates).length) {
+      update.dates = changedDates;
+      fields.push(...DATE_KEYS.filter((key) => key in changedDates));
+    }
+    fields.push(...SPREADSHEET_KEYS.filter((key) => key in changed));
+    if (formChanged) {
+      update.applicationFormId = applicationFormId;
+      fields.push("applicationForm");
     }
     if (sheets.length) update.sheets = sheets;
     if (Object.keys(update).length) {
       await this.db.updateLeagueSeason(season.id, update);
     }
     return {
-      ...season,
-      ...updatedSheets,
-      name,
-      signupStartDate: dates.signupStartDate.toISOString(),
-      signupPrioEndDate: dates.signupPrioEndDate.toISOString(),
-      signupEndDate: dates.signupEndDate.toISOString(),
-      startDate: dates.startDate.toISOString(),
+      season: {
+        ...season,
+        ...updatedSheets,
+        name,
+        ...Object.fromEntries(
+          Object.entries(changedDates).map(([key, date]) => [
+            key,
+            date.toISOString(),
+          ]),
+        ),
+        applicationFormId,
+      },
+      changed: fields,
     };
+  }
+
+  private async requireForm(formId: string): Promise<void> {
+    if (!(await this.forms.getForm(formId))) {
+      throw new SeasonSetupError("That application form doesn't exist.");
+    }
   }
 
   /** Checks the service account can open each spreadsheet and its tabs. */
@@ -412,13 +484,7 @@ function rejectReusedSpreadsheets(
 }
 
 function validateDates(dates: LeagueSeasonDates): void {
-  const keys: (keyof LeagueSeasonDates)[] = [
-    "signupStartDate",
-    "signupPrioEndDate",
-    "signupEndDate",
-    "startDate",
-  ];
-  for (const key of keys) {
+  for (const key of DATE_KEYS) {
     const value = dates[key];
     if (!(value instanceof Date) || isNaN(value.getTime())) {
       throw new SeasonSetupError(`${key} is not a valid date.`);
