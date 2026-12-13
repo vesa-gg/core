@@ -6,13 +6,16 @@
 
 | Part | Status |
 |---|---|
-| 1. Data model and rules in core | Done, on `feature/league-application`, rebased onto `main` (with permission groups) (not pushed). Migration, `LeagueApplicationRepository`, `LeagueApplicationService`, signup changes, tests (363 passing). The migration hasn't been run against a local Nhost yet |
-| 2. Website signup form and My Application page | Done, on VESAWeb `feature/league-application`, rebuilt on `main` for Angular 22 (not pushed). Compiles with strict templates; not yet run in a browser |
-| 3. Worker routes | Done, same VESAWeb branch. Type-checks against this core branch's source; needs a core release and the `@vesa-gg/core` bump before `worker:check` passes |
-| 4. First season's form in production | Not started. A SQL insert of the admins' questions, closer to launch |
-| 5. Admin review page | Not started |
-| 6. Form editor page | Deferred. The first season uses a SQL insert; core already has the service methods |
-| 7. Discord bot `/league-signup` → link to the website | Not started |
+| 1. Data model and rules in core | Done, on `feature/league-application`, rebased onto `main` (with permission groups). Migration, `LeagueApplicationRepository`, `LeagueApplicationService`, signup changes; 378 tests passing |
+| 2. Website signup form and My Application page | Done, on VESAWeb `feature/league-application` (Angular 22) |
+| 3. Worker routes | Done, same VESAWeb branch. Needs a core release and the `@vesa-gg/core` bump before `worker:check` and the build see the new types |
+| 4. End-to-end dry run on local Nhost | Done, 13 December 2026 (below) |
+| 5. First season's form in production | Not started. A SQL insert of the admins' questions, closer to launch |
+| 6. Admin review page | Not started. Reviews and form edits are covered by unit tests only |
+| 7. Form editor page | Deferred. The first season uses a SQL insert; core already has the service methods |
+| 8. Discord bot `/league-signup` → link to the website | Not started; needed before a production season gets a form |
+
+**Dry run (13 December 2026).** Local Nhost with the seeded form on a new open season, the Worker and website on localhost, driven in Chrome. Passed: member picker and duplicate check, previous-team field, follow-ups showing and hiding, submit and the link to My Application, rows in Nhost (application, `form_updated_at`, form locked, previous team name), the test sheet row (answers kept as text, formulas escaped, multi-choice labels, blank hidden follow-ups), editing (hidden follow-up dropped), two-tab conflict (409), reviewed lock, rollback with a failing constraint (no team, players or sheet row), a linked Overstat sent as a full link, a season without a form, and closed signups. Bugs it found, all fixed: linked Overstat sent as a bare ID, unstyled questions, closed signups still showing the form, and a blank previous-team cell (now "None entered").
 
 ## Decisions
 
@@ -62,18 +65,20 @@ Migration `nhost/migrations/default/*_league_applications`.
 
 - **`/league/signup`** has three steps on one page: team and roster, About Your Team, League Rules.
   - Teams must sign in with Discord first; sign-in returns them to the page.
-  - Players are chosen with a League Discord member picker, and their Overstat link and ELO fill in from the players table when they're known.
-  - Steps 2 and 3 render the active form with `ApplicationQuestionsComponent`.
+  - Players are chosen with `LeagueMemberPickerComponent` (League Discord member search), and their Overstat link (as a full link) and ELO fill in from the players table when they're known.
+  - Steps 2 and 3 render the active form with `ApplicationQuestionsComponent`, which has its own field styles (the page's styles don't reach it).
+  - The page sends the form's id and `updatedAt` with the answers. A season without a form shows Team & Roster only; with no open season, a "Signups Are Closed" card replaces the form.
+  - Template and styles are in `league-signup.component.html` and `.css`.
 - **`/league/application` (My Application)** lists the signed-in player's applications with answers and review status. "Edit" appears while the application is editable.
 
 ## Worker routes (VESAWeb `worker/src/`)
 
-All but the first need the user's Nhost token. The Worker checks it with Nhost Auth and reads the Discord ID from `auth.user_providers`, the same way as `/api/me` (`caller.ts`). Core's application errors map to 400 / 403 / 409.
+All but the first need the user's Nhost token. The Worker checks it with Nhost Auth and reads the Discord ID from `auth.user_providers`, the same way as `/api/me` (`auth.ts`). Core's application errors map to 400 / 403 / 409.
 
 | Route | Core call |
 |---|---|
 | `GET /api/league-signup` | `getOpenSignup`: `{ open: false }` when no season is open, else the season's form or null. A season without a form takes plain signups (Team & Roster only) |
-| `POST /api/league-signup` | `prepareSignupApplication`, then `LeagueService.signup` through `MirrorLeagueRepository` (Nhost primary, Sheets shadow, the reverse of the bot). Structured JSON with `application: { formId, answers }`, not a prebuilt row. A stale `formId` gets 409; ELO is read from Nhost |
+| `POST /api/league-signup` | `prepareSignupApplication`, then `LeagueService.signup` through `MirrorLeagueRepository` (Nhost primary, Sheets shadow, the reverse of the bot). Structured JSON with `application: { formId, formUpdatedAt, answers }`, not a prebuilt row. A changed form gets 409 ("reload the page") before the answers are checked; ELO is read from Nhost |
 | `GET /api/league-application/mine` | `listOwnApplications` |
 | `PUT /api/league-application/teams/:teamId` | `editTeamApplication`. Body `{ answers, updatedAt }`, with `updatedAt` as loaded: a teammate's newer save gets 409 instead of being overwritten |
 | `GET /api/league-members?query=` | Discord `GET /guilds/{league guild}/members/search` with the bot token; returns `{discordId, displayName, username, avatarUrl}` |
@@ -81,7 +86,7 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 
 ## Future work
 
-1. Core release with this work, bump VESAWeb's `@vesa-gg/core`, then an end-to-end run against local Nhost: migration, seed, signup, edit, review.
+1. Core release with this work, then bump VESAWeb's `@vesa-gg/core` (the local run used a packed build of the branch). The end-to-end run is done; reviews still need the admin page to be run for real.
 2. Production form: a SQL insert of the admins' final questions (wording still being revised in their sheet), then set the season's `application_form_id`.
 3. ~~Map `league_application_reviewer` to roles~~ Done: the league applications migration gives it to every role holding `league_admin` (League Admin, Head of League, CEO, Head of Tech, Head of Operations).
 4. Admin review page: list a season's applications, filter by answers and status, read one, set `review_status`, `vesa_affinity_score` and notes.
@@ -91,8 +96,8 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 
 ## Branches
 
-- **core `feature/league-application`**, rebased onto `main` (0.6.1). Main already has the Worker-safe Sheets client, `/web` entry and escaped GraphQL; `sheetSafeText` was dropped for main's `sheetText`.
-- **VESAWeb `feature/league-application`**, off `main` (Angular 22). Two commits: the website, then the Worker routes. The first port, on Jake's old worker branch with Angular 18, is kept as `feature/league-application-old` for reference and can be deleted.
+- **core `feature/league-application`**, rebased onto `main` (with permission groups). Main already has the Worker-safe Sheets client, `/web` entry and escaped GraphQL; `sheetSafeText` was dropped for main's `sheetText`.
+- **VESAWeb `feature/league-application`**, off `main` (Angular 22): the website, the Worker routes, and the fixes from review and the dry run. The first port, on Jake's old worker branch with Angular 18, is kept as `feature/league-application-old` for reference and can be deleted.
 
 ## Concerns and known gaps
 
@@ -100,7 +105,14 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 - **Edits and reviews check what was loaded:** an edit passes back the `updatedAt` it loaded, and a review passes back `updatedAt` and `reviewedAt`. If the application changed since, it's refused (409), so teammates can't overwrite each other and reviewers can't accept answers they haven't read. Timestamps must be passed back exactly as returned.
 - **Sheets backup only has the first submission:** edits update Nhost but not the sheet, because the sheet is append-only. Appending an "edited" row is an option if admins rely on the sheet.
 - **Website signups now need Discord login and an Nhost season.** The old Worker route wrote a prebuilt row straight to the sheet with no sign-in; the new one goes through core, so production needs `discordLogin` turned on and a `league_seasons` row with open signups and its `signup_sheet` before the new signup page can be used.
-- **Signup errors are shown as core throws them.** Core's league rules throw plain `Error`s written for users (the bot shows them in Discord); a raw Hasura error would be shown the same way.
-- **Discord member search:** `GET /guilds/{id}/members/search` needs the bot in the League server. Check whether it needs the Server Members privileged intent before relying on it.
+- **Signup errors are shown as core throws them.** Core's league rules throw plain `Error`s written for users (the bot shows them in Discord), but a database failure shows Hasura's raw message (seen in the dry run: "Graph ql error: Check constraint violation…"). Worth a friendlier message.
+- **Discord member search** (`GET /guilds/{id}/members/search`) needs the bot in the League server. It worked in the dry run with the bot's token.
 - **Migration order:** the league applications migration must stay timestamped after `1797000000000_permission_groups`, which replaces every `role_permissions` row.
 - **Permission rollout:** `permissions` is a Hasura enum table, so the new row needs a metadata reload after the migration.
+
+## Testing locally
+
+- `npm run nhost` in core (seeds a form on S14), then open a season, for example: `INSERT INTO league_seasons (...) SELECT 'S16', now() - interval '1 day', … FROM league_seasons WHERE name = 'S14'`, copying S14's sheet ids and `application_form_id`.
+- In core, `npm run build && npm pack`, then put the package in VESAWeb's `node_modules/@vesa-gg/core` (or `npm install --no-save` the tarball). In VESAWeb, `.dev.vars` points the Worker at local Nhost and holds the Google key; `environment.ts` needs `subdomain`/`region` `'local'` (don't commit it). Run `npm run build` once, then `npm run worker:dev` and `npm start`.
+- Sign in from Chrome. The Claude desktop app's built-in browser blocks `*.local.nhost.run`, so local Discord login fails there.
+- In the Hasura console's Raw SQL, any `ALTER TABLE` ticks "This is a migration" on its own and writes a migration file into core. Untick it for throwaway test SQL.
