@@ -56,6 +56,27 @@ describe("validateLeagueApplication", () => {
     ).toEqual(['"How will you balance other competitions?" needs an answer']);
   });
 
+  it("treats null as unanswered for every question type", () => {
+    // howFoundVesa is optional text; the rest are required.
+    const result = validateLeagueApplication(questions, {
+      ...validAnswers(),
+      howFoundVesa: null,
+    });
+    expect(result).not.toHaveProperty("howFoundVesa");
+    expect(
+      problemsFor({
+        ...validAnswers(),
+        goals: null,
+        subDenied: null,
+        gameStartTime: null,
+      }),
+    ).toEqual([
+      '"Main goals" needs an answer',
+      '"Your sub request was denied. What do you do?" needs an answer',
+      '"What time do games start?" needs an answer',
+    ]);
+  });
+
   it("drops answers to hidden follow-ups", () => {
     const result = validateLeagueApplication(questions, {
       ...validAnswers(),

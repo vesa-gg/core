@@ -251,7 +251,8 @@ export function validateLeagueApplication(
     if (!isQuestionVisible(question, clean)) {
       continue;
     }
-    const value = raw[question.key];
+    // null (e.g. a blank field sent as null) means unanswered, like a missing key.
+    const value = raw[question.key] ?? undefined;
     // Teams see these messages, so name the question by its label.
     const name = `"${question.label || question.key}"`;
 
