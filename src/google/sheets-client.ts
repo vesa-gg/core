@@ -42,6 +42,11 @@ export interface SheetsClient {
   ): Promise<SheetsAppendResult>;
   getValues(spreadsheetId: string, range: string): Promise<string[][]>;
   getSheetTitles(spreadsheetId: string): Promise<string[]>;
+  /**
+   * Whether the service account can edit the spreadsheet (false when it can
+   * only view it). Throws for any other failure, such as no access at all.
+   */
+  canEdit(spreadsheetId: string): Promise<boolean>;
 }
 
 // Derived rather than named: the package compiles without DOM lib types, and
@@ -56,6 +61,17 @@ type SigningKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
  */
 export type ServiceAccountCredentialsSource =
   ServiceAccountCredentials | (() => Promise<ServiceAccountCredentials>);
+
+/** A failed Sheets API call, with Google's status code and error body. */
+export class SheetsRequestError extends Error {
+  constructor(
+    public status: number,
+    body: string,
+  ) {
+    super(`Google Sheets request failed (${status}): ${body}`);
+    this.name = "SheetsRequestError";
+  }
+}
 
 export class GoogleSheetsClient implements SheetsClient {
   private cachedToken: { value: string; expiresAt: number } | null = null;
@@ -116,6 +132,38 @@ export class GoogleSheetsClient implements SheetsClient {
       .filter((title): title is string => !!title);
   }
 
+  async canEdit(spreadsheetId: string): Promise<boolean> {
+    const base = `${SHEETS_BASE_URL}/${encodeURIComponent(spreadsheetId)}`;
+    const { properties } = await this.request<{
+      properties?: { title?: string };
+    }>(`${base}?fields=${encodeURIComponent("properties.title")}`, {
+      method: "GET",
+    });
+    // The Sheets API has no "can I edit?" call, so write the title back
+    // unchanged: Google answers 403 to anyone without edit access.
+    try {
+      await this.request(`${base}:batchUpdate`, {
+        method: "POST",
+        body: JSON.stringify({
+          requests: [
+            {
+              updateSpreadsheetProperties: {
+                properties: { title: properties?.title ?? "" },
+                fields: "title",
+              },
+            },
+          ],
+        }),
+      });
+      return true;
+    } catch (err) {
+      if (err instanceof SheetsRequestError && err.status === 403) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
   private async request<T>(url: string, init: RequestInit): Promise<T> {
     const token = await this.getAccessToken();
     const response = await this.fetchImpl(url, {
@@ -127,9 +175,7 @@ export class GoogleSheetsClient implements SheetsClient {
     });
     const body = await response.text();
     if (!response.ok) {
-      throw new Error(
-        `Google Sheets request failed (${response.status}): ${body}`,
-      );
+      throw new SheetsRequestError(response.status, body);
     }
     return (body ? JSON.parse(body) : {}) as T;
   }

@@ -65,6 +65,7 @@ describe("LeagueSheetRepository", () => {
       appendRow: jest.fn(),
       getValues: jest.fn(),
       getSheetTitles: jest.fn(),
+      canEdit: jest.fn(),
     };
     repo = new LeagueSheetRepository(mockDb, sheetsClient);
 

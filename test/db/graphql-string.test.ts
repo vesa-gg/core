@@ -242,7 +242,15 @@ describe("league season queries", () => {
       name: 'S15", start_date: "1999',
       dates: { signupEndDate: new Date("2026-08-09T04:00:00Z") },
       applicationFormId: null,
-      sheets: [{ id: "row-1", name: "S15 signup sheet", spreadsheetId: "new" }],
+      sheets: [
+        {
+          id: "row-1",
+          name: "S15 signup sheet",
+          spreadsheetId: "new",
+          tabName: "Discord Submittals",
+          rangeStart: "A1",
+        },
+      ],
     });
     const op = parse(lastQuery).definitions[0] as OperationDefinitionNode;
     expect(op.operation).toBe("mutation");
@@ -261,7 +269,12 @@ describe("league season queries", () => {
     expect(sheet.name.value).toBe("update_google_sheets_by_pk");
     expect(
       objectFields(argument(sheet, "_set").value as ObjectValueNode),
-    ).toEqual({ name: "S15 signup sheet", sheet_id: "new" });
+    ).toEqual({
+      name: "S15 signup sheet",
+      sheet_id: "new",
+      tab_name: "Discord Submittals",
+      range_start: "A1",
+    });
   });
 
   it("updateLeagueSeason throws when a row is missing", async () => {

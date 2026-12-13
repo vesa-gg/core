@@ -76,7 +76,7 @@ export interface LeagueSeasonUpdate {
   /** A form id, or null to clear the form. */
   applicationFormId?: string | null;
   /** google_sheets rows to repoint or rename, by row id. */
-  sheets?: { id: string; name: string; spreadsheetId: string }[];
+  sheets?: (GoogleSheetInsert & { id: string })[];
 }
 
 export abstract class DB {
@@ -689,6 +689,8 @@ export abstract class DB {
       const sheetSet = gqlLiteral({
         name: sheet.name,
         sheet_id: sheet.spreadsheetId,
+        tab_name: sheet.tabName,
+        range_start: sheet.rangeStart,
       });
       fields.push(
         `sheet${i}: update_google_sheets_by_pk(pk_columns: { id: ${gqlLiteral(sheet.id)} }, _set: ${sheetSet}) { id }`,

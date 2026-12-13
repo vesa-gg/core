@@ -176,6 +176,7 @@ describe("LeagueSeasonService", () => {
         if (!TABS[id]) throw new Error("404 NOT_FOUND");
         return TABS[id];
       }),
+      canEdit: jest.fn().mockResolvedValue(true),
     };
     db = {
       getLeagueSeasons: jest.fn().mockResolvedValue([S15]),
@@ -259,6 +260,28 @@ describe("LeagueSeasonService", () => {
         "form-1",
       );
       expect(result.applicationFormId).toBe("form-1");
+    });
+
+    it("rejects a view-only spreadsheet before creating anything", async () => {
+      sheets.canEdit.mockImplementation(
+        async (id: string) => id !== SIGNUPS_ID,
+      );
+      await expect(service.createSeason(HEAD_OF_LEAGUE, S16)).rejects.toThrow(
+        "The service account can only view the Signups spreadsheet.",
+      );
+      expect(db.insertLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("creates a season with no form when the form id is blank", async () => {
+      const result = await service.createSeason(HEAD_OF_LEAGUE, {
+        ...S16,
+        applicationFormId: "",
+      });
+      expect(forms.getForm).not.toHaveBeenCalled();
+      expect(
+        db.insertLeagueSeason.mock.calls[0][0].applicationFormId,
+      ).toBeNull();
+      expect(result.applicationFormId).toBeNull();
     });
 
     it("rejects an application form that doesn't exist", async () => {
@@ -443,21 +466,29 @@ describe("LeagueSeasonService", () => {
             id: "row-signup",
             name: "S15 Split 2 signup sheet",
             spreadsheetId: "a",
+            tabName: "Discord Submittals",
+            rangeStart: "A1",
           },
           {
             id: "row-sub",
             name: "S15 Split 2 sub request",
             spreadsheetId: "b",
+            tabName: "DIV 1 Log",
+            rangeStart: "A1",
           },
           {
             id: "row-change",
             name: "S15 Split 2 roster change",
             spreadsheetId: "b",
+            tabName: "Roster Change Requests",
+            rangeStart: "A1",
           },
           {
             id: "row-roster",
             name: "S15 Split 2 roster",
             spreadsheetId: S15_ROSTERS_ID,
+            tabName: "DIV 1",
+            rangeStart: "A2",
           },
         ],
       });
@@ -465,7 +496,16 @@ describe("LeagueSeasonService", () => {
       expect(changed).toEqual(["name"]);
     });
 
-    it("repoints both sheets in the Sub Input Log after checking the new one", async () => {
+    it("repoints both sheets in the Sub Input Log to the template's tabs", async () => {
+      // An older season whose rows name other tabs.
+      db.getLeagueSeasons.mockResolvedValue([
+        {
+          ...S15,
+          subSheet: { ...S15.subSheet, tabName: "Sheet2", rangeStart: "B2" },
+          rosterChangeSheet: { ...S15.rosterChangeSheet, tabName: "Sheet3" },
+        },
+        S14,
+      ]);
       const { season: updated, changed } = await service.updateSeason(
         HEAD_OF_LEAGUE,
         "S15",
@@ -473,13 +513,22 @@ describe("LeagueSeasonService", () => {
       );
       expect(changed).toEqual(["subLog"]);
       expect(sheets.getSheetTitles.mock.calls).toEqual([[SUBLOG_ID]]);
+      expect(sheets.canEdit.mock.calls).toEqual([[SUBLOG_ID]]);
       expect(db.updateLeagueSeason).toHaveBeenCalledWith("s15", {
         sheets: [
-          { id: "row-sub", name: "S15 sub request", spreadsheetId: SUBLOG_ID },
+          {
+            id: "row-sub",
+            name: "S15 sub request",
+            spreadsheetId: SUBLOG_ID,
+            tabName: "DIV 1 Log",
+            rangeStart: "A1",
+          },
           {
             id: "row-change",
             name: "S15 roster change",
             spreadsheetId: SUBLOG_ID,
+            tabName: "Roster Change Requests",
+            rangeStart: "A1",
           },
         ],
       });
@@ -487,8 +536,35 @@ describe("LeagueSeasonService", () => {
         ...S15.subSheet,
         spreadsheetId: SUBLOG_ID,
       });
-      expect(updated.rosterChangeSheet.spreadsheetId).toBe(SUBLOG_ID);
+      expect(updated.rosterChangeSheet.tabName).toBe("Roster Change Requests");
       expect(updated.signupSheet).toEqual(S15.signupSheet);
+    });
+
+    it("rejects a view-only spreadsheet", async () => {
+      sheets.canEdit.mockResolvedValueOnce(false);
+      await expect(
+        service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+          spreadsheets: { rosters: ROSTERS_ID },
+        }),
+      ).rejects.toThrow(
+        "The service account can only view the Rosters spreadsheet. Share it with the service account as an Editor.",
+      );
+      expect(db.updateLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("treats a blank form id as no form", async () => {
+      db.getLeagueSeasons.mockResolvedValue([
+        { ...S15, applicationFormId: "form-1" },
+        S14,
+      ]);
+      const { changed } = await service.updateSeason(HEAD_OF_LEAGUE, "S15", {
+        applicationFormId: "  ",
+      });
+      expect(changed).toEqual(["applicationForm"]);
+      expect(forms.getForm).not.toHaveBeenCalled();
+      expect(db.updateLeagueSeason).toHaveBeenCalledWith("s15", {
+        applicationFormId: null,
+      });
     });
 
     it("treats values equal to the current ones as no change", async () => {

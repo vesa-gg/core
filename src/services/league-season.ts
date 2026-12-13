@@ -181,7 +181,7 @@ export class LeagueSeasonService {
     checkName(name, existing);
     checkOverlap(input, existing);
     rejectReusedSpreadsheets(spreadsheetIds, existing);
-    const applicationFormId = input.applicationFormId ?? null;
+    const applicationFormId = normalizeFormId(input.applicationFormId) ?? null;
     if (applicationFormId) {
       await this.requireForm(applicationFormId);
     }
@@ -260,10 +260,11 @@ export class LeagueSeasonService {
       }
     }
 
+    const requestedFormId = normalizeFormId(changes.applicationFormId);
     const applicationFormId =
-      changes.applicationFormId === undefined
+      requestedFormId === undefined
         ? season.applicationFormId
-        : changes.applicationFormId;
+        : requestedFormId;
     const formChanged = applicationFormId !== season.applicationFormId;
     if (formChanged && applicationFormId) {
       await this.requireForm(applicationFormId);
@@ -289,16 +290,25 @@ export class LeagueSeasonService {
     for (const link of SHEET_LINK_KEYS) {
       const spec = SHEET_LINKS[link];
       const row = season[link];
-      const updated = {
-        ...row,
-        spreadsheetId: spreadsheetIds[spec.spreadsheet],
-      };
+      const relinked = spreadsheetIds[spec.spreadsheet] !== row.spreadsheetId;
+      // A new spreadsheet is a copy of the template, so it gets the
+      // template's tab and range; older seasons' rows may name other tabs.
+      const updated = relinked
+        ? {
+            ...row,
+            spreadsheetId: spreadsheetIds[spec.spreadsheet],
+            tabName: spec.tabName,
+            rangeStart: spec.rangeStart,
+          }
+        : row;
       updatedSheets[link] = updated;
-      if (updated.spreadsheetId !== row.spreadsheetId || name !== season.name) {
+      if (relinked || name !== season.name) {
         sheets.push({
           id: row.id,
           name: `${name} ${spec.label}`,
           spreadsheetId: updated.spreadsheetId,
+          tabName: updated.tabName,
+          rangeStart: updated.rangeStart,
         });
       }
     }
@@ -345,7 +355,10 @@ export class LeagueSeasonService {
     }
   }
 
-  /** Checks the service account can open each spreadsheet and its tabs. */
+  /**
+   * Checks the service account can open and edit each spreadsheet, and that
+   * it has the tabs the bot uses.
+   */
   private async checkTabs(
     spreadsheetIds: Partial<Record<SeasonSpreadsheetKey, string>>,
   ): Promise<void> {
@@ -365,6 +378,19 @@ export class LeagueSeasonService {
       if (missing.length) {
         throw new SeasonSetupError(
           `The ${spec.label} spreadsheet is missing tab(s): ${missing.join(", ")}. Was it copied from the right template?`,
+        );
+      }
+      let editable: boolean;
+      try {
+        editable = await this.sheets.canEdit(id);
+      } catch (err) {
+        throw new SeasonSetupError(
+          `Couldn't check edit access to the ${spec.label} spreadsheet. (${(err as Error).message})`,
+        );
+      }
+      if (!editable) {
+        throw new SeasonSetupError(
+          `The service account can only view the ${spec.label} spreadsheet. Share it with the service account as an Editor.`,
         );
       }
     }
@@ -387,6 +413,16 @@ export function parseSpreadsheetId(link: string): string | null {
     return fromUrl;
   }
   return SPREADSHEET_ID.test(trimmed) ? trimmed : null;
+}
+
+/** Blank means no form: the web form may send "" rather than null. */
+function normalizeFormId(
+  formId: string | null | undefined,
+): string | null | undefined {
+  if (typeof formId === "string") {
+    return formId.trim() || null;
+  }
+  return formId;
 }
 
 function parseSpreadsheetLink(
