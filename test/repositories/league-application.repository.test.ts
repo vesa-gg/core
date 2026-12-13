@@ -107,15 +107,20 @@ describe("LeagueApplicationRepository", () => {
     );
 
     const query = lastQuery();
-    const unchanged =
-      'id: { _eq: "form-uuid" }, locked_at: { _is_null: true }, updated_at: { _eq: "2026-11-01T00:00:00.5+00:00" }';
-    // The delete is the guard: it runs first, and only on the unchanged form.
+    const unlocked = 'id: { _eq: "form-uuid" }, locked_at: { _is_null: true }';
+    // The form update is the guard: it runs first, on the unchanged form,
+    // and the delete only runs if it matched (updated_at is now "now").
+    expect(query.indexOf("update_league_application_forms")).toBeLessThan(
+      query.indexOf("delete_league_application_questions"),
+    );
     expect(query.indexOf("delete_league_application_questions")).toBeLessThan(
       query.indexOf("insert_league_application_questions"),
     );
+    expect(query).toContain(
+      `where: { ${unlocked}, updated_at: { _eq: "2026-11-01T00:00:00.5+00:00" } }`,
+    );
     expect(query).toContain(`delete_league_application_questions(
-          where: { form: { ${unchanged} } }`);
-    expect(query).toContain(`where: { ${unchanged} }`);
+          where: { form: { ${unlocked}, updated_at: { _eq: "now" } } }`);
     expect(query).toContain('_set: { name: "S16", updated_at: "now" }');
     expect(query).toContain('form_id: "form-uuid"');
     expect(updatedAt).toBe("2026-11-02T00:00:00+00:00");

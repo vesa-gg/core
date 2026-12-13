@@ -3,7 +3,7 @@ import { Platform, PlayerRank, VesaDivision } from "../models/league-models";
 import { OverstatService } from "../services/overstat";
 
 const FORM_CHANGED =
-  "The application questions changed while you were filling them in; reload the page and check your answers.";
+  "The application questions changed while you were filling them in. Reload the page and check your answers.";
 import {
   LeagueDataRepository,
   RosterChangeData,

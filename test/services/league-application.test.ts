@@ -81,16 +81,39 @@ describe("LeagueApplicationService", () => {
         applicationFormId: "form-uuid",
       } as Awaited<ReturnType<DbMock["getActiveLeagueSeason"]>>);
 
+      const loaded = {
+        formId: "form-uuid",
+        formUpdatedAt: applicationForm().updatedAt,
+      };
       const prepared = await service.prepareSignupApplication(
-        { ...validAnswers(), extra: "dropped" },
+        { ...loaded, answers: { ...validAnswers(), extra: "dropped" } },
         now,
       );
 
       expect(prepared?.form.id).toBe("form-uuid");
       expect(prepared?.answers).toEqual(validAnswers());
-      await expect(service.prepareSignupApplication({}, now)).rejects.toThrow(
-        LeagueApplicationValidationError,
-      );
+      await expect(
+        service.prepareSignupApplication({ ...loaded, answers: {} }, now),
+      ).rejects.toThrow(LeagueApplicationValidationError);
+      await expect(
+        service.prepareSignupApplication(undefined, now),
+      ).rejects.toThrow(LeagueApplicationValidationError);
+    });
+
+    it("tells a team to reload, not fix answers, when the form changed", async () => {
+      jest.spyOn(db, "getActiveLeagueSeason").mockResolvedValue({
+        applicationFormId: "form-uuid",
+      } as Awaited<ReturnType<DbMock["getActiveLeagueSeason"]>>);
+
+      for (const loaded of [
+        { formId: "old-form", formUpdatedAt: applicationForm().updatedAt },
+        { formId: "form-uuid", formUpdatedAt: "2026-10-01T00:00:00Z" },
+      ]) {
+        // Empty answers would fail validation; the version is checked first.
+        await expect(
+          service.prepareSignupApplication({ ...loaded, answers: {} }, now),
+        ).rejects.toThrow(LeagueApplicationStateError);
+      }
     });
 
     it("tells no open season apart from an open season with no form", async () => {
@@ -119,7 +142,9 @@ describe("LeagueApplicationService", () => {
         applicationFormId: null,
       } as Awaited<ReturnType<DbMock["getActiveLeagueSeason"]>>);
 
-      expect(await service.prepareSignupApplication({}, now)).toBeUndefined();
+      expect(
+        await service.prepareSignupApplication(undefined, now),
+      ).toBeUndefined();
     });
   });
 

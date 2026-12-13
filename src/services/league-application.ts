@@ -37,6 +37,14 @@ export class LeagueApplicationStateError extends Error {
 
 const MAX_NOTES_LENGTH = 5000;
 
+/** A new team's application as the website sends it. */
+export interface SignupApplicationInput {
+  formId: string;
+  /** The form's updatedAt as the page loaded it. */
+  formUpdatedAt: string;
+  answers: unknown;
+}
+
 /** One of a player's own applications, with the form it answered. */
 export interface OwnLeagueApplication {
   application: LeagueApplicationView;
@@ -52,6 +60,8 @@ export interface OpenLeagueSignup {
 
 const STALE_EDIT =
   "Someone on your team changed this application since you opened it. Reload to see their changes, then edit again.";
+const FORM_CHANGED =
+  "The application questions changed while you were filling them in. Reload the page and check your answers.";
 const STALE_FORM =
   "Another reviewer changed this form since you opened it. Reload to see their changes, then edit again.";
 const LOCKED_FORM =
@@ -110,20 +120,36 @@ export class LeagueApplicationService {
   }
 
   /**
-   * Checks a new team's answers against the active season's form, before
+   * Checks a new team's application against the active season's form, before
    * signup. Returns undefined when the season has no form.
+   *
+   * `formId` and `formUpdatedAt` are the form as the team's page loaded it,
+   * passed back unchanged. They're checked before the answers, so a team
+   * whose form changed is told to reload rather than shown problems with
+   * questions that aren't on their page.
    */
   async prepareSignupApplication(
-    rawAnswers: unknown,
+    application: SignupApplicationInput | undefined,
     now: Date = new Date(),
   ): Promise<PreparedLeagueApplication | undefined> {
     const form = await this.getActiveSeasonForm(now);
     if (!form) {
       return undefined;
     }
+    if (!application) {
+      throw new LeagueApplicationValidationError([
+        "This season's signup needs a league application",
+      ]);
+    }
+    if (
+      application.formId !== form.id ||
+      application.formUpdatedAt !== form.updatedAt
+    ) {
+      throw new LeagueApplicationStateError(FORM_CHANGED);
+    }
     return {
       form,
-      answers: validateLeagueApplication(form.questions, rawAnswers),
+      answers: validateLeagueApplication(form.questions, application.answers),
     };
   }
 

@@ -135,22 +135,23 @@ export class LeagueApplicationRepository {
   }
 
   /**
-   * Replaces an unlocked form's name and questions in one transaction. The
-   * delete only matches questions of an unlocked form; callers check the lock
-   * first (LeagueApplicationService) so a locked form isn't half-edited.
-   */
-  /**
    * Replaces a form's name and questions in one transaction, if the form is
    * still unlocked and unchanged since `loadedUpdatedAt` (its updated_at as
    * read, passed back exactly). Returns the new updated_at, or null when it
    * wasn't changed.
    *
-   * GraphQL can't stop a mutation halfway, so the guard is the delete: it
-   * only removes the old questions when the form is unlocked and unchanged.
-   * Otherwise the old questions stay, the insert collides with them on
-   * (form_id, position), and Postgres rolls the whole request back. Forms
-   * always have at least one question (checkForm), so that collision is
-   * certain.
+   * GraphQL can't stop a mutation halfway, so the steps guard each other:
+   * 1. The form update runs first and only matches an unlocked, unchanged
+   *    form. It sets updated_at to "now" (this transaction's start time) and
+   *    holds the form row until commit. A signup saving at the same moment
+   *    either locked the form first, so this matches nothing, or has to wait
+   *    and then fails its form version key (form_updated_at).
+   * 2. The delete only removes questions when step 1 matched, i.e. the form's
+   *    updated_at is now this transaction's "now".
+   * 3. The insert. If step 1 matched nothing, the old questions are still
+   *    there, the insert collides with them on (form_id, position), and
+   *    Postgres rolls the whole request back. Forms always have at least one
+   *    question (checkForm), so that collision is certain.
    */
   async replaceFormQuestions(
     formId: string,
@@ -162,21 +163,21 @@ export class LeagueApplicationRepository {
       ...toQuestionRow(question, position),
       form_id: formId,
     }));
-    const unchanged = `id: { _eq: ${gqlLiteral(formId)} }, locked_at: { _is_null: true }, updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }`;
+    const id = `id: { _eq: ${gqlLiteral(formId)} }, locked_at: { _is_null: true }`;
     const result = (await this.db.customQuery(`
       mutation ReplaceLeagueApplicationQuestions {
-        delete_league_application_questions(
-          where: { form: { ${unchanged} } }
-        ) {
-          affected_rows
-        }
         update_league_application_forms(
-          where: { ${unchanged} }
+          where: { ${id}, updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} } }
           _set: { name: ${gqlLiteral(name)}, updated_at: "now" }
         ) {
           returning {
             updated_at
           }
+        }
+        delete_league_application_questions(
+          where: { form: { ${id}, updated_at: { _eq: "now" } } }
+        ) {
+          affected_rows
         }
         insert_league_application_questions(objects: ${gqlLiteral(rows)}) {
           affected_rows
