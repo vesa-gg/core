@@ -5,6 +5,7 @@ import { ScrimType, Scrim } from "../models/Scrims";
 import { AlertSink } from "../types/notifications";
 import { Actor } from "../types/discord-ref";
 import { AuthService } from "./auth";
+import { describeError } from "../utility/errors";
 
 export class ScrimService {
   constructor(
@@ -119,7 +120,7 @@ export class ScrimService {
         );
       } catch (e) {
         await this.alertService.error(
-          `Failed to upload overstat JSON for ${overstatId}: ${e}`,
+          `Failed to upload overstat JSON for ${overstatId}: ${describeError(e)}`,
         );
       }
     }
@@ -150,7 +151,7 @@ export class ScrimService {
           stats,
         );
       } catch (e) {
-        errors.push(`${overstatId}: ${e}`);
+        errors.push(`${overstatId}: ${describeError(e)}`);
       }
     }
     if (errors.length > 0) {
