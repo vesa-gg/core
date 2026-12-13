@@ -79,3 +79,14 @@ CREATE INDEX league_team_applications_form_id_idx
 
 -- New per-player signup field: the team the player was on last VESA season.
 ALTER TABLE public.league_team_players ADD COLUMN prev_season_team_name text;
+
+-- Reviewers: every Discord role that runs the league. Gives
+-- league_application_reviewer to each role holding league_admin (League
+-- Admin, Head of League, and CEO, Head of Tech and Head of Operations), in
+-- both servers. Keep this migration after 1797000000000_permission_groups,
+-- which replaces every role_permissions row.
+INSERT INTO public.role_permissions (discord_role_id, role_name, permission)
+SELECT discord_role_id, role_name, 'league_application_reviewer'
+FROM public.role_permissions
+WHERE permission = 'league_admin'
+ON CONFLICT (discord_role_id, permission) DO NOTHING;

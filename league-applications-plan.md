@@ -6,7 +6,7 @@
 
 | Part | Status |
 |---|---|
-| 1. Data model and rules in core | Done, on `feature/league-application`, rebased onto `main` 0.6.1 (not pushed). Migration, `LeagueApplicationRepository`, `LeagueApplicationService`, signup changes, tests (357 passing). The migration hasn't been run against a local Nhost yet |
+| 1. Data model and rules in core | Done, on `feature/league-application`, rebased onto `main` (with permission groups) (not pushed). Migration, `LeagueApplicationRepository`, `LeagueApplicationService`, signup changes, tests (363 passing). The migration hasn't been run against a local Nhost yet |
 | 2. Website signup form and My Application page | Done, on VESAWeb `feature/league-application`, rebuilt on `main` for Angular 22 (not pushed). Compiles with strict templates; not yet run in a browser |
 | 3. Worker routes | Done, same VESAWeb branch. Type-checks against this core branch's source; needs a core release and the `@vesa-gg/core` bump before `worker:check` passes |
 | 4. First season's form in production | Not started. A SQL insert of the admins' questions, closer to launch |
@@ -81,7 +81,7 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 
 1. Core release with this work, bump VESAWeb's `@vesa-gg/core`, then an end-to-end run against local Nhost: migration, seed, signup, edit, review.
 2. Production form: a SQL insert of the admins' final questions (wording still being revised in their sheet), then set the season's `application_form_id`.
-3. Map `league_application_reviewer` to the head of league's and head of tech's Discord roles in `role_permissions`.
+3. ~~Map `league_application_reviewer` to roles~~ Done: the league applications migration gives it to every role holding `league_admin` (League Admin, Head of League, CEO, Head of Tech, Head of Operations).
 4. Admin review page: list a season's applications, filter by answers and status, read one, set `review_status`, `vesa_affinity_score` and notes.
 5. Discord bot: `/league-signup` replies with a link to the website. Optionally pre-fill the three players later.
 6. Form editor page: list forms (draft or locked, with the seasons using them); add, edit, reorder and remove questions; option and "show only if" editors; live preview with the same component teams see; "Copy to edit" on locked forms; an "Application form" picker on season settings with "copy last season's form".
@@ -99,4 +99,5 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 - **Website signups now need Discord login and an Nhost season.** The old Worker route wrote a prebuilt row straight to the sheet with no sign-in; the new one goes through core, so production needs `discordLogin` turned on and a `league_seasons` row with open signups and its `signup_sheet` before the new signup page can be used.
 - **Signup errors are shown as core throws them.** Core's league rules throw plain `Error`s written for users (the bot shows them in Discord); a raw Hasura error would be shown the same way.
 - **Discord member search:** `GET /guilds/{id}/members/search` needs the bot in the League server. Check whether it needs the Server Members privileged intent before relying on it.
+- **Migration order:** the league applications migration must stay timestamped after `1797000000000_permission_groups`, which replaces every `role_permissions` row.
 - **Permission rollout:** `permissions` is a Hasura enum table, so the new row needs a metadata reload after the migration.
