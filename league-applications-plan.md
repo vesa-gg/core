@@ -19,7 +19,7 @@
 - **Every team applies every season, for now.** This first season under the new format, returning teams apply too. Limiting it to new teams later is a per-question or per-form setting, not a schema change.
 - **Questions live in Nhost, not code.** Admins expect to reword and revamp questions each season, so a question change shouldn't need a release.
 - **One form per season is likely but not assumed.** A season points at a form (`league_seasons.application_form_id`); a form can be reused.
-- **Forms lock at the first submission.** After that a form is never edited, so every application keeps the exact questions it answered. To change questions, copy the form (usually last season's) and edit the copy.
+- **Forms lock at the first submission.** After that a form is never edited, so every application keeps the exact questions it answered. To change questions, copy the form (usually last season's) and edit the copy. A signup carries the form's `updated_at` it was answered on: the Worker refuses it if the form changed since the page loaded, and `league_team_applications.form_updated_at` (a foreign key to the form's id and `updated_at`) rolls the signup back if the form is edited between the check and the save.
 - **Answers are jsonb keyed by question key**, stored with the form they answered. Rewording a question needs no migration.
 - **Review status is separate from team status.** `league_team_applications.review_status` (pending, accepted, waitlisted, rejected) is the application review; `league_teams.status` stays the signup itself (pending, dropped). The review list shows each team's status, and a dropped team's application can't be reviewed.
 - **Edits never overwrite each other silently.** Application edits, reviews and form edits each send back the `updated_at`/`reviewed_at` they loaded; if someone saved in between, the save is refused and the editor reloads.
@@ -42,7 +42,7 @@ Migration `nhost/migrations/default/*_league_applications`.
 | `league_application_forms` | `id`, `name`, `created_by_player_id`, `created_at`, `updated_at`, `locked_at` |
 | `league_application_questions` | `form_id`, `position`, `key` (`^[a-z][A-Za-z0-9_]*$`, unique per form), `section` (`team` or `rules`), `type` (`text`, `choice`, `multi`), `label`, `help`, `required`, `max_length` (text only), `options` (jsonb `[{value, label}]`, choice only), `show_if` (jsonb `{questionKey, anyOf}`) |
 | `league_seasons.application_form_id` | The form a season uses (nullable) |
-| `league_team_applications` | One per `league_teams` row (`team_id` is the key). `form_id`, `answers` (jsonb), `submitted_by_player_id`, `submitted_at`, `updated_at`, `review_status`, `vesa_affinity_score`, `review_notes`, `reviewed_by_player_id`, `reviewed_at` |
+| `league_team_applications` | One per `league_teams` row (`team_id` is the key). `form_id`, `answers` (jsonb), `form_updated_at`, `submitted_by_player_id`, `submitted_at`, `updated_at`, `review_status`, `vesa_affinity_score`, `review_notes`, `reviewed_by_player_id`, `reviewed_at` |
 | `league_team_players.prev_season_team_name` | New per-player signup field |
 | `permissions` | New row `league_application_reviewer` |
 
