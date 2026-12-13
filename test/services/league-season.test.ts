@@ -1,50 +1,33 @@
 import { DB, LeagueSeasonInsert, LeagueSeasonRecord } from "../../src/db/db";
-import {
-  DriveClient,
-  DriveFile,
-  SPREADSHEET_MIME_TYPE,
-} from "../../src/google/drive-client";
 import { SheetsClient } from "../../src/google/sheets-client";
 import { AuthService, UnauthorizedError } from "../../src/services/auth";
 import { Actor } from "../../src/types/discord-ref";
 import {
+  CreateSeasonInput,
   LeagueSeasonService,
+  parseSpreadsheetId,
   SeasonSetupError,
 } from "../../src/services/league-season";
 
-const FORM = "application/vnd.google-apps.form";
-
-const TEMPLATE_FILES: DriveFile[] = [
-  {
-    id: "tpl-signups",
-    name: "S## Signups & Placement Matches",
-    mimeType: SPREADSHEET_MIME_TYPE,
-  },
-  {
-    id: "tpl-sublog",
-    name: "S## Sub Input Log (Responses)",
-    mimeType: SPREADSHEET_MIME_TYPE,
-  },
-  { id: "tpl-rosters", name: "S## Rosters", mimeType: SPREADSHEET_MIME_TYPE },
-  { id: "tpl-subform", name: "S## League Available Sub Form", mimeType: FORM },
-  {
-    id: "old-copy",
-    name: "Copy of Season 15 Rosters",
-    mimeType: SPREADSHEET_MIME_TYPE,
-  },
-];
+// Realistic 44-character spreadsheet IDs.
+const SIGNUPS_ID = "1SignupsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const SUBLOG_ID = "1SubLogBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+const ROSTERS_ID = "1RostersCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+const sheetUrl = (id: string) =>
+  `https://docs.google.com/spreadsheets/d/${id}/edit?gid=0#gid=0`;
 
 const TABS: Record<string, string[]> = {
-  "tpl-signups": ["Discord Submittals", "Sheet19", "TEAM LISTS"],
-  "tpl-sublog": [
+  [SIGNUPS_ID]: ["Discord Submittals", "Sheet19", "TEAM LISTS"],
+  [SUBLOG_ID]: [
     "Available Subs",
     "Roster Change Requests",
     "DIV 1 Log",
     "DIV 2 Log",
   ],
-  "tpl-rosters": ["Live Standings", "DIV 1", "DIV 2"],
+  [ROSTERS_ID]: ["Live Standings", "DIV 1", "DIV 2"],
 };
 
+const S15_ROSTERS_ID = "1S15RostersDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
 const S15: LeagueSeasonRecord = {
   id: "s15",
   name: "S15",
@@ -63,14 +46,25 @@ const S15: LeagueSeasonRecord = {
     tabName: "Roster Change Requests",
     rangeStart: "A1",
   },
-  rosterSheet: { spreadsheetId: "c", tabName: "DIV 1", rangeStart: "A2" },
+  rosterSheet: {
+    spreadsheetId: S15_ROSTERS_ID,
+    tabName: "DIV 1",
+    rangeStart: "A2",
+  },
 };
 
-const S16_DATES = {
+const S16: CreateSeasonInput = {
+  name: "S16",
   signupStartDate: new Date("2026-12-13T05:00:00Z"),
   signupPrioEndDate: new Date("2026-12-27T05:00:00Z"),
   signupEndDate: new Date("2026-12-28T05:00:00Z"),
   startDate: new Date("2027-01-04T05:00:00Z"),
+  spreadsheets: {
+    signups: sheetUrl(SIGNUPS_ID),
+    subLog: sheetUrl(SUBLOG_ID),
+    // A bare ID works too.
+    rosters: ROSTERS_ID,
+  },
 };
 
 const HEAD_OF_LEAGUE_ROLE = "head-of-league";
@@ -103,6 +97,27 @@ const GRANTS: Record<string, string[]> = {
   [LEAGUE_ADMIN_ROLE]: ["league_admin"],
 };
 
+describe("parseSpreadsheetId", () => {
+  it.each([
+    [sheetUrl(SIGNUPS_ID), SIGNUPS_ID],
+    [`https://docs.google.com/spreadsheets/d/${SIGNUPS_ID}`, SIGNUPS_ID],
+    [
+      `https://docs.google.com/spreadsheets/u/1/d/${SIGNUPS_ID}/edit`,
+      SIGNUPS_ID,
+    ],
+    [`  ${SIGNUPS_ID}  `, SIGNUPS_ID],
+  ])("reads %s", (link, id) => {
+    expect(parseSpreadsheetId(link)).toBe(id);
+  });
+
+  it.each(["", "S16 signups", "https://example.com/not-a-sheet"])(
+    "rejects %p",
+    (link) => {
+      expect(parseSpreadsheetId(link)).toBeNull();
+    },
+  );
+});
+
 describe("LeagueSeasonService", () => {
   const holds = (actor: Actor, permission: string) =>
     actor.roleIds.some((r) => GRANTS[r]?.includes(permission));
@@ -116,7 +131,6 @@ describe("LeagueSeasonService", () => {
       }
     }),
   } as unknown as AuthService;
-  let drive: jest.Mocked<DriveClient>;
   let sheets: jest.Mocked<SheetsClient>;
   let db: {
     getLeagueSeasons: jest.Mock;
@@ -126,132 +140,90 @@ describe("LeagueSeasonService", () => {
   let service: LeagueSeasonService;
 
   beforeEach(() => {
-    drive = {
-      getFile: jest.fn().mockResolvedValue({
-        id: "template-folder",
-        name: "COPY THESE FOR NEW SEASON",
-        mimeType: "application/vnd.google-apps.folder",
-        parents: ["league-ops"],
-      }),
-      listFolder: jest.fn().mockResolvedValue(TEMPLATE_FILES),
-      copyFile: jest.fn(
-        async (fileId: string, name: string, _parentId: string) => ({
-          id: `copy-of-${fileId}`,
-          name,
-          mimeType: SPREADSHEET_MIME_TYPE,
-          webViewLink: `https://docs.google.com/spreadsheets/d/copy-of-${fileId}`,
-        }),
-      ),
-      trashFile: jest.fn().mockResolvedValue(undefined),
-    };
     sheets = {
       appendRow: jest.fn(),
       getValues: jest.fn(),
-      getSheetTitles: jest.fn(async (id: string) => TABS[id] ?? []),
+      getSheetTitles: jest.fn(async (id: string) => {
+        if (!TABS[id]) throw new Error("404 NOT_FOUND");
+        return TABS[id];
+      }),
     };
     db = {
       getLeagueSeasons: jest.fn().mockResolvedValue([S15]),
       insertLeagueSeason: jest.fn().mockResolvedValue("s16"),
       updateLeagueSeasonDates: jest.fn().mockResolvedValue(undefined),
     };
-    service = new LeagueSeasonService(
-      db as unknown as DB,
-      authService,
-      drive,
-      sheets,
-      {
-        templateFolderId: "template-folder",
-      },
-    );
+    service = new LeagueSeasonService(db as unknown as DB, authService, sheets);
   });
 
   describe("createSeason", () => {
-    it("copies the three templates into the league folder and links all four sheets", async () => {
-      const result = await service.createSeason(HEAD_OF_LEAGUE, {
-        name: "S16",
-        ...S16_DATES,
-      });
-
-      expect(drive.copyFile.mock.calls).toEqual([
-        ["tpl-signups", "S16 Signups & Placement Matches", "league-ops"],
-        ["tpl-sublog", "S16 Sub Input Log (Responses)", "league-ops"],
-        ["tpl-rosters", "S16 Rosters", "league-ops"],
-      ]);
+    it("links all four sheets into the three linked spreadsheets", async () => {
+      const result = await service.createSeason(HEAD_OF_LEAGUE, S16);
 
       const insert: LeagueSeasonInsert = db.insertLeagueSeason.mock.calls[0][0];
       expect(insert).toEqual({
         name: "S16",
-        ...S16_DATES,
+        signupStartDate: S16.signupStartDate,
+        signupPrioEndDate: S16.signupPrioEndDate,
+        signupEndDate: S16.signupEndDate,
+        startDate: S16.startDate,
         signupSheet: {
           name: "S16 signup sheet",
-          spreadsheetId: "copy-of-tpl-signups",
+          spreadsheetId: SIGNUPS_ID,
           tabName: "Discord Submittals",
           rangeStart: "A1",
         },
         subSheet: {
           name: "S16 sub request",
-          spreadsheetId: "copy-of-tpl-sublog",
+          spreadsheetId: SUBLOG_ID,
           tabName: "DIV 1 Log",
           rangeStart: "A1",
         },
         rosterChangeSheet: {
           name: "S16 roster change",
-          spreadsheetId: "copy-of-tpl-sublog",
+          spreadsheetId: SUBLOG_ID,
           tabName: "Roster Change Requests",
           rangeStart: "A1",
         },
         rosterSheet: {
           name: "S16 roster",
-          spreadsheetId: "copy-of-tpl-rosters",
+          spreadsheetId: ROSTERS_ID,
           tabName: "DIV 1",
           rangeStart: "A2",
         },
       });
-
-      expect(result.seasonId).toBe("s16");
-      expect(result.spreadsheets.signups.webViewLink).toContain(
-        "copy-of-tpl-signups",
-      );
-      expect(result.manualTemplates.map((f) => f.name)).toEqual([
-        "S## League Available Sub Form",
-      ]);
-      expect(drive.trashFile).not.toHaveBeenCalled();
-    });
-
-    it("uses an explicit destination folder when configured", async () => {
-      service = new LeagueSeasonService(
-        db as unknown as DB,
-        authService,
-        drive,
-        sheets,
-        {
-          templateFolderId: "template-folder",
-          destinationFolderId: "elsewhere",
+      expect(result).toEqual({
+        seasonId: "s16",
+        name: "S16",
+        dates: {
+          signupStartDate: S16.signupStartDate,
+          signupPrioEndDate: S16.signupPrioEndDate,
+          signupEndDate: S16.signupEndDate,
+          startDate: S16.startDate,
         },
-      );
-      await service.createSeason(HEAD_OF_LEAGUE, { name: "S16", ...S16_DATES });
-      expect(drive.getFile).not.toHaveBeenCalled();
-      expect(drive.copyFile.mock.calls.every((c) => c[2] === "elsewhere")).toBe(
-        true,
-      );
+        spreadsheetIds: {
+          signups: SIGNUPS_ID,
+          subLog: SUBLOG_ID,
+          rosters: ROSTERS_ID,
+        },
+      });
     });
 
-    it("rejects a duplicate season name without copying anything", async () => {
+    it("rejects a duplicate season name", async () => {
       await expect(
-        service.createSeason(HEAD_OF_LEAGUE, { name: "s15", ...S16_DATES }),
+        service.createSeason(HEAD_OF_LEAGUE, { ...S16, name: "s15" }),
       ).rejects.toThrow("A season named S15 already exists.");
-      expect(drive.copyFile).not.toHaveBeenCalled();
+      expect(db.insertLeagueSeason).not.toHaveBeenCalled();
     });
 
     it("rejects a signup window that overlaps another season", async () => {
       await expect(
         service.createSeason(HEAD_OF_LEAGUE, {
-          name: "S16",
-          ...S16_DATES,
+          ...S16,
           signupStartDate: new Date("2026-08-01T00:00:00Z"),
         }),
       ).rejects.toThrow(/overlap S15/);
-      expect(drive.copyFile).not.toHaveBeenCalled();
+      expect(db.insertLeagueSeason).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -277,109 +249,86 @@ describe("LeagueSeasonService", () => {
       ],
     ])("rejects dates where %s", async (_label, override, message) => {
       await expect(
-        service.createSeason(HEAD_OF_LEAGUE, {
-          name: "S16",
-          ...S16_DATES,
-          ...override,
-        }),
+        service.createSeason(HEAD_OF_LEAGUE, { ...S16, ...override }),
       ).rejects.toThrow(message);
-      expect(drive.copyFile).not.toHaveBeenCalled();
-    });
-
-    it("explains a missing template", async () => {
-      drive.listFolder.mockResolvedValueOnce(
-        TEMPLATE_FILES.filter((f) => f.id !== "tpl-rosters"),
-      );
-      await expect(
-        service.createSeason(HEAD_OF_LEAGUE, { name: "S16", ...S16_DATES }),
-      ).rejects.toThrow(/Rosters .* found 0/);
-    });
-
-    it("explains an ambiguous template", async () => {
-      drive.listFolder.mockResolvedValueOnce([
-        ...TEMPLATE_FILES,
-        {
-          id: "tpl-rosters-2",
-          name: "S## Rosters (old)",
-          mimeType: SPREADSHEET_MIME_TYPE,
-        },
-      ]);
-      await expect(
-        service.createSeason(HEAD_OF_LEAGUE, { name: "S16", ...S16_DATES }),
-      ).rejects.toThrow(/found 2: S## Rosters, S## Rosters \(old\)/);
-    });
-
-    it("explains a template missing a required tab", async () => {
-      sheets.getSheetTitles.mockImplementation(async (id: string) =>
-        id === "tpl-sublog" ? ["Available Subs", "DIV 1 Log"] : TABS[id],
-      );
-      await expect(
-        service.createSeason(HEAD_OF_LEAGUE, { name: "S16", ...S16_DATES }),
-      ).rejects.toThrow(
-        '"S## Sub Input Log (Responses)" is missing tab(s): Roster Change Requests.',
-      );
-      expect(drive.copyFile).not.toHaveBeenCalled();
-    });
-
-    it("explains when the service account can't read the templates", async () => {
-      sheets.getSheetTitles.mockRejectedValueOnce(
-        new Error("403 PERMISSION_DENIED"),
-      );
-      await expect(
-        service.createSeason(HEAD_OF_LEAGUE, { name: "S16", ...S16_DATES }),
-      ).rejects.toThrow(
-        /service account can't open .*Add it to the league Shared Drive/,
-      );
-      expect(drive.copyFile).not.toHaveBeenCalled();
-    });
-
-    it("trashes copies already made when a later copy fails", async () => {
-      drive.copyFile
-        .mockResolvedValueOnce({
-          id: "c1",
-          name: "x",
-          mimeType: SPREADSHEET_MIME_TYPE,
-        })
-        .mockRejectedValueOnce(new Error("storageQuotaExceeded"));
-      await expect(
-        service.createSeason(HEAD_OF_LEAGUE, { name: "S16", ...S16_DATES }),
-      ).rejects.toThrow("storageQuotaExceeded");
-      expect(drive.trashFile.mock.calls).toEqual([["c1"]]);
       expect(db.insertLeagueSeason).not.toHaveBeenCalled();
     });
 
-    it("trashes all copies when the database insert fails", async () => {
-      db.insertLeagueSeason.mockRejectedValueOnce(
-        new Error("constraint violation"),
-      );
+    it("rejects a link that isn't a Google Sheets link", async () => {
       await expect(
-        service.createSeason(HEAD_OF_LEAGUE, { name: "S16", ...S16_DATES }),
-      ).rejects.toThrow("constraint violation");
-      expect(drive.trashFile.mock.calls.map((c) => c[0]).sort()).toEqual([
-        "copy-of-tpl-rosters",
-        "copy-of-tpl-signups",
-        "copy-of-tpl-sublog",
-      ]);
+        service.createSeason(HEAD_OF_LEAGUE, {
+          ...S16,
+          spreadsheets: { ...S16.spreadsheets, subLog: "the sub log" },
+        }),
+      ).rejects.toThrow("The Sub Input Log link isn't a Google Sheets link.");
+      expect(sheets.getSheetTitles).not.toHaveBeenCalled();
+    });
+
+    it("rejects the same spreadsheet linked twice", async () => {
+      await expect(
+        service.createSeason(HEAD_OF_LEAGUE, {
+          ...S16,
+          spreadsheets: { ...S16.spreadsheets, rosters: SIGNUPS_ID },
+        }),
+      ).rejects.toThrow(
+        "The Signups and Rosters links are the same spreadsheet.",
+      );
+    });
+
+    it("rejects a spreadsheet already linked to another season", async () => {
+      await expect(
+        service.createSeason(HEAD_OF_LEAGUE, {
+          ...S16,
+          spreadsheets: {
+            ...S16.spreadsheets,
+            rosters: sheetUrl(S15_ROSTERS_ID),
+          },
+        }),
+      ).rejects.toThrow(
+        "The Rosters spreadsheet is already linked to S15. Copy a fresh one from the template.",
+      );
+      expect(db.insertLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("explains a spreadsheet missing a required tab", async () => {
+      sheets.getSheetTitles.mockImplementation(async (id: string) =>
+        id === SUBLOG_ID ? ["Available Subs", "DIV 1 Log"] : TABS[id],
+      );
+      await expect(service.createSeason(HEAD_OF_LEAGUE, S16)).rejects.toThrow(
+        "The Sub Input Log spreadsheet is missing tab(s): Roster Change Requests.",
+      );
+      expect(db.insertLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("explains when the service account can't open a spreadsheet", async () => {
+      sheets.getSheetTitles.mockRejectedValueOnce(
+        new Error("403 PERMISSION_DENIED"),
+      );
+      await expect(service.createSeason(HEAD_OF_LEAGUE, S16)).rejects.toThrow(
+        /service account can't open the Signups spreadsheet\. .*share the spreadsheet with the service account/,
+      );
+      expect(db.insertLeagueSeason).not.toHaveBeenCalled();
     });
   });
 
   describe("permissions", () => {
     it("creates a season for any manage_seasons holder", async () => {
       await expect(
-        service.createSeason(SEASON_MANAGER, { name: "S16", ...S16_DATES }),
+        service.createSeason(SEASON_MANAGER, S16),
       ).resolves.toMatchObject({ seasonId: "s16" });
     });
 
-    it("refuses other league admins before touching Drive", async () => {
+    it("refuses other league admins before reading anything", async () => {
       for (const actor of [LEAGUE_ADMIN, SCRIM_ADMIN]) {
-        await expect(
-          service.createSeason(actor, { name: "S16", ...S16_DATES }),
-        ).rejects.toThrow(UnauthorizedError);
+        await expect(service.createSeason(actor, S16)).rejects.toThrow(
+          UnauthorizedError,
+        );
       }
       await expect(
         service.updateSeasonDates(LEAGUE_ADMIN, "S15", {}),
       ).rejects.toThrow(UnauthorizedError);
-      expect(drive.listFolder).not.toHaveBeenCalled();
+      expect(sheets.getSheetTitles).not.toHaveBeenCalled();
+      expect(db.getLeagueSeasons).not.toHaveBeenCalled();
       expect(db.insertLeagueSeason).not.toHaveBeenCalled();
       expect(db.updateLeagueSeasonDates).not.toHaveBeenCalled();
     });

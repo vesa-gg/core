@@ -42,10 +42,8 @@ export * from "./services/scrim-service";
 export * from "./services/signups";
 export * from "./services/static-values";
 
-// Google APIs (fetch + Web Crypto)
-export * from "./google/auth";
+// Google Sheets (fetch + Web Crypto)
 export * from "./google/sheets-client";
-export * from "./google/drive-client";
 
 // Repositories
 export * from "./repositories/league-application.repository";
