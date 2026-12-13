@@ -20,7 +20,9 @@ CREATE TABLE public.league_application_forms (
     created_at timestamptz DEFAULT now() NOT NULL,
     -- Bumped by every edit, so an editor working from an older copy is refused.
     updated_at timestamptz DEFAULT now() NOT NULL,
-    locked_at timestamptz
+    locked_at timestamptz,
+    -- Target of league_team_applications' form version key below.
+    UNIQUE (id, updated_at)
 );
 
 CREATE TABLE public.league_application_questions (
@@ -59,6 +61,10 @@ CREATE TABLE public.league_team_applications (
         ON UPDATE CASCADE ON DELETE CASCADE,
     form_id uuid NOT NULL REFERENCES public.league_application_forms (id)
         ON UPDATE CASCADE ON DELETE RESTRICT,
+    -- The form's updated_at when the answers were checked against it. If the
+    -- form was edited in between, this key fails and the signup rolls back,
+    -- so answers are never stored against questions they weren't checked on.
+    form_updated_at timestamptz NOT NULL,
     -- Answers keyed by league_application_questions.key: text and single
     -- choice are strings, multi choice is an array of option values.
     answers jsonb NOT NULL,
@@ -73,7 +79,11 @@ CREATE TABLE public.league_team_applications (
     review_notes text,
     reviewed_by_player_id uuid REFERENCES public.players (id)
         ON UPDATE CASCADE ON DELETE SET NULL,
-    reviewed_at timestamptz
+    reviewed_at timestamptz,
+    CONSTRAINT league_team_applications_form_version_fkey
+        FOREIGN KEY (form_id, form_updated_at)
+        REFERENCES public.league_application_forms (id, updated_at)
+        ON UPDATE NO ACTION ON DELETE RESTRICT
 );
 
 CREATE INDEX league_team_applications_form_id_idx

@@ -287,9 +287,25 @@ describe("LeagueDbRepository", () => {
         // Saved with the team in one request (DB.insertLeagueSignup).
         expect(insertLeagueSignupSpy.mock.calls[0][3]).toEqual({
           formId: "form-uuid",
+          formUpdatedAt: applicationForm().updatedAt,
           answers: validAnswers(),
           submittedByPlayerId: "p2-uuid",
         });
+      });
+
+      it("Should explain a form edited after the answers were checked", async () => {
+        insertLeagueSignupSpy.mockRejectedValueOnce(
+          new Error(
+            'Foreign key violation. insert or update on table "league_team_applications" violates foreign key constraint "league_team_applications_form_version_fkey"',
+          ),
+        );
+        await expect(
+          repo.writeSignup({
+            ...signupData,
+            application: { form: applicationForm(), answers: validAnswers() },
+            submittedByDiscordId: "player1id",
+          }),
+        ).rejects.toThrow("questions changed while you were filling them in");
       });
 
       it("Should refuse a signup without one when the season has a form", async () => {

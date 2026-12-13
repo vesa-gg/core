@@ -807,6 +807,8 @@ export abstract class DB {
     players: LeagueTeamPlayerInsert[],
     application?: {
       formId: string;
+      /** The form's updatedAt the answers were checked against. */
+      formUpdatedAt: string;
       answers: LeagueApplicationAnswers;
       submittedByPlayerId: string;
     },
@@ -838,6 +840,8 @@ export abstract class DB {
         application: {
           data: {
             form_id: application.formId,
+            // Fails the form version key if the form was edited since.
+            form_updated_at: application.formUpdatedAt,
             answers: application.answers as GqlInput,
             submitted_by_player_id: application.submittedByPlayerId,
           },

@@ -41,6 +41,7 @@ describe("DB.insertLeagueSignup", () => {
   it("saves the team, players and application in one request", async () => {
     const result = await insert("season-uuid", team, players, {
       formId: "form-uuid",
+      formUpdatedAt: "2026-11-01T00:00:00.123456+00:00",
       answers: { why: "fun" },
       submittedByPlayerId: "p2",
     });
@@ -51,7 +52,7 @@ describe("DB.insertLeagueSignup", () => {
     // team id and Hasura fills it in.
     expect(mutation).toContain('league_team_players: {data: [{player_id: "p1"');
     expect(mutation).toContain(
-      'application: {data: {form_id: "form-uuid", answers: {why: "fun"}, submitted_by_player_id: "p2"}}',
+      'application: {data: {form_id: "form-uuid", form_updated_at: "2026-11-01T00:00:00.123456+00:00", answers: {why: "fun"}, submitted_by_player_id: "p2"}}',
     );
     expect(mutation).not.toContain("team_id");
     expect(mutation).not.toMatch(/\bid: "/);
@@ -74,6 +75,7 @@ describe("DB.insertLeagueSignup", () => {
     const attack = '"} ) { delete_players(where: {}) { affected_rows } } #';
     await insert("season-uuid", { ...team, teamName: attack }, players, {
       formId: "form-uuid",
+      formUpdatedAt: "2026-11-01T00:00:00.123456+00:00",
       answers: { why: attack },
       submittedByPlayerId: "p1",
     });
