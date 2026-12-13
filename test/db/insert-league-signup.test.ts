@@ -30,10 +30,11 @@ describe("DB.insertLeagueSignup", () => {
     db = new DbMock();
     customQuerySpy = jest
       .spyOn(db, "customQuery")
-      .mockResolvedValueOnce({ insert_league_teams_one: { id: "team-uuid" } })
       .mockResolvedValueOnce({
-        league_teams_aggregate: { aggregate: { count: 4 } },
-      });
+        league_teams_aggregate: { aggregate: { count: 3 } },
+        league_team_players: [],
+      })
+      .mockResolvedValueOnce({ insert_league_teams_one: { id: "team-uuid" } });
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -46,7 +47,7 @@ describe("DB.insertLeagueSignup", () => {
       submittedByPlayerId: "p2",
     });
 
-    const mutation = customQuerySpy.mock.calls[0][0] as string;
+    const mutation = customQuerySpy.mock.calls[1][0] as string;
     expect(mutation).toContain("insert_league_teams_one");
     // Players and application are nested in the team, so Postgres makes the
     // team id and Hasura fills it in.
@@ -65,7 +66,7 @@ describe("DB.insertLeagueSignup", () => {
   it("leaves the application out when there is none", async () => {
     await insert("season-uuid", team, players);
 
-    const mutation = customQuerySpy.mock.calls[0][0] as string;
+    const mutation = customQuerySpy.mock.calls[1][0] as string;
     expect(mutation).toContain("league_team_players: {data:");
     expect(mutation).not.toContain("application:");
     expect(mutation).not.toContain("update_league_application_forms");
@@ -80,9 +81,54 @@ describe("DB.insertLeagueSignup", () => {
       submittedByPlayerId: "p1",
     });
 
-    const mutation = customQuerySpy.mock.calls[0][0] as string;
+    const mutation = customQuerySpy.mock.calls[1][0] as string;
     expect(mutation).toContain(`team_name: ${JSON.stringify(attack)}`);
     expect(mutation).toContain(`answers: {why: ${JSON.stringify(attack)}}`);
     expect(mutation).not.toContain(`"${attack}"`);
+  });
+
+  it("checks the players and counts earlier teams before saving", async () => {
+    await insert("season-uuid", team, players);
+
+    expect(customQuerySpy).toHaveBeenCalledTimes(2);
+    const check = customQuerySpy.mock.calls[0][0] as string;
+    expect(check).toContain('player_id: { _in: ["p1", "p2", "p3"] }');
+    expect(check).toContain(
+      'league_team: { season_id: { _eq: "season-uuid" }, status: { _neq: "dropped" }, _not: { application: { review_status: { _eq: "rejected" } } } }',
+    );
+    expect(check).not.toContain("mutation");
+  });
+
+  it("refuses a player already on a team this season, saving nothing", async () => {
+    customQuerySpy.mockReset().mockResolvedValueOnce({
+      league_teams_aggregate: { aggregate: { count: 3 } },
+      league_team_players: [
+        {
+          player: { display_name: "Ace" },
+          league_team: { team_name: "Night Owls" },
+        },
+      ],
+    });
+
+    await expect(insert("season-uuid", team, players)).rejects.toThrow(
+      "Ace is already on Night Owls this season. If that team is yours, it's already signed up.",
+    );
+    expect(customQuerySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves nothing when the check fails, so a retry can't duplicate the team", async () => {
+    customQuerySpy.mockReset().mockRejectedValueOnce(new Error("network"));
+
+    await expect(insert("season-uuid", team, players)).rejects.toThrow(
+      "network",
+    );
+    expect(customQuerySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("numbers the signup after the teams already in", async () => {
+    await expect(insert("season-uuid", team, players)).resolves.toEqual({
+      teamId: "team-uuid",
+      signupNumber: 4,
+    });
   });
 });
