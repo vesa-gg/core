@@ -32,6 +32,9 @@ describe("LeagueApplicationService", () => {
     roleIds: ["r"],
   };
   const now = new Date("2026-12-10T00:00:00Z");
+  // stored()'s updatedAt, as a player or reviewer would have loaded it.
+  const loadedAt = "2026-12-01T00:00:00Z";
+  const loaded = { updatedAt: loadedAt, reviewedAt: null };
 
   function stored(
     overrides: Partial<StoredLeagueApplication> = {},
@@ -162,33 +165,42 @@ describe("LeagueApplicationService", () => {
     it("lets any of the three players edit while pending and open", async () => {
       const updateSpy = jest
         .spyOn(repo, "updateAnswers")
-        .mockResolvedValue(true);
+        .mockResolvedValue("2026-12-09T00:00:00Z");
       const answers = { ...validAnswers(), howFoundVesa: "A friend" };
 
       const view = await service.editTeamApplication(
         { id: "d3", displayName: "Player 3" },
         "team-uuid",
         answers,
+        loadedAt,
         now,
       );
 
-      expect(updateSpy).toHaveBeenCalledWith("team-uuid", answers);
+      expect(updateSpy).toHaveBeenCalledWith("team-uuid", answers, loadedAt);
       expect(view.answers).toEqual(answers);
+      expect(view.updatedAt).toBe("2026-12-09T00:00:00Z");
     });
 
     it("refuses edits from outside the team, after signups close, or once reviewed", async () => {
       const updateSpy = jest
         .spyOn(repo, "updateAnswers")
-        .mockResolvedValue(true);
+        .mockResolvedValue("2026-12-09T00:00:00Z");
 
       await expect(
-        service.editTeamApplication(outsider, "team-uuid", validAnswers(), now),
+        service.editTeamApplication(
+          outsider,
+          "team-uuid",
+          validAnswers(),
+          loadedAt,
+          now,
+        ),
       ).rejects.toThrow(LeagueApplicationAccessError);
       await expect(
         service.editTeamApplication(
           player,
           "team-uuid",
           validAnswers(),
+          loadedAt,
           new Date("2026-12-21T00:00:00Z"),
         ),
       ).rejects.toThrow("Signups for this season have closed");
@@ -197,21 +209,47 @@ describe("LeagueApplicationService", () => {
         .spyOn(repo, "getApplication")
         .mockResolvedValue(stored({ reviewStatus: "accepted" }));
       await expect(
-        service.editTeamApplication(player, "team-uuid", validAnswers(), now),
+        service.editTeamApplication(
+          player,
+          "team-uuid",
+          validAnswers(),
+          loadedAt,
+          now,
+        ),
       ).rejects.toThrow("already been reviewed");
       expect(updateSpy).not.toHaveBeenCalled();
     });
 
-    it("reports a review that lands mid-edit", async () => {
-      jest.spyOn(repo, "updateAnswers").mockResolvedValue(false);
+    it("refuses to overwrite a teammate's newer edit", async () => {
+      const updateSpy = jest.spyOn(repo, "updateAnswers");
       await expect(
-        service.editTeamApplication(player, "team-uuid", validAnswers(), now),
+        service.editTeamApplication(
+          player,
+          "team-uuid",
+          validAnswers(),
+          "2026-11-30T00:00:00Z",
+          now,
+        ),
+      ).rejects.toThrow("changed this application since you opened it");
+      expect(updateSpy).not.toHaveBeenCalled();
+    });
+
+    it("reports a teammate's save or a review that lands mid-edit", async () => {
+      jest.spyOn(repo, "updateAnswers").mockResolvedValue(null);
+      await expect(
+        service.editTeamApplication(
+          player,
+          "team-uuid",
+          validAnswers(),
+          loadedAt,
+          now,
+        ),
       ).rejects.toThrow(LeagueApplicationStateError);
     });
 
     it("validates edited answers against the application's own form", async () => {
       await expect(
-        service.editTeamApplication(player, "team-uuid", {}, now),
+        service.editTeamApplication(player, "team-uuid", {}, loadedAt, now),
       ).rejects.toThrow(LeagueApplicationValidationError);
     });
   });
@@ -229,7 +267,9 @@ describe("LeagueApplicationService", () => {
 
     it("records the reviewer and score", async () => {
       canSpy.mockResolvedValue(true);
-      const setReviewSpy = jest.spyOn(repo, "setReview").mockResolvedValue();
+      const setReviewSpy = jest
+        .spyOn(repo, "setReview")
+        .mockResolvedValue("2026-12-10T00:00:00Z");
       const review = {
         reviewStatus: "accepted" as const,
         vesaAffinityScore: 9,
@@ -240,27 +280,69 @@ describe("LeagueApplicationService", () => {
         reviewer,
         "team-uuid",
         review,
+        loaded,
       );
 
       expect(setReviewSpy).toHaveBeenCalledWith(
         "team-uuid",
         review,
         "reviewer-player",
+        loaded,
       );
       expect(result).toMatchObject({
         ...review,
         reviewedByPlayerId: "reviewer-player",
+        reviewedAt: "2026-12-10T00:00:00Z",
       });
+    });
+
+    it("refuses a review of answers the reviewer didn't load", async () => {
+      canSpy.mockResolvedValue(true);
+      const setReviewSpy = jest.spyOn(repo, "setReview");
+      const review = {
+        reviewStatus: "accepted" as const,
+        vesaAffinityScore: 9,
+        reviewNotes: null,
+      };
+
+      // The team edited after the reviewer opened it.
+      jest
+        .spyOn(repo, "getApplication")
+        .mockResolvedValue(stored({ updatedAt: "2026-12-05T00:00:00Z" }));
+      await expect(
+        service.reviewApplication(reviewer, "team-uuid", review, loaded),
+      ).rejects.toThrow("changed since you opened it");
+
+      // Another reviewer saved after this one opened it.
+      jest
+        .spyOn(repo, "getApplication")
+        .mockResolvedValue(stored({ reviewedAt: "2026-12-05T00:00:00Z" }));
+      await expect(
+        service.reviewApplication(reviewer, "team-uuid", review, loaded),
+      ).rejects.toThrow("changed since you opened it");
+      expect(setReviewSpy).not.toHaveBeenCalled();
+
+      // Or it changed between the check and the write.
+      jest.spyOn(repo, "getApplication").mockResolvedValue(stored());
+      setReviewSpy.mockResolvedValue(null);
+      await expect(
+        service.reviewApplication(reviewer, "team-uuid", review, loaded),
+      ).rejects.toThrow(LeagueApplicationStateError);
     });
 
     it("rejects an unknown status or a non-numeric score", async () => {
       canSpy.mockResolvedValue(true);
       await expect(
-        service.reviewApplication(reviewer, "team-uuid", {
-          reviewStatus: "maybe" as never,
-          vesaAffinityScore: NaN,
-          reviewNotes: null,
-        }),
+        service.reviewApplication(
+          reviewer,
+          "team-uuid",
+          {
+            reviewStatus: "maybe" as never,
+            vesaAffinityScore: NaN,
+            reviewNotes: null,
+          },
+          loaded,
+        ),
       ).rejects.toThrow(LeagueApplicationValidationError);
     });
   });
@@ -346,6 +428,23 @@ describe("LeagueApplicationService", () => {
       expect(createSpy.mock.calls[0][2].map((q) => q.key)).toEqual(
         questionInputs.map((q) => q.key),
       );
+    });
+
+    it("sets a season's form and returns the season as changed", async () => {
+      jest.spyOn(repo, "setSeasonForm").mockResolvedValue({
+        seasonId: "season-uuid",
+        applicationFormId: "form-uuid",
+      });
+      expect(
+        await service.setSeasonForm(reviewer, "season-uuid", "form-uuid"),
+      ).toEqual({ seasonId: "season-uuid", applicationFormId: "form-uuid" });
+    });
+
+    it("refuses a season that doesn't exist", async () => {
+      jest.spyOn(repo, "setSeasonForm").mockResolvedValue(null);
+      await expect(
+        service.setSeasonForm(reviewer, "no-such-season", "form-uuid"),
+      ).rejects.toThrow("Season not found");
     });
 
     it("are limited to reviewers", async () => {

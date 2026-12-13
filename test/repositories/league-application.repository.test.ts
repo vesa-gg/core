@@ -102,13 +102,34 @@ describe("LeagueApplicationRepository", () => {
     expect(query).toContain('form_id: "form-uuid"');
   });
 
-  it("only updates answers of a pending application", async () => {
+  it("only updates answers of a pending application nobody changed since", async () => {
     customQuerySpy.mockResolvedValue({
-      update_league_team_applications: { affected_rows: 0 },
+      update_league_team_applications: { returning: [] },
     });
 
-    expect(await repo.updateAnswers("team-uuid", { why: "fun" })).toBe(false);
+    expect(
+      await repo.updateAnswers(
+        "team-uuid",
+        { why: "fun" },
+        "2026-12-02T00:00:00.123456+00:00",
+      ),
+    ).toBeNull();
     expect(lastQuery()).toContain('review_status: { _eq: "pending" }');
+    expect(lastQuery()).toContain(
+      'updated_at: { _eq: "2026-12-02T00:00:00.123456+00:00" }',
+    );
+  });
+
+  it("returns the new updated_at after an edit", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: {
+        returning: [{ updated_at: "2026-12-03T00:00:00+00:00" }],
+      },
+    });
+
+    expect(
+      await repo.updateAnswers("team-uuid", { why: "fun" }, "2026-12-02"),
+    ).toBe("2026-12-03T00:00:00+00:00");
   });
 
   it("maps an application with its team and season", async () => {
@@ -157,18 +178,63 @@ describe("LeagueApplicationRepository", () => {
     expect(lastQuery()).toContain("order_by: { submitted_at: desc }");
   });
 
-  it("writes a review", async () => {
-    customQuerySpy.mockResolvedValue({});
-    await repo.setReview(
+  it("writes a review only on the answers and review the reviewer loaded", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: {
+        returning: [{ reviewed_at: "2026-12-05T00:00:00+00:00" }],
+      },
+    });
+    const reviewedAt = await repo.setReview(
       "team-uuid",
       { reviewStatus: "accepted", vesaAffinityScore: 8, reviewNotes: null },
       "reviewer-uuid",
+      { updatedAt: "2026-12-02T00:00:00+00:00", reviewedAt: null },
     );
 
     const query = lastQuery();
+    expect(reviewedAt).toBe("2026-12-05T00:00:00+00:00");
     expect(query).toContain('review_status: "accepted"');
     expect(query).toContain("vesa_affinity_score: 8");
     expect(query).toContain("review_notes: null");
     expect(query).toContain('reviewed_by_player_id: "reviewer-uuid"');
+    expect(query).toContain('updated_at: { _eq: "2026-12-02T00:00:00+00:00" }');
+    expect(query).toContain("reviewed_at: { _is_null: true }");
+  });
+
+  it("matches an earlier review's time when re-reviewing", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: { returning: [] },
+    });
+    expect(
+      await repo.setReview(
+        "team-uuid",
+        {
+          reviewStatus: "rejected",
+          vesaAffinityScore: null,
+          reviewNotes: null,
+        },
+        "reviewer-uuid",
+        { updatedAt: "u", reviewedAt: "2026-12-04T00:00:00+00:00" },
+      ),
+    ).toBeNull();
+    expect(lastQuery()).toContain(
+      'reviewed_at: { _eq: "2026-12-04T00:00:00+00:00" }',
+    );
+  });
+
+  it("reports a season that doesn't exist", async () => {
+    customQuerySpy.mockResolvedValue({ update_league_seasons_by_pk: null });
+    expect(await repo.setSeasonForm("nope", "form-uuid")).toBeNull();
+
+    customQuerySpy.mockResolvedValue({
+      update_league_seasons_by_pk: {
+        id: "season-uuid",
+        application_form_id: "form-uuid",
+      },
+    });
+    expect(await repo.setSeasonForm("season-uuid", "form-uuid")).toEqual({
+      seasonId: "season-uuid",
+      applicationFormId: "form-uuid",
+    });
   });
 });

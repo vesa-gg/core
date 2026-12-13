@@ -164,17 +164,31 @@ export class LeagueApplicationRepository {
     `);
   }
 
-  async setSeasonForm(seasonId: string, formId: string | null): Promise<void> {
-    await this.db.customQuery(`
+  /** Returns the season as changed, or null when no season has that id. */
+  async setSeasonForm(
+    seasonId: string,
+    formId: string | null,
+  ): Promise<{ seasonId: string; applicationFormId: string | null } | null> {
+    const result = (await this.db.customQuery(`
       mutation SetLeagueSeasonApplicationForm {
         update_league_seasons_by_pk(
           pk_columns: { id: ${gqlLiteral(seasonId)} }
           _set: { application_form_id: ${gqlLiteral(formId)} }
         ) {
           id
+          application_form_id
         }
       }
-    `);
+    `)) as unknown as {
+      update_league_seasons_by_pk: {
+        id: string;
+        application_form_id: string | null;
+      } | null;
+    };
+    const row = result.update_league_seasons_by_pk;
+    return row
+      ? { seasonId: row.id, applicationFormId: row.application_form_id }
+      : null;
   }
 
   async getApplication(
@@ -235,37 +249,63 @@ export class LeagueApplicationRepository {
    * Replaces the answers while the application is still pending. Returns
    * false when nothing was updated (it was reviewed in the meantime).
    */
+  /**
+   * Replaces the answers if the application is still pending and unchanged
+   * since `loadedUpdatedAt` (its updated_at as read, passed back exactly).
+   * Returns the new updated_at, or null when nothing was changed.
+   */
   async updateAnswers(
     teamId: string,
     answers: LeagueApplicationAnswers,
-  ): Promise<boolean> {
+    loadedUpdatedAt: string,
+  ): Promise<string | null> {
     const result = (await this.db.customQuery(`
       mutation UpdateLeagueApplicationAnswers {
         update_league_team_applications(
           where: {
             team_id: { _eq: ${gqlLiteral(teamId)} }
             review_status: { _eq: "pending" }
+            updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }
           }
           _set: { answers: ${gqlLiteral(answers as GqlInput)}, updated_at: "now" }
         ) {
-          affected_rows
+          returning {
+            updated_at
+          }
         }
       }
     `)) as unknown as {
-      update_league_team_applications: { affected_rows: number };
+      update_league_team_applications: { returning: { updated_at: string }[] };
     };
-    return result.update_league_team_applications.affected_rows === 1;
+    return (
+      result.update_league_team_applications.returning[0]?.updated_at ?? null
+    );
   }
 
+  /**
+   * Records a review if the application is unchanged since the reviewer
+   * loaded it: same updated_at (answers) and reviewed_at (earlier review), as
+   * read and passed back exactly. Returns the new reviewed_at, or null when
+   * nothing was changed.
+   */
   async setReview(
     teamId: string,
     review: LeagueApplicationReview,
     reviewedByPlayerId: string,
-  ): Promise<void> {
-    await this.db.customQuery(`
+    loaded: { updatedAt: string; reviewedAt: string | null },
+  ): Promise<string | null> {
+    const reviewedAt =
+      loaded.reviewedAt === null
+        ? "{ _is_null: true }"
+        : `{ _eq: ${gqlLiteral(loaded.reviewedAt)} }`;
+    const result = (await this.db.customQuery(`
       mutation SetLeagueApplicationReview {
-        update_league_team_applications_by_pk(
-          pk_columns: { team_id: ${gqlLiteral(teamId)} }
+        update_league_team_applications(
+          where: {
+            team_id: { _eq: ${gqlLiteral(teamId)} }
+            updated_at: { _eq: ${gqlLiteral(loaded.updatedAt)} }
+            reviewed_at: ${reviewedAt}
+          }
           _set: {
             review_status: ${gqlLiteral(review.reviewStatus)}
             vesa_affinity_score: ${gqlLiteral(review.vesaAffinityScore)}
@@ -274,10 +314,17 @@ export class LeagueApplicationRepository {
             reviewed_at: "now"
           }
         ) {
-          team_id
+          returning {
+            reviewed_at
+          }
         }
       }
-    `);
+    `)) as unknown as {
+      update_league_team_applications: { returning: { reviewed_at: string }[] };
+    };
+    return (
+      result.update_league_team_applications.returning[0]?.reviewed_at ?? null
+    );
   }
 }
 

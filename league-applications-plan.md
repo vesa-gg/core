@@ -73,7 +73,7 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 | `GET /api/league-signup` | `getOpenSignup`: `{ open: false }` when no season is open, else the season's form or null. A season without a form takes plain signups (Team & Roster only) |
 | `POST /api/league-signup` | `prepareSignupApplication`, then `LeagueService.signup` through `MirrorLeagueRepository` (Nhost primary, Sheets shadow, the reverse of the bot). Structured JSON with `application: { formId, answers }`, not a prebuilt row. A stale `formId` gets 409; ELO is read from Nhost |
 | `GET /api/league-application/mine` | `listOwnApplications` |
-| `PUT /api/league-application/teams/:teamId` | `editTeamApplication` |
+| `PUT /api/league-application/teams/:teamId` | `editTeamApplication`. Body `{ answers, updatedAt }`, with `updatedAt` as loaded: a teammate's newer save gets 409 instead of being overwritten |
 | `GET /api/league-members?query=` | Discord `GET /guilds/{league guild}/members/search` with the bot token; returns `{discordId, displayName, username, avatarUrl}` |
 | Later: review and form routes | `listApplicationsForReview`, `reviewApplication`, `createForm`, `copyForm`, `updateForm`, `setSeasonForm` |
 
@@ -95,6 +95,7 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 ## Concerns and known gaps
 
 - **Bot signups break once a season has a form:** `LeagueDbRepository` refuses a signup without an application, so the bot needs the link change (future work 5) before a form is set in production.
+- **Edits and reviews check what was loaded:** an edit passes back the `updatedAt` it loaded, and a review passes back `updatedAt` and `reviewedAt`. If the application changed since, it's refused (409), so teammates can't overwrite each other and reviewers can't accept answers they haven't read. Timestamps must be passed back exactly as returned.
 - **Sheets backup only has the first submission:** edits update Nhost but not the sheet, because the sheet is append-only. Appending an "edited" row is an option if admins rely on the sheet.
 - **Website signups now need Discord login and an Nhost season.** The old Worker route wrote a prebuilt row straight to the sheet with no sign-in; the new one goes through core, so production needs `discordLogin` turned on and a `league_seasons` row with open signups and its `signup_sheet` before the new signup page can be used.
 - **Signup errors are shown as core throws them.** Core's league rules throw plain `Error`s written for users (the bot shows them in Discord); a raw Hasura error would be shown the same way.

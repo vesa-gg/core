@@ -60,6 +60,11 @@ export interface OpenLeagueSignup {
   form: LeagueApplicationForm | null;
 }
 
+const STALE_EDIT =
+  "Someone on your team changed this application since you opened it. Reload to see their changes, then edit again.";
+const STALE_REVIEW =
+  "This application changed since you opened it (the team edited it, or another reviewer saved). Reload and review it again.";
+
 export class LeagueApplicationService {
   private repository: LeagueApplicationRepository;
 
@@ -145,10 +150,16 @@ export class LeagueApplicationService {
     return toTeamView(application);
   }
 
+  /**
+   * Replaces a team's answers. `loadedUpdatedAt` is the application's
+   * updatedAt as the player loaded it, passed back unchanged: if a teammate
+   * saved since then, the edit is refused instead of overwriting theirs.
+   */
   async editTeamApplication(
     actor: DiscordUserRef,
     teamId: string,
     rawAnswers: unknown,
+    loadedUpdatedAt: string,
     now: Date = new Date(),
   ): Promise<LeagueApplicationView> {
     const application = await this.requireTeamApplication(actor, teamId);
@@ -164,17 +175,20 @@ export class LeagueApplicationService {
     }
     const form = await this.requireForm(application.formId);
     const answers = validateLeagueApplication(form.questions, rawAnswers);
-    const updated = await this.repository.updateAnswers(teamId, answers);
-    if (!updated) {
-      throw new LeagueApplicationStateError(
-        "This application was reviewed while you were editing, so it can't be changed",
-      );
+    if (application.updatedAt !== loadedUpdatedAt) {
+      throw new LeagueApplicationStateError(STALE_EDIT);
     }
-    return {
-      ...toTeamView(application),
+    const updatedAt = await this.repository.updateAnswers(
+      teamId,
       answers,
-      updatedAt: now.toISOString(),
-    };
+      loadedUpdatedAt,
+    );
+    if (!updatedAt) {
+      // Changed between the read above and the write: a teammate's save or
+      // a review.
+      throw new LeagueApplicationStateError(STALE_EDIT);
+    }
+    return { ...toTeamView(application), answers, updatedAt };
   }
 
   async listApplicationsForReview(
@@ -197,10 +211,17 @@ export class LeagueApplicationService {
     return application;
   }
 
+  /**
+   * Records a review. `loaded` is the application's updatedAt and reviewedAt
+   * as the reviewer loaded it, passed back unchanged: if the team edited
+   * their answers or another reviewer saved since then, the review is
+   * refused, so nobody accepts answers they haven't read.
+   */
   async reviewApplication(
     actor: Actor,
     teamId: string,
     review: LeagueApplicationReview,
+    loaded: { updatedAt: string; reviewedAt: string | null },
   ): Promise<LeagueApplicationReviewView> {
     await this.requireReviewer(actor);
     checkReview(review);
@@ -208,16 +229,30 @@ export class LeagueApplicationService {
     if (!application) {
       throw new LeagueApplicationStateError("No application for this team");
     }
+    if (
+      application.updatedAt !== loaded.updatedAt ||
+      application.reviewedAt !== loaded.reviewedAt
+    ) {
+      throw new LeagueApplicationStateError(STALE_REVIEW);
+    }
     const reviewer = await this.db.insertPlayerIfNotExists(
       actor.id,
       actor.displayName,
     );
-    await this.repository.setReview(teamId, review, reviewer.id);
+    const reviewedAt = await this.repository.setReview(
+      teamId,
+      review,
+      reviewer.id,
+      loaded,
+    );
+    if (!reviewedAt) {
+      throw new LeagueApplicationStateError(STALE_REVIEW);
+    }
     return {
       ...application,
       ...review,
       reviewedByPlayerId: reviewer.id,
-      reviewedAt: new Date().toISOString(),
+      reviewedAt,
     };
   }
 
@@ -265,16 +300,21 @@ export class LeagueApplicationService {
     await this.repository.replaceFormQuestions(formId, name.trim(), checked);
   }
 
+  /** Sets (or, with null, clears) a season's form. Returns the season as changed. */
   async setSeasonForm(
     actor: PermissionSubject,
     seasonId: string,
     formId: string | null,
-  ): Promise<void> {
+  ): Promise<{ seasonId: string; applicationFormId: string | null }> {
     await this.requireReviewer(actor);
     if (formId) {
       await this.requireForm(formId);
     }
-    await this.repository.setSeasonForm(seasonId, formId);
+    const season = await this.repository.setSeasonForm(seasonId, formId);
+    if (!season) {
+      throw new LeagueApplicationStateError("Season not found");
+    }
+    return season;
   }
 
   private async requireReviewer(actor: PermissionSubject): Promise<void> {
