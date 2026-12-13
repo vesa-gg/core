@@ -793,8 +793,7 @@ export abstract class DB {
    * Inserts a league team, its three players and, when given, its league
    * application, in one GraphQL request. Hasura runs every field of one
    * mutation in a single transaction, so either all of it is saved or none
-   * of it is. The team id is generated here so the later fields can use it.
-   * Storing an application also locks its form, so its questions can't
+   * of it is. Storing an application also locks its form, so its questions can't
    * change under answers that exist.
    */
   async insertLeagueSignup(
@@ -813,10 +812,10 @@ export abstract class DB {
     },
   ): Promise<{ teamId: string; signupNumber: number }> {
     const submittedAt = new Date();
-    const teamId = crypto.randomUUID();
 
+    // Nested inserts: Hasura inserts the team, then its players and
+    // application with the team id Postgres generated.
     const teamRow = gqlLiteral({
-      id: teamId,
       season_id: seasonId,
       team_name: team.teamName,
       days_unable_to_play: team.daysUnableToPlay,
@@ -824,29 +823,29 @@ export abstract class DB {
       additional_comments: team.additionalComments,
       status: "pending",
       submitted_at: submittedAt.toISOString(),
+      league_team_players: {
+        data: players.map((p) => ({
+          player_id: p.playerId,
+          slot: p.slot,
+          apex_rank: p.apexRank,
+          platform: p.platform,
+          prev_season_division: p.prevSeasonDivision,
+          prev_season_team_name: p.prevSeasonTeamName ?? null,
+          elo: p.elo ?? null,
+        })),
+      },
+      ...(application && {
+        application: {
+          data: {
+            form_id: application.formId,
+            answers: application.answers as GqlInput,
+            submitted_by_player_id: application.submittedByPlayerId,
+          },
+        },
+      }),
     });
-    const playerRows = gqlLiteral(
-      players.map((p) => ({
-        team_id: teamId,
-        player_id: p.playerId,
-        slot: p.slot,
-        apex_rank: p.apexRank,
-        platform: p.platform,
-        prev_season_division: p.prevSeasonDivision,
-        prev_season_team_name: p.prevSeasonTeamName ?? null,
-        elo: p.elo ?? null,
-      })),
-    );
-    const applicationFields = application
+    const lockForm = application
       ? `
-        insert_league_team_applications_one(object: ${gqlLiteral({
-          team_id: teamId,
-          form_id: application.formId,
-          answers: application.answers as GqlInput,
-          submitted_by_player_id: application.submittedByPlayerId,
-        })}) {
-          team_id
-        }
         update_league_application_forms(
           where: { id: { _eq: ${gqlLiteral(application.formId)} }, locked_at: { _is_null: true } }
           _set: { locked_at: "now" }
@@ -855,16 +854,14 @@ export abstract class DB {
         }`
       : "";
 
-    await this.customQuery(`
+    const inserted = (await this.customQuery(`
       mutation InsertLeagueSignup {
         insert_league_teams_one(object: ${teamRow}) {
           id
-        }
-        insert_league_team_players(objects: ${playerRows}) {
-          affected_rows
-        }${applicationFields}
+        }${lockForm}
       }
-    `);
+    `)) as { insert_league_teams_one: { id: string } };
+    const teamId = inserted.insert_league_teams_one.id;
 
     const countQuery = `
       query GetLeagueTeamSignupNumber {
