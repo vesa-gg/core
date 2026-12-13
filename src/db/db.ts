@@ -1003,6 +1003,11 @@ export abstract class DB {
    * mutation in a single transaction, so either all of it is saved or none
    * of it is. Storing an application also locks its form, so its questions can't
    * change under answers that exist.
+   *
+   * Before saving, refuses the signup when any of the players is already on a
+   * team this season that hasn't dropped, so a retried or repeated signup
+   * can't make a second team. The signup number is counted in that same
+   * read, so nothing that can fail runs after the team is saved.
    */
   async insertLeagueSignup(
     seasonId: string,
@@ -1022,6 +1027,47 @@ export abstract class DB {
     },
   ): Promise<{ teamId: string; signupNumber: number }> {
     const submittedAt = new Date();
+    const activeTeams = `{ season_id: { _eq: ${gqlString(seasonId)} }, status: { _neq: "dropped" } }`;
+    const before = (await this.customQuery(`
+      query LeagueSignupCheck {
+        league_teams_aggregate(where: ${activeTeams}) {
+          aggregate {
+            count
+          }
+        }
+        league_team_players(
+          where: {
+            player_id: { _in: ${gqlLiteral(players.map((p) => p.playerId))} }
+            league_team: ${activeTeams}
+          }
+        ) {
+          player {
+            display_name
+          }
+          league_team {
+            team_name
+          }
+        }
+      }
+    `)) as {
+      league_teams_aggregate: { aggregate: { count: number } };
+      league_team_players: {
+        player: { display_name: string | null };
+        league_team: { team_name: string };
+      }[];
+    };
+    const taken = before.league_team_players;
+    if (taken.length > 0) {
+      const who = taken
+        .map(
+          (row) =>
+            `${row.player.display_name ?? "A player"} is already on ${row.league_team.team_name}`,
+        )
+        .join("; ");
+      throw new Error(
+        `${who} this season. If that team is yours, it's already signed up.`,
+      );
+    }
 
     // Nested inserts: Hasura inserts the team, then its players and
     // application with the team id Postgres generated.
@@ -1075,25 +1121,9 @@ export abstract class DB {
     `)) as { insert_league_teams_one: { id: string } };
     const teamId = inserted.insert_league_teams_one.id;
 
-    const countQuery = `
-      query GetLeagueTeamSignupNumber {
-        league_teams_aggregate(
-          where: {
-            season_id: { _eq: ${gqlString(seasonId)} }
-            status: { _neq: "dropped" }
-            submitted_at: { _lte: ${gqlString(submittedAt.toISOString())} }
-          }
-        ) {
-          aggregate {
-            count
-          }
-        }
-      }
-    `;
-    const countResult = (await this.customQuery(countQuery)) as {
-      league_teams_aggregate: { aggregate: { count: number } };
-    };
-    const signupNumber = countResult.league_teams_aggregate.aggregate.count;
+    // Teams signed up before this one, plus this one. Two signups at the same
+    // moment can share a number; it's only used in the signup reply.
+    const signupNumber = before.league_teams_aggregate.aggregate.count + 1;
 
     return { teamId, signupNumber };
   }
