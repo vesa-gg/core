@@ -247,7 +247,7 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       player.discordId,
       sheetText(player.overstatLink ?? "No overstat"),
       VesaDivision[player.previous_season_vesa_division],
-      sheetText(player.previous_season_team_name?.trim() ?? ""),
+      sheetText(player.previous_season_team_name?.trim() || "None entered"),
       PlayerRank[player.rank],
       Platform[player.platform],
       player.elo ?? "No elo on record",

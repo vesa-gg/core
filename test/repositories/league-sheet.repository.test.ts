@@ -156,7 +156,7 @@ describe("LeagueSheetRepository", () => {
           player1.discordId,
           player1.overstatLink,
           "Division1",
-          "",
+          "None entered",
           "Bronze",
           "pc",
           "No elo on record",
@@ -164,7 +164,7 @@ describe("LeagueSheetRepository", () => {
           player2.discordId,
           player2.overstatLink,
           "Division2",
-          "",
+          "None entered",
           "Silver",
           "playstation",
           "No elo on record",
@@ -172,7 +172,7 @@ describe("LeagueSheetRepository", () => {
           player3.discordId,
           "No overstat",
           "None",
-          "",
+          "None entered",
           "Gold",
           "xbox",
           "No elo on record",
@@ -217,6 +217,8 @@ describe("LeagueSheetRepository", () => {
 
       const row = sheetsClient.appendRow.mock.calls[0][2];
       expect(row[9]).toBe("'=Old Team");
+      // A blank one says so, since the player may have had a team.
+      expect(row[17]).toBe("None entered");
       // Answers are always plain text, so Sheets can't reformat them.
       expect(row.slice(-7)).toEqual([
         "Additional comments provided by the user",

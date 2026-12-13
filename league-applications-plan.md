@@ -55,7 +55,7 @@ Migration `nhost/migrations/default/*_league_applications`.
 - `src/services/league-application.ts` — the rules above: `getActiveSeasonForm`, `prepareSignupApplication`, `listOwnApplications`, `getTeamApplication`, `editTeamApplication`, `listApplicationsForReview`, `getApplicationForReview`, `reviewApplication`, and for forms `getForm`, `createForm`, `copyForm`, `updateForm`, `setSeasonForm`. Throws `LeagueApplicationAccessError` (→ 403), `LeagueApplicationStateError` (→ 409) and `LeagueApplicationValidationError` (→ 400, with a list of problems).
 - **Signup.** `LeagueService.signup` takes an optional `{ application, submittedByDiscordId }`.
   - `LeagueDbRepository.writeSignup` refuses a signup with no application when the season has a form, checks the application was answered on that form, and checks the submitter is one of the three players. `DB.insertLeagueSignup` then saves the team, its players and the application, and locks the form, in one GraphQL mutation, which Hasura runs as one transaction: a failed signup leaves nothing behind. Players and the application are nested inserts, so Postgres generates the team id.
-  - `LeagueSheetRepository.writeSignup` adds each player's previous team name and one column per question after the comments, with typed text made formula-safe.
+  - `LeagueSheetRepository.writeSignup` adds each player's previous team name ("None entered" when blank) and one column per question after the comments, with typed text made formula-safe.
 - **Local dev seed.** `nhost/seeds/default/*_league-application-form.sql` loads the admins' sheet as a form on the seeded S14 season.
 
 ## Website (VESAWeb)
