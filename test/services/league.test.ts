@@ -1,3 +1,7 @@
+import {
+  applicationForm,
+  validAnswers,
+} from "../mocks/league-application-form.mock";
 import { LeagueService, SheetsPlayer } from "../../src/services/league";
 import {
   LeagueDataRepository,
@@ -141,6 +145,35 @@ describe("League Service", () => {
       expect(mockRepository.writeSignup).toHaveBeenCalledWith({
         ...signupData,
         player3: { ...player3, overstatLink: resolvedLink },
+      });
+    });
+
+    it("Should pass the application along with the signer as its submitter", async () => {
+      mockRepository.writeSignup.mockResolvedValueOnce({
+        rowNumber: 5,
+        seasonInfo,
+      });
+      const application = {
+        form: applicationForm(),
+        answers: validAnswers(),
+      };
+
+      await leagueService.signup(
+        signupData.teamName,
+        signupData.teamNoDays,
+        signupData.teamCompKnowledge,
+        player1,
+        player2,
+        player3,
+        signupData.additionalComments,
+        signer,
+        application,
+      );
+
+      expect(mockRepository.writeSignup).toHaveBeenCalledWith({
+        ...signupData,
+        application,
+        submittedByDiscordId: signer.id,
       });
     });
 

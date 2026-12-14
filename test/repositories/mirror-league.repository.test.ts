@@ -112,28 +112,16 @@ describe("MirrorLeagueRepository", () => {
       );
     });
 
-    it("throws primary error when primary fails and shadow succeeds", async () => {
+    it("throws primary error and skips the shadow when primary fails", async () => {
       const primaryError = new Error("Sheets quota exceeded");
+      const shadowSpy = jest.spyOn(shadow, "writeSignup");
       jest.spyOn(primary, "writeSignup").mockRejectedValue(primaryError);
 
       await expect(mirror.writeSignup(makeSignupData())).rejects.toThrow(
         primaryError,
       );
+      expect(shadowSpy).not.toHaveBeenCalled();
       expect(alertService.error).not.toHaveBeenCalled();
-    });
-
-    it("throws primary error and alerts when both fail", async () => {
-      const primaryError = new Error("Sheets down");
-      const shadowError = new Error("Nhost down");
-      jest.spyOn(primary, "writeSignup").mockRejectedValue(primaryError);
-      jest.spyOn(shadow, "writeSignup").mockRejectedValue(shadowError);
-
-      await expect(mirror.writeSignup(makeSignupData())).rejects.toThrow(
-        primaryError,
-      );
-      expect(alertService.error).toHaveBeenCalledWith(
-        expect.stringContaining("shadow writeSignup failed"),
-      );
     });
 
     it("returns primary result even when shadow fails and alertService.error throws", async () => {
@@ -171,29 +159,16 @@ describe("MirrorLeagueRepository", () => {
       );
     });
 
-    it("throws primary error when primary fails and shadow succeeds", async () => {
+    it("throws primary error and skips the shadow when primary fails", async () => {
       const primaryError = new Error("Sheets down");
+      const shadowSpy = jest.spyOn(shadow, "writeSubRequest");
       jest.spyOn(primary, "writeSubRequest").mockRejectedValue(primaryError);
 
       await expect(
         mirror.writeSubRequest(makeSubRequestData()),
       ).rejects.toThrow(primaryError);
+      expect(shadowSpy).not.toHaveBeenCalled();
       expect(alertService.error).not.toHaveBeenCalled();
-    });
-
-    it("throws primary error and alerts when both fail", async () => {
-      const primaryError = new Error("Sheets down");
-      jest.spyOn(primary, "writeSubRequest").mockRejectedValue(primaryError);
-      jest
-        .spyOn(shadow, "writeSubRequest")
-        .mockRejectedValue(new Error("Nhost down"));
-
-      await expect(
-        mirror.writeSubRequest(makeSubRequestData()),
-      ).rejects.toThrow(primaryError);
-      expect(alertService.error).toHaveBeenCalledWith(
-        expect.stringContaining("shadow writeSubRequest failed"),
-      );
     });
   });
 
@@ -220,29 +195,16 @@ describe("MirrorLeagueRepository", () => {
       );
     });
 
-    it("throws primary error when primary fails and shadow succeeds", async () => {
+    it("throws primary error and skips the shadow when primary fails", async () => {
       const primaryError = new Error("Sheets down");
+      const shadowSpy = jest.spyOn(shadow, "writeRosterChange");
       jest.spyOn(primary, "writeRosterChange").mockRejectedValue(primaryError);
 
       await expect(
         mirror.writeRosterChange(makeRosterChangeData()),
       ).rejects.toThrow(primaryError);
+      expect(shadowSpy).not.toHaveBeenCalled();
       expect(alertService.error).not.toHaveBeenCalled();
-    });
-
-    it("throws primary error and alerts when both fail", async () => {
-      const primaryError = new Error("Sheets down");
-      jest.spyOn(primary, "writeRosterChange").mockRejectedValue(primaryError);
-      jest
-        .spyOn(shadow, "writeRosterChange")
-        .mockRejectedValue(new Error("Nhost down"));
-
-      await expect(
-        mirror.writeRosterChange(makeRosterChangeData()),
-      ).rejects.toThrow(primaryError);
-      expect(alertService.error).toHaveBeenCalledWith(
-        expect.stringContaining("shadow writeRosterChange failed"),
-      );
     });
   });
 

@@ -205,6 +205,12 @@ export class DbMock extends DB {
       additionalComments: string | null;
     },
     _players: LeagueTeamPlayerInsert[],
+    _application?: {
+      formId: string;
+      formUpdatedAt: string;
+      answers: Record<string, string | string[]>;
+      submittedByPlayerId: string;
+    },
   ): Promise<{ teamId: string; signupNumber: number }> {
     return Promise.resolve({ teamId: "team-id", signupNumber: 1 });
   }

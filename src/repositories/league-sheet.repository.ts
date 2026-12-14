@@ -1,4 +1,5 @@
 import { SheetsClient } from "../google/sheets-client";
+import { leagueApplicationSheetCells } from "../models/league-application";
 import { SheetHelper } from "../utility/sheet-helper";
 import { DB } from "../db/db";
 import {
@@ -26,6 +27,13 @@ import {
  */
 export const sheetText = (s: string): string =>
   /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+
+/**
+ * Application answers are always stored as plain text: with
+ * USER_ENTERED, Sheets would turn short answers like "1-2" or "5/11" into
+ * dates or numbers. The leading ' isn't displayed. Empty answers stay empty.
+ */
+const sheetAnswer = (s: string): string => (s === "" ? s : `'${s}`);
 
 export class LeagueSheetRepository implements LeagueDataRepository {
   /**
@@ -74,6 +82,12 @@ export class LeagueSheetRepository implements LeagueDataRepository {
         ...this.convertSheetsPlayer(player2),
         ...this.convertSheetsPlayer(player3),
         sheetText(additionalComments),
+        ...(data.application
+          ? leagueApplicationSheetCells(
+              data.application.form.questions,
+              data.application.answers,
+            ).map(sheetAnswer)
+          : []),
       ],
     ];
 
@@ -233,6 +247,7 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       player.discordId,
       sheetText(player.overstatLink ?? "No overstat"),
       VesaDivision[player.previous_season_vesa_division],
+      sheetText(player.previous_season_team_name?.trim() || "None entered"),
       PlayerRank[player.rank],
       Platform[player.platform],
       player.elo ?? "No elo on record",

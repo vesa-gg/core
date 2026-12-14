@@ -1,4 +1,6 @@
 import { gqlString } from "./graphql-string";
+import { GqlInput, gqlLiteral } from "./graphql-literal";
+import { LeagueApplicationAnswers } from "../models/league-application";
 import { Player, PlayerInsert } from "../models/Player";
 import {
   LeagueRosterChangeInsert,
@@ -24,6 +26,57 @@ export interface GoogleSheetConfig {
   spreadsheetId: string;
   tabName: string;
   rangeStart: string;
+}
+
+/** A google_sheets row to create alongside a new season. */
+export interface GoogleSheetInsert extends GoogleSheetConfig {
+  name: string;
+}
+
+export interface LeagueSeasonDates {
+  signupStartDate: Date;
+  signupPrioEndDate: Date;
+  signupEndDate: Date;
+  startDate: Date;
+}
+
+export interface LeagueSeasonInsert extends LeagueSeasonDates {
+  name: string;
+  /** The season's league application form; null or left out for none. */
+  applicationFormId?: string | null;
+  signupSheet: GoogleSheetInsert;
+  subSheet: GoogleSheetInsert;
+  rosterChangeSheet: GoogleSheetInsert;
+  rosterSheet: GoogleSheetInsert;
+}
+
+/** A season's google_sheets row, with its id so it can be changed. */
+export interface LeagueSeasonSheet extends GoogleSheetConfig {
+  id: string;
+}
+
+export interface LeagueSeasonRecord {
+  id: string;
+  name: string;
+  signupStartDate: string;
+  signupPrioEndDate: string;
+  signupEndDate: string;
+  startDate: string;
+  signupSheet: LeagueSeasonSheet;
+  subSheet: LeagueSeasonSheet;
+  rosterChangeSheet: LeagueSeasonSheet;
+  rosterSheet: LeagueSeasonSheet;
+  applicationFormId: string | null;
+}
+
+/** Changes to a season; anything left out stays as it is. */
+export interface LeagueSeasonUpdate {
+  name?: string;
+  dates?: Partial<LeagueSeasonDates>;
+  /** A form id, or null to clear the form. */
+  applicationFormId?: string | null;
+  /** google_sheets rows to repoint or rename, by row id. */
+  sheets?: (GoogleSheetInsert & { id: string })[];
 }
 
 export abstract class DB {
@@ -429,7 +482,10 @@ export abstract class DB {
     rosterChangeSheet: GoogleSheetConfig;
     rosterSheet: GoogleSheetConfig | null;
     signupPrioEndDate: string;
+    signupEndDate: string;
     startDate: string;
+    /** The season's league application form, if it has one. */
+    applicationFormId: string | null;
   } | null> {
     const dbData = await this.get(
       DbTable.leagueSeasons,
@@ -451,7 +507,9 @@ export abstract class DB {
       [
         "id",
         "signup_prio_end_date",
+        "signup_end_date",
         "start_date",
+        "application_form_id",
         { signup_sheet: ["sheet_id", "tab_name", "range_start"] },
         { sub_sheet: ["sheet_id", "tab_name", "range_start"] },
         { roster_change_sheet: ["sheet_id", "tab_name", "range_start"] },
@@ -464,7 +522,9 @@ export abstract class DB {
       return {
         id: row.id as string,
         signupPrioEndDate: row.signup_prio_end_date as string,
+        signupEndDate: row.signup_end_date as string,
         startDate: row.start_date as string,
+        applicationFormId: (row.application_form_id as string | null) ?? null,
         signupSheet: {
           spreadsheetId: row.signup_sheet.sheet_id as string,
           tabName: row.signup_sheet.tab_name as string,
@@ -490,6 +550,163 @@ export abstract class DB {
       };
     } else {
       return null;
+    }
+  }
+  /**
+   * Creates a season and its four google_sheets rows in one nested insert,
+   * so a failure leaves nothing half-created. Returns the season id.
+   */
+  async insertLeagueSeason(season: LeagueSeasonInsert): Promise<string> {
+    const sheet = (s: GoogleSheetInsert) => ({
+      data: {
+        name: s.name,
+        sheet_id: s.spreadsheetId,
+        tab_name: s.tabName,
+        range_start: s.rangeStart,
+      },
+    });
+    const object = gqlLiteral({
+      name: season.name,
+      signup_start_date: season.signupStartDate.toISOString(),
+      signup_prio_end_date: season.signupPrioEndDate.toISOString(),
+      signup_end_date: season.signupEndDate.toISOString(),
+      start_date: season.startDate.toISOString(),
+      application_form_id: season.applicationFormId ?? null,
+      signup_sheet: sheet(season.signupSheet),
+      sub_sheet: sheet(season.subSheet),
+      roster_change_sheet: sheet(season.rosterChangeSheet),
+      roster_sheet: sheet(season.rosterSheet),
+    });
+    const query = `
+      mutation {
+        insert_league_seasons_one(object: ${object}) {
+          id
+        }
+      }
+    `;
+    const result = (await this.customQuery(query)) as {
+      insert_league_seasons_one: { id: string };
+    };
+    return result.insert_league_seasons_one.id;
+  }
+
+  /** Every league season, newest signup window first. */
+  async getLeagueSeasons(): Promise<LeagueSeasonRecord[]> {
+    const sheetFields = "{ id sheet_id tab_name range_start }";
+    const query = `
+      query {
+        league_seasons(order_by: { signup_start_date: desc }) {
+          id
+          name
+          signup_start_date
+          signup_prio_end_date
+          signup_end_date
+          start_date
+          application_form_id
+          signup_sheet ${sheetFields}
+          sub_sheet ${sheetFields}
+          roster_change_sheet ${sheetFields}
+          roster_sheet ${sheetFields}
+        }
+      }
+    `;
+    type SheetRow = {
+      id: string;
+      sheet_id: string;
+      tab_name: string;
+      range_start: string;
+    };
+    const toConfig = (row: SheetRow): LeagueSeasonSheet => ({
+      id: row.id,
+      spreadsheetId: row.sheet_id,
+      tabName: row.tab_name,
+      rangeStart: row.range_start,
+    });
+    const result = (await this.customQuery(query)) as {
+      league_seasons: {
+        id: string;
+        name: string;
+        signup_start_date: string;
+        signup_prio_end_date: string;
+        signup_end_date: string;
+        start_date: string;
+        application_form_id: string | null;
+        signup_sheet: SheetRow;
+        sub_sheet: SheetRow;
+        roster_change_sheet: SheetRow;
+        roster_sheet: SheetRow;
+      }[];
+    };
+    return result.league_seasons.map((row) => ({
+      id: row.id,
+      name: row.name,
+      signupStartDate: row.signup_start_date,
+      signupPrioEndDate: row.signup_prio_end_date,
+      signupEndDate: row.signup_end_date,
+      startDate: row.start_date,
+      signupSheet: toConfig(row.signup_sheet),
+      subSheet: toConfig(row.sub_sheet),
+      rosterChangeSheet: toConfig(row.roster_change_sheet),
+      rosterSheet: toConfig(row.roster_sheet),
+      applicationFormId: row.application_form_id,
+    }));
+  }
+
+  /**
+   * Changes a season and its google_sheets rows in one mutation, which Hasura
+   * runs as one transaction: if any field errors, none of the changes land.
+   * An id that matches no row isn't an error to Hasura, so that is checked
+   * afterwards (the other rows' changes have landed by then).
+   */
+  async updateLeagueSeason(
+    seasonId: string,
+    update: LeagueSeasonUpdate,
+  ): Promise<void> {
+    const columns: Record<keyof LeagueSeasonDates, string> = {
+      signupStartDate: "signup_start_date",
+      signupPrioEndDate: "signup_prio_end_date",
+      signupEndDate: "signup_end_date",
+      startDate: "start_date",
+    };
+    const set: Record<string, GqlInput> = {};
+    if (update.name !== undefined) {
+      set.name = update.name;
+    }
+    for (const [key, column] of Object.entries(columns)) {
+      const value = update.dates?.[key as keyof LeagueSeasonDates];
+      if (value) set[column] = value.toISOString();
+    }
+    if (update.applicationFormId !== undefined) {
+      set.application_form_id = update.applicationFormId;
+    }
+    const fields: string[] = [];
+    if (Object.keys(set).length) {
+      fields.push(
+        `season: update_league_seasons_by_pk(pk_columns: { id: ${gqlLiteral(seasonId)} }, _set: ${gqlLiteral(set)}) { id }`,
+      );
+    }
+    (update.sheets ?? []).forEach((sheet, i) => {
+      const sheetSet = gqlLiteral({
+        name: sheet.name,
+        sheet_id: sheet.spreadsheetId,
+        tab_name: sheet.tabName,
+        range_start: sheet.rangeStart,
+      });
+      fields.push(
+        `sheet${i}: update_google_sheets_by_pk(pk_columns: { id: ${gqlLiteral(sheet.id)} }, _set: ${sheetSet}) { id }`,
+      );
+    });
+    if (!fields.length) return;
+    const result = (await this.customQuery(
+      `mutation {\n${fields.join("\n")}\n}`,
+    )) as Record<string, { id: string } | null>;
+    const missing = Object.entries(result)
+      .filter(([, row]) => row === null)
+      .map(([field]) => field);
+    if (missing.length) {
+      throw new Error(
+        `League season update found no row for: ${missing.join(", ")}`,
+      );
     }
   }
 
@@ -780,6 +997,18 @@ export abstract class DB {
     return result.delete_role_permissions.returning.map((row) => row.id);
   }
 
+  /**
+   * Inserts a league team, its three players and, when given, its league
+   * application, in one GraphQL request. Hasura runs every field of one
+   * mutation in a single transaction, so either all of it is saved or none
+   * of it is. Storing an application also locks its form, so its questions can't
+   * change under answers that exist.
+   *
+   * Before saving, refuses the signup when any of the players is already on a
+   * team this season that hasn't dropped or been rejected in review, so a
+   * retried or repeated signup can't make a second team. The signup number is counted in that same
+   * read, so nothing that can fail runs after the team is saved.
+   */
   async insertLeagueSignup(
     seasonId: string,
     team: {
@@ -789,53 +1018,114 @@ export abstract class DB {
       additionalComments: string | null;
     },
     players: LeagueTeamPlayerInsert[],
+    application?: {
+      formId: string;
+      /** The form's updatedAt the answers were checked against. */
+      formUpdatedAt: string;
+      answers: LeagueApplicationAnswers;
+      submittedByPlayerId: string;
+    },
   ): Promise<{ teamId: string; signupNumber: number }> {
     const submittedAt = new Date();
-
-    const [teamId] = await this.post(DbTable.leagueTeams, [
-      {
-        season_id: seasonId,
-        team_name: team.teamName,
-        days_unable_to_play: team.daysUnableToPlay,
-        comp_knowledge: team.compKnowledge,
-        additional_comments: team.additionalComments,
-        status: "pending",
-        submitted_at: submittedAt,
-      },
-    ]);
-
-    await this.post(
-      DbTable.leagueTeamPlayers,
-      players.map((p) => ({
-        team_id: teamId,
-        player_id: p.playerId,
-        slot: p.slot,
-        apex_rank: p.apexRank,
-        platform: p.platform,
-        prev_season_division: p.prevSeasonDivision,
-        elo: p.elo,
-      })),
-    );
-
-    const countQuery = `
-      query GetLeagueTeamSignupNumber {
-        league_teams_aggregate(
-          where: {
-            season_id: { _eq: ${gqlString(seasonId)} }
-            status: { _neq: "dropped" }
-            submitted_at: { _lte: ${gqlString(submittedAt.toISOString())} }
-          }
-        ) {
+    // Teams still in this season: not dropped, and not turned down in review,
+    // so a rejected team's players can sign up again on a new team.
+    const activeTeams = `{ season_id: { _eq: ${gqlString(seasonId)} }, status: { _neq: "dropped" }, _not: { application: { review_status: { _eq: "rejected" } } } }`;
+    const before = (await this.customQuery(`
+      query LeagueSignupCheck {
+        league_teams_aggregate(where: ${activeTeams}) {
           aggregate {
             count
           }
         }
+        league_team_players(
+          where: {
+            player_id: { _in: ${gqlLiteral(players.map((p) => p.playerId))} }
+            league_team: ${activeTeams}
+          }
+        ) {
+          player {
+            display_name
+          }
+          league_team {
+            team_name
+          }
+        }
       }
-    `;
-    const countResult = (await this.customQuery(countQuery)) as {
+    `)) as {
       league_teams_aggregate: { aggregate: { count: number } };
+      league_team_players: {
+        player: { display_name: string | null };
+        league_team: { team_name: string };
+      }[];
     };
-    const signupNumber = countResult.league_teams_aggregate.aggregate.count;
+    const taken = before.league_team_players;
+    if (taken.length > 0) {
+      const who = taken
+        .map(
+          (row) =>
+            `${row.player.display_name ?? "A player"} is already on ${row.league_team.team_name}`,
+        )
+        .join("; ");
+      throw new Error(
+        `${who} this season. If that team is yours, it's already signed up.`,
+      );
+    }
+
+    // Nested inserts: Hasura inserts the team, then its players and
+    // application with the team id Postgres generated.
+    const teamRow = gqlLiteral({
+      season_id: seasonId,
+      team_name: team.teamName,
+      days_unable_to_play: team.daysUnableToPlay,
+      comp_knowledge: team.compKnowledge,
+      additional_comments: team.additionalComments,
+      status: "pending",
+      submitted_at: submittedAt.toISOString(),
+      league_team_players: {
+        data: players.map((p) => ({
+          player_id: p.playerId,
+          slot: p.slot,
+          apex_rank: p.apexRank,
+          platform: p.platform,
+          prev_season_division: p.prevSeasonDivision,
+          prev_season_team_name: p.prevSeasonTeamName ?? null,
+          elo: p.elo ?? null,
+        })),
+      },
+      ...(application && {
+        application: {
+          data: {
+            form_id: application.formId,
+            // Fails the form version key if the form was edited since.
+            form_updated_at: application.formUpdatedAt,
+            answers: application.answers as GqlInput,
+            submitted_by_player_id: application.submittedByPlayerId,
+          },
+        },
+      }),
+    });
+    const lockForm = application
+      ? `
+        update_league_application_forms(
+          where: { id: { _eq: ${gqlLiteral(application.formId)} }, locked_at: { _is_null: true } }
+          _set: { locked_at: "now" }
+        ) {
+          affected_rows
+        }`
+      : "";
+
+    const inserted = (await this.customQuery(`
+      mutation InsertLeagueSignup {
+        insert_league_teams_one(object: ${teamRow}) {
+          id
+        }${lockForm}
+      }
+    `)) as { insert_league_teams_one: { id: string } };
+    const teamId = inserted.insert_league_teams_one.id;
+
+    // Teams signed up before this one, plus this one. Two signups at the same
+    // moment can share a number; it's only used in the signup reply.
+    const signupNumber = before.league_teams_aggregate.aggregate.count + 1;
 
     return { teamId, signupNumber };
   }

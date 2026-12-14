@@ -226,6 +226,45 @@ describe("GoogleSheetsClient", () => {
     );
   });
 
+  it("checks edit access by writing the title back unchanged", async () => {
+    responses.push(jsonResponse({ access_token: "tok", expires_in: 3600 }));
+    responses.push(jsonResponse({ properties: { title: "S16 Rosters" } }));
+    responses.push(jsonResponse({ replies: [{}] }));
+
+    await expect(client().canEdit("sheet-id")).resolves.toBe(true);
+    expect(calls[1].url).toBe(
+      "https://sheets.googleapis.com/v4/spreadsheets/sheet-id?fields=properties.title",
+    );
+    expect(calls[2].url).toBe(
+      "https://sheets.googleapis.com/v4/spreadsheets/sheet-id:batchUpdate",
+    );
+    expect(JSON.parse(calls[2].init.body as string)).toEqual({
+      requests: [
+        {
+          updateSpreadsheetProperties: {
+            properties: { title: "S16 Rosters" },
+            fields: "title",
+          },
+        },
+      ],
+    });
+  });
+
+  it("reports a view-only spreadsheet as not editable", async () => {
+    responses.push(jsonResponse({ access_token: "tok", expires_in: 3600 }));
+    responses.push(jsonResponse({ properties: { title: "S16 Rosters" } }));
+    responses.push(
+      jsonResponse({ error: { status: "PERMISSION_DENIED" } }, 403),
+    );
+    await expect(client().canEdit("sheet-id")).resolves.toBe(false);
+  });
+
+  it("throws when it can't read the spreadsheet at all", async () => {
+    responses.push(jsonResponse({ access_token: "tok", expires_in: 3600 }));
+    responses.push(jsonResponse({ error: { status: "NOT_FOUND" } }, 404));
+    await expect(client().canEdit("sheet-id")).rejects.toThrow(/\(404\)/);
+  });
+
   it("accepts a private key whose newlines are literal \\n escapes", async () => {
     responses.push(jsonResponse({ access_token: "tok", expires_in: 3600 }));
     responses.push(jsonResponse({ values: [] }));
