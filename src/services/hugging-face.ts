@@ -10,6 +10,15 @@ const dispatcher = new Agent({
   headersTimeout: 300_000,
 });
 
+export interface ScrimUpload {
+  overstatId: string;
+  dateTime: Date;
+  stats: OverstatTournamentResponse;
+}
+
+export type UploadResult =
+  { overstatId: string; url: string } | { overstatId: string; error: unknown };
+
 export class UploadTimeLimitError extends Error {
   name = "TimeoutError";
   constructor(
@@ -21,11 +30,11 @@ export class UploadTimeLimitError extends Error {
 }
 
 export interface UploadRetryOptions {
-  // total tries, including the first
+  // total tries per lobby, including the first
   attempts: number;
   // longest one try may take before it is aborted and retried
   attemptTimeoutMs: number;
-  // wait before the second try; doubles for each try after it
+  // wait before the second pass; doubles for each pass after it
   baseDelayMs: number;
   // wait after a 429 instead, also doubling; rate limits last longer
   rateLimitDelayMs: number;
@@ -110,12 +119,101 @@ export class HuggingFaceService {
     };
   }
 
-  // Retries transient failures and throws the last error if every try fails,
-  // or as soon as `deadline` aborts. Returns the file url on success.
+  // Uploads one lobby's stats, retrying transient failures. Throws the last
+  // error if every try fails, or once `deadline` aborts. Returns the file url.
   async uploadOverstatJson(
     overstatId: string,
     dateTime: Date,
     stats: OverstatTournamentResponse,
+    deadline?: AbortSignal,
+  ): Promise<string> {
+    const [result] = await this.uploadMany(
+      [{ overstatId, dateTime, stats }],
+      deadline,
+    );
+    if ("error" in result) {
+      throw result.error;
+    }
+    return result.url;
+  }
+
+  // Uploads several lobbies in passes: every lobby gets one try before any
+  // lobby is retried, so one stalled lobby can't use up the time the others
+  // need. Between passes it waits the longest backoff any failed lobby asks
+  // for. Never throws: returns one result per upload, in order, holding
+  // either the file url or the last error.
+  async uploadMany(
+    uploads: ScrimUpload[],
+    deadline?: AbortSignal,
+  ): Promise<UploadResult[]> {
+    const results: (UploadResult | undefined)[] = uploads.map(() => undefined);
+    const lastErrors = new Map<number, unknown>();
+    let pending = uploads.map((_, index) => index);
+
+    for (let pass = 1; pending.length > 0; pass++) {
+      if (pass > 1) {
+        const delay = Math.max(
+          ...pending.map((index) =>
+            this.retryDelay(lastErrors.get(index), pass - 1),
+          ),
+        );
+        try {
+          await this.retry.sleep(delay, deadline);
+        } catch {
+          // the deadline passed while waiting; the loop below records it
+        }
+      }
+
+      const stillPending: number[] = [];
+      for (const index of pending) {
+        // The hub library only reacts to an abort that happens during the
+        // call, so a deadline that has already passed is checked here.
+        if (deadline?.aborted) {
+          const error =
+            lastErrors.get(index) ??
+            new UploadTimeLimitError(
+              "upload time limit reached before the commit started",
+              deadline.reason,
+            );
+          results[index] = { overstatId: uploads[index].overstatId, error };
+          continue;
+        }
+        try {
+          const url = await this.commitOnce(uploads[index], deadline);
+          results[index] = { overstatId: uploads[index].overstatId, url };
+        } catch (error) {
+          lastErrors.set(index, error);
+          if (
+            pass >= this.retry.attempts ||
+            deadline?.aborted ||
+            !isRetryableUploadError(error)
+          ) {
+            results[index] = { overstatId: uploads[index].overstatId, error };
+          } else {
+            stillPending.push(index);
+          }
+        }
+      }
+      pending = stillPending;
+    }
+
+    return results as UploadResult[];
+  }
+
+  private retryDelay(error: unknown, failedTries: number): number {
+    const isRateLimit =
+      error instanceof HubApiError && error.statusCode === 429;
+    return (
+      (isRateLimit ? this.retry.rateLimitDelayMs : this.retry.baseDelayMs) *
+      2 ** (failedTries - 1)
+    );
+  }
+
+  // One commit try, aborted after `attemptTimeoutMs` or at `deadline`.
+  // Re-committing the same file is harmless: if a try that "failed" had
+  // actually landed, a retry just writes the same content again.
+  private async commitOnce(
+    { overstatId, dateTime, stats }: ScrimUpload,
     deadline?: AbortSignal,
   ): Promise<string> {
     const repoId = "VESA-apex/apex-scrims";
@@ -129,73 +227,47 @@ export class HuggingFaceService {
 
     const contentString = JSON.stringify(stats, null, 2);
 
-    const commitParams = {
-      credentials: {
-        accessToken: this.hfToken,
-      },
-      repo: {
-        type: "dataset",
-        name: repoId,
-      },
-      title: `Upload stats for scrim ${overstatId}. ${dateString}`,
-      operations: [
-        {
-          operation: "addOrUpdate",
-          path: filePath,
-          content: new Blob([contentString]),
-        },
-      ],
-      fetch: customFetch,
-    } satisfies Parameters<typeof commit>[0];
+    const attemptTimeout = AbortSignal.timeout(this.retry.attemptTimeoutMs);
+    const abortSignal = deadline
+      ? AbortSignal.any([deadline, attemptTimeout])
+      : attemptTimeout;
 
-    // Re-committing the same file is harmless: if a try that "failed" had
-    // actually landed, the retry just writes the same content again.
-    for (let attempt = 1; ; attempt++) {
-      // The hub library only reacts to an abort that happens during the
-      // call, so a deadline that has already passed is checked here.
+    try {
+      await commit({
+        credentials: {
+          accessToken: this.hfToken,
+        },
+        repo: {
+          type: "dataset",
+          name: repoId,
+        },
+        title: `Upload stats for scrim ${overstatId}. ${dateString}`,
+        operations: [
+          {
+            operation: "addOrUpdate",
+            path: filePath,
+            content: new Blob([contentString]),
+          },
+        ],
+        fetch: customFetch,
+        abortSignal,
+      });
+    } catch (e) {
+      // The hub library re-raises an abort as a bare AbortError, so say
+      // which limit stopped it.
       if (deadline?.aborted) {
         throw new UploadTimeLimitError(
-          "upload time limit reached before the commit started",
-          deadline.reason,
+          "upload time limit reached before the commit finished",
+          e,
         );
       }
-      const attemptTimeout = AbortSignal.timeout(this.retry.attemptTimeoutMs);
-      const abortSignal = deadline
-        ? AbortSignal.any([deadline, attemptTimeout])
-        : attemptTimeout;
-      try {
-        await commit({ ...commitParams, abortSignal });
-        break;
-      } catch (caught) {
-        // The hub library re-raises an abort as a bare AbortError, so say
-        // which limit stopped it.
-        let e = caught;
-        if (deadline?.aborted) {
-          throw new UploadTimeLimitError(
-            "upload time limit reached before the commit finished",
-            caught,
-          );
-        }
-        if (attemptTimeout.aborted) {
-          e = new UploadTimeLimitError(
-            `commit did not finish within ${this.retry.attemptTimeoutMs / 1000}s`,
-            caught,
-          );
-        }
-        if (attempt >= this.retry.attempts || !isRetryableUploadError(e)) {
-          throw e;
-        }
-        const isRateLimit = e instanceof HubApiError && e.statusCode === 429;
-        const delay =
-          (isRateLimit ? this.retry.rateLimitDelayMs : this.retry.baseDelayMs) *
-          2 ** (attempt - 1);
-        try {
-          await this.retry.sleep(delay, deadline);
-        } catch {
-          // the deadline passed while waiting: report the try that failed
-          throw e;
-        }
+      if (attemptTimeout.aborted) {
+        throw new UploadTimeLimitError(
+          `commit did not finish within ${this.retry.attemptTimeoutMs / 1000}s`,
+          e,
+        );
       }
+      throw e;
     }
 
     return `https://huggingface.co/datasets/${repoId}/blob/main/${filePath}`;

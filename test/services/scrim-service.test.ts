@@ -6,7 +6,11 @@ import { OverstatService } from "../../src/services/overstat";
 import { ScrimType, Scrim } from "../../src/models/Scrims";
 import { OverstatTournamentResponse } from "../../src/models/overstatModels";
 import SpyInstance = jest.SpyInstance;
-import { HuggingFaceService } from "../../src/services/hugging-face";
+import {
+  HuggingFaceService,
+  ScrimUpload,
+  UploadResult,
+} from "../../src/services/hugging-face";
 import { ScrimService } from "../../src/services/scrim-service";
 import { provideMagickalMock } from "../mocks/magickal-mock";
 
@@ -21,14 +25,8 @@ describe("ScrimService", () => {
 
   let insertPlayersSpy: SpyInstance;
   let huggingFaceUploadSpy: SpyInstance<
-    Promise<string>,
-    [
-      overstatId: string,
-      dateTime: Date,
-      stats: OverstatTournamentResponse,
-      deadline?: AbortSignal,
-    ],
-    string
+    Promise<UploadResult[]>,
+    [uploads: ScrimUpload[], deadline?: AbortSignal]
   >;
 
   beforeEach(() => {
@@ -70,10 +68,11 @@ describe("ScrimService", () => {
         },
       ]),
     );
-    huggingFaceUploadSpy = jest.spyOn(
-      mockHuggingFaceService,
-      "uploadOverstatJson",
-    );
+    huggingFaceUploadSpy = jest
+      .spyOn(mockHuggingFaceService, "uploadMany")
+      .mockImplementation(async (uploads) =>
+        uploads.map(({ overstatId }) => ({ overstatId, url: "url" })),
+      );
   });
 
   const theheuman: DiscordUserRef = { id: "123", displayName: "TheHeuman" };
@@ -256,9 +255,7 @@ describe("ScrimService", () => {
       expect(updateScrimSpy).toHaveBeenCalledTimes(1);
 
       expect(huggingFaceUploadSpy).toHaveBeenCalledWith(
-        overstatId,
-        time,
-        tournamentStats,
+        [{ overstatId, dateTime: time, stats: tournamentStats }],
         expect.any(AbortSignal),
       );
 
@@ -331,9 +328,22 @@ describe("ScrimService", () => {
       ]);
       expect(createNewScrimSpy).toHaveBeenCalledTimes(2);
       expect(huggingFaceUploadSpy.mock.calls).toEqual([
-        [overstatId, time, tournamentStats, expect.any(AbortSignal)],
-        [lobby2OverstatId, time, tournamentStats, expect.any(AbortSignal)],
-        [lobby3OverstatId, time, tournamentStats, expect.any(AbortSignal)],
+        [
+          [
+            { overstatId, dateTime: time, stats: tournamentStats },
+            {
+              overstatId: lobby2OverstatId,
+              dateTime: time,
+              stats: tournamentStats,
+            },
+            {
+              overstatId: lobby3OverstatId,
+              dateTime: time,
+              stats: tournamentStats,
+            },
+          ],
+          expect.any(AbortSignal),
+        ],
       ]);
     });
 
@@ -368,6 +378,15 @@ describe("ScrimService", () => {
         });
       });
 
+      // what uploadMany returns when the lobbies in `failures` fail
+      const resultsWith =
+        (failures: Record<string, unknown>) => async (uploads: ScrimUpload[]) =>
+          uploads.map(({ overstatId: id }) =>
+            id in failures
+              ? { overstatId: id, error: failures[id] }
+              : { overstatId: id, url: "url" },
+          );
+
       it("saves every lobby before uploading any", async () => {
         const order: string[] = [];
         updateScrimSpy.mockImplementation(async () => {
@@ -377,30 +396,32 @@ describe("ScrimService", () => {
           order.push("save");
           return "new-id";
         });
-        huggingFaceUploadSpy.mockImplementation(async () => {
-          order.push("upload");
-          return "url";
+        huggingFaceUploadSpy.mockImplementation(async (uploads) => {
+          order.push(`upload ${uploads.length}`);
+          return [];
         });
 
         await service.computeScrim(admin, channelId, links);
 
-        expect(order).toEqual([
-          "save",
-          "save",
-          "save",
-          "upload",
-          "upload",
-          "upload",
-        ]);
+        expect(order).toEqual(["save", "save", "save", "upload 3"]);
+      });
+
+      it("gives the uploads a 5 minute limit", async () => {
+        const timeout = jest.spyOn(AbortSignal, "timeout");
+
+        await service.computeScrim(admin, channelId, links);
+
+        expect(timeout).toHaveBeenCalledWith(5 * 60_000);
+        timeout.mockRestore();
       });
 
       it("sends one alert listing every failed upload", async () => {
-        huggingFaceUploadSpy.mockImplementation(async (id) => {
-          if (id === lobby2OverstatId) {
-            return "url";
-          }
-          throw new Error(`boom ${id}`);
-        });
+        huggingFaceUploadSpy.mockImplementation(
+          resultsWith({
+            [overstatId]: new Error(`boom ${overstatId}`),
+            [lobby3OverstatId]: new Error(`boom ${lobby3OverstatId}`),
+          }),
+        );
 
         await service.computeScrim(admin, channelId, links);
 
@@ -412,12 +433,9 @@ describe("ScrimService", () => {
       });
 
       it("names the lobby when only one upload fails", async () => {
-        huggingFaceUploadSpy.mockImplementation(async (id) => {
-          if (id === overstatId) {
-            throw new TypeError("fetch failed");
-          }
-          return "url";
-        });
+        huggingFaceUploadSpy.mockImplementation(
+          resultsWith({ [overstatId]: new TypeError("fetch failed") }),
+        );
 
         await service.computeScrim(admin, channelId, links);
 
@@ -442,12 +460,17 @@ describe("ScrimService", () => {
 
         expect(updateScrimSpy).toHaveBeenCalledTimes(1);
         expect(huggingFaceUploadSpy.mock.calls).toEqual([
-          [overstatId, time, tournamentStats, expect.any(AbortSignal)],
+          [
+            [{ overstatId, dateTime: time, stats: tournamentStats }],
+            expect.any(AbortSignal),
+          ],
         ]);
       });
 
       it("still succeeds when the upload alert can't be sent", async () => {
-        huggingFaceUploadSpy.mockRejectedValue(new Error("hub down"));
+        huggingFaceUploadSpy.mockImplementation(
+          resultsWith({ [overstatId]: new Error("hub down") }),
+        );
         alertServiceMock.error.mockRejectedValue(new Error("discord down"));
         const consoleError = jest
           .spyOn(console, "error")
@@ -463,32 +486,15 @@ describe("ScrimService", () => {
         consoleError.mockRestore();
       });
 
-      it("skips the remaining uploads once the time limit passes", async () => {
-        service = new ScrimService(
-          dbMock,
-          overstatServiceMock,
-          mockHuggingFaceService,
-          alertServiceMock,
-          authServiceMock,
-          20,
-        );
-        // the first upload stalls until the shared deadline aborts it
-        huggingFaceUploadSpy.mockImplementation(
-          (_id, _date, _stats, deadline) =>
-            new Promise((_resolve, reject) => {
-              deadline?.addEventListener("abort", () =>
-                reject(new Error("upload time limit reached")),
-              );
-            }),
-        );
+      it("still succeeds if uploading throws", async () => {
+        huggingFaceUploadSpy.mockRejectedValue(new Error("unexpected"));
 
         const result = await service.computeScrim(admin, channelId, links);
 
         expect(result.links).toEqual(links);
-        expect(huggingFaceUploadSpy).toHaveBeenCalledTimes(1);
         expect(alertServiceMock.error.mock.calls).toEqual([
           [
-            `Failed to upload overstat JSON for 3 lobbies:\n${overstatId}: Error: upload time limit reached\n${lobby2OverstatId}: skipped, upload time limit reached\n${lobby3OverstatId}: skipped, upload time limit reached`,
+            `Failed to upload overstat JSON for ${overstatId}, ${lobby2OverstatId}, ${lobby3OverstatId}: Error: unexpected`,
           ],
         ]);
       });

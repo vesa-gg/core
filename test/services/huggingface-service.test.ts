@@ -280,4 +280,133 @@ describe("HuggingFaceService", () => {
       expect(commitMock).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe("uploadMany", () => {
+    const lobbies = ["1", "2", "3"].map((overstatId) => ({
+      overstatId,
+      dateTime: date,
+      stats,
+    }));
+    const pathOf = (params: { operations: { path: string }[] }) =>
+      params.operations[0].path.match(/_id_(\w+)\.json$/)?.[1];
+    const committed = () =>
+      commitMock.mock.calls.map(([params]) => pathOf(params));
+    const urlFor = (id: string) =>
+      `https://huggingface.co/datasets/VESA-apex/apex-scrims/blob/main/scrims_2026_12_12_id_${id}.json`;
+
+    // a commit that only ends when its abort signal fires, as a stalled
+    // Hub would
+    const stall = (params: { abortSignal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        params.abortSignal.addEventListener("abort", () =>
+          reject(new DOMException("This operation was aborted", "AbortError")),
+        );
+      });
+
+    it("tries every lobby once before retrying any", async () => {
+      const sleep = jest.fn().mockResolvedValue(undefined);
+      const service = new HuggingFaceService("hf_fake", { sleep });
+      commitMock
+        .mockRejectedValueOnce(fetchFailed())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({});
+
+      const results = await service.uploadMany(lobbies);
+
+      expect(committed()).toEqual(["1", "2", "3", "1"]);
+      expect(results).toEqual([
+        { overstatId: "1", url: urlFor("1") },
+        { overstatId: "2", url: urlFor("2") },
+        { overstatId: "3", url: urlFor("3") },
+      ]);
+      expect(sleep).toHaveBeenCalledTimes(1);
+    });
+
+    it("doesn't let a stalled lobby use up the others' time", async () => {
+      const service = new HuggingFaceService("hf_fake", {
+        attemptTimeoutMs: 10,
+        baseDelayMs: 0,
+      });
+      commitMock.mockImplementation((params) =>
+        pathOf(params) === "1" ? stall(params) : Promise.resolve({}),
+      );
+
+      const results = await service.uploadMany(
+        lobbies,
+        AbortSignal.timeout(5_000),
+      );
+
+      expect(committed()).toEqual(["1", "2", "3", "1", "1"]);
+      expect(results[0]).toEqual({
+        overstatId: "1",
+        error: expect.any(UploadTimeLimitError),
+      });
+      expect(results.slice(1)).toEqual([
+        { overstatId: "2", url: urlFor("2") },
+        { overstatId: "3", url: urlFor("3") },
+      ]);
+    });
+
+    it("waits the longest backoff any failed lobby asks for", async () => {
+      const sleep = jest.fn().mockResolvedValue(undefined);
+      const service = new HuggingFaceService("hf_fake", {
+        baseDelayMs: 1000,
+        rateLimitDelayMs: 30_000,
+        sleep,
+      });
+      commitMock
+        .mockRejectedValueOnce(new HubApiError("url", 429))
+        .mockRejectedValueOnce(fetchFailed())
+        .mockResolvedValue({});
+
+      await service.uploadMany(lobbies);
+
+      expect(sleep.mock.calls).toEqual([[30_000, undefined]]);
+      expect(committed()).toEqual(["1", "2", "3", "1", "2"]);
+    });
+
+    it("reports lobbies it never got to once the deadline passes", async () => {
+      const service = new HuggingFaceService("hf_fake", {
+        attemptTimeoutMs: 60_000,
+      });
+      commitMock.mockImplementation(stall);
+
+      const results = await service.uploadMany(
+        lobbies,
+        AbortSignal.timeout(20),
+      );
+
+      expect(committed()).toEqual(["1"]);
+      expect(
+        results.map((r) => ("error" in r ? (r.error as Error).message : r)),
+      ).toEqual([
+        "upload time limit reached before the commit finished",
+        "upload time limit reached before the commit started",
+        "upload time limit reached before the commit started",
+      ]);
+    });
+
+    it("keeps a lobby's last error when the deadline cuts its retry", async () => {
+      const service = new HuggingFaceService("hf_fake", {
+        baseDelayMs: 60_000,
+      });
+      commitMock.mockRejectedValueOnce(fetchFailed()).mockResolvedValue({});
+
+      const results = await service.uploadMany(
+        lobbies,
+        AbortSignal.timeout(50),
+      );
+
+      expect(committed()).toEqual(["1", "2", "3"]);
+      expect(results).toEqual([
+        {
+          overstatId: "1",
+          error: expect.objectContaining({ message: "fetch failed" }),
+        },
+        { overstatId: "2", url: urlFor("2") },
+        { overstatId: "3", url: urlFor("3") },
+      ]);
+    });
+  });
 });
