@@ -97,10 +97,16 @@ export class GoogleSheetsClient implements SheetsClient {
     range: string,
     row: SheetCell[],
   ): Promise<SheetsAppendResult> {
+    // OVERWRITE fills the first empty row below the table instead of
+    // inserting a new one. Signup tabs are pre-formatted (data validation,
+    // conditional formatting) a long way down; INSERT_ROWS pushed those rows
+    // down and the inserted row copied the formatting of the row above it,
+    // which is the header for the first signup. Past the end of the grid,
+    // Sheets still adds rows, so a full tab keeps working.
     const url =
       `${SHEETS_BASE_URL}/${encodeURIComponent(spreadsheetId)}` +
       `/values/${encodeURIComponent(range)}:append` +
-      `?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+      `?valueInputOption=USER_ENTERED&insertDataOption=OVERWRITE`;
     const data = await this.request<{
       updates?: { updatedRange?: string | null };
     }>(url, {
