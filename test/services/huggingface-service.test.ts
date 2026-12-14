@@ -6,6 +6,7 @@ import {
   UploadTimeLimitError,
 } from "../../src/services/hugging-face";
 import { commit, HubApiError } from "@huggingface/hub";
+import { describeError } from "../../src/utility/errors";
 import { OverstatTournamentResponse } from "../../src/models/overstatModels";
 
 // Mock @huggingface/hub, keeping its real error class
@@ -385,6 +386,26 @@ describe("HuggingFaceService", () => {
         "upload time limit reached before the commit started",
         "upload time limit reached before the commit started",
       ]);
+    });
+
+    it("names the earlier error when the deadline cuts a retry short", async () => {
+      const service = new HuggingFaceService("hf_fake", { baseDelayMs: 0 });
+      const reset = Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("read ECONNRESET"), {
+          code: "ECONNRESET",
+        }),
+      });
+      // the first try is reset, the retry stalls until the deadline
+      commitMock.mockRejectedValueOnce(reset).mockImplementation(stall);
+
+      const [result] = await service.uploadMany(
+        [lobbies[0]],
+        AbortSignal.timeout(50),
+      );
+
+      expect("error" in result && describeError(result.error)).toBe(
+        "TimeoutError: upload time limit reached before the commit finished; an earlier try failed <- caused by: TypeError: fetch failed <- caused by: Error [ECONNRESET]: read ECONNRESET",
+      );
     });
 
     it("keeps a lobby's last error when the deadline cuts its retry", async () => {

@@ -2,9 +2,12 @@ import { commit, HubApiError } from "@huggingface/hub";
 import { OverstatTournamentResponse } from "../models/overstatModels";
 import { Agent, fetch as undiciFetch } from "undici";
 
-// Custom agent: a longer connect timeout than undici's 10s default. Each
-// try is also capped by `attemptTimeoutMs` below, and the caller passes an
-// overall deadline, so a stalled Hub can't hold an upload for long.
+// Custom agent: a longer connect timeout than undici's 10s default.
+// headersTimeout stays at undici's 300s default on purpose: a commit to the
+// dataset can take more than 30s to answer, and a 30s headersTimeout made
+// those uploads fail with "TypeError: fetch failed". Don't lower it; each
+// try is already capped by `attemptTimeoutMs` below, and the caller passes
+// an overall deadline, so a stalled Hub can't hold an upload for long.
 const dispatcher = new Agent({
   connect: { timeout: 30_000 },
   headersTimeout: 300_000,
@@ -148,6 +151,8 @@ export class HuggingFaceService {
   ): Promise<UploadResult[]> {
     const results: (UploadResult | undefined)[] = uploads.map(() => undefined);
     const lastErrors = new Map<number, unknown>();
+    // the latest error per lobby that wasn't one of our time limits
+    const earlierReasons = new Map<number, unknown>();
     let pending = uploads.map((_, index) => index);
 
     for (let pass = 1; pending.length > 0; pass++) {
@@ -181,7 +186,21 @@ export class HuggingFaceService {
         try {
           const url = await this.commitOnce(uploads[index], deadline);
           results[index] = { overstatId: uploads[index].overstatId, url };
-        } catch (error) {
+        } catch (caught) {
+          // A timeout's own cause is just the abort, so when an earlier try
+          // failed for a real reason, point at that instead: it's the one
+          // that says why the upload is failing.
+          const earlier = earlierReasons.get(index);
+          if (!(caught instanceof UploadTimeLimitError)) {
+            earlierReasons.set(index, caught);
+          }
+          const error =
+            caught instanceof UploadTimeLimitError && earlier !== undefined
+              ? new UploadTimeLimitError(
+                  `${caught.message}; an earlier try failed`,
+                  earlier,
+                )
+              : caught;
           lastErrors.set(index, error);
           if (
             pass >= this.retry.attempts ||
