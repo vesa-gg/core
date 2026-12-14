@@ -151,6 +151,14 @@ export class HuggingFaceService {
     // Re-committing the same file is harmless: if a try that "failed" had
     // actually landed, the retry just writes the same content again.
     for (let attempt = 1; ; attempt++) {
+      // The hub library only reacts to an abort that happens during the
+      // call, so a deadline that has already passed is checked here.
+      if (deadline?.aborted) {
+        throw new UploadTimeLimitError(
+          "upload time limit reached before the commit started",
+          deadline.reason,
+        );
+      }
       const attemptTimeout = AbortSignal.timeout(this.retry.attemptTimeoutMs);
       const abortSignal = deadline
         ? AbortSignal.any([deadline, attemptTimeout])

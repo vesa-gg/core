@@ -85,23 +85,33 @@ export class ScrimService {
       (id) => !scrims.some((scrim) => scrim.overstatId === id),
     );
 
-    const recomputed = await this.computeAlreadyCreatedScrims(
-      [...scrimsWithoutOverstatId, ...scrimsToRecompute],
-      unlinkedOverstatIds,
-    );
+    // Each lobby lands here once it is saved. Uploads start only after
+    // every lobby is saved, so a slow Hub can't hold up saving the rest, and
+    // run in `finally` so the lobbies saved before a failure still get their
+    // backup while the original error still reaches staff.
+    const saved: PendingUpload[] = [];
+    try {
+      await this.computeAlreadyCreatedScrims(
+        [...scrimsWithoutOverstatId, ...scrimsToRecompute],
+        unlinkedOverstatIds,
+        saved,
+      );
 
-    const newOverstatIds = unlinkedOverstatIds.slice(
-      scrimsWithoutOverstatId.length,
-    );
-    const created = await this.computeNewScrims(newOverstatIds, {
-      scrimDateTime: scrims[0].dateTime,
-      discordChannelID,
-      scrimType: scrims[0].scrimType,
-    });
-
-    // Every lobby is saved before any upload starts, so a slow Hub can't
-    // hold up saving the rest.
-    await this.uploadToHuggingFace([...recomputed, ...created]);
+      const newOverstatIds = unlinkedOverstatIds.slice(
+        scrimsWithoutOverstatId.length,
+      );
+      await this.computeNewScrims(
+        newOverstatIds,
+        {
+          scrimDateTime: scrims[0].dateTime,
+          discordChannelID,
+          scrimType: scrims[0].scrimType,
+        },
+        saved,
+      );
+    } finally {
+      await this.uploadToHuggingFace(saved);
+    }
 
     return { links: overstatLinks, dateTime: scrims[0].dateTime };
   }
@@ -109,8 +119,8 @@ export class ScrimService {
   private async computeAlreadyCreatedScrims(
     scrims: Scrim[],
     unlinkedOverstatIds: string[],
-  ): Promise<PendingUpload[]> {
-    const uploads: PendingUpload[] = [];
+    saved: PendingUpload[],
+  ): Promise<void> {
     let nextIdIndex = 0;
     for (const scrim of scrims) {
       let overstatId = scrim.overstatId;
@@ -128,9 +138,8 @@ export class ScrimService {
         overstatId: overstatId,
         overstatJson: stats,
       });
-      uploads.push({ overstatId, dateTime: scrim.dateTime, stats });
+      saved.push({ overstatId, dateTime: scrim.dateTime, stats });
     }
-    return uploads;
   }
 
   private async computeNewScrims(
@@ -140,8 +149,8 @@ export class ScrimService {
       scrimDateTime: Date;
       scrimType: ScrimType;
     },
-  ): Promise<PendingUpload[]> {
-    const uploads: PendingUpload[] = [];
+    saved: PendingUpload[],
+  ): Promise<void> {
     for (const overstatId of newOverstatIds) {
       const stats = await this.overstatService.getOverallStatsForId(overstatId);
       await this.db.createNewScrim(
@@ -151,13 +160,12 @@ export class ScrimService {
         stats,
         scrimInfo.scrimType,
       );
-      uploads.push({
+      saved.push({
         overstatId,
         dateTime: scrimInfo.scrimDateTime,
         stats,
       });
     }
-    return uploads;
   }
 
   // Uploads each lobby's stats as a backup. A failure only raises an alert,
@@ -187,12 +195,22 @@ export class ScrimService {
       }
     }
     if (errors.length === 1) {
-      await this.alertService.error(
-        `Failed to upload overstat JSON for ${errors[0]}`,
-      );
+      await this.sendAlert(`Failed to upload overstat JSON for ${errors[0]}`);
     } else if (errors.length > 1) {
-      await this.alertService.error(
+      await this.sendAlert(
         `Failed to upload overstat JSON for ${errors.length} lobbies:\n${errors.join("\n")}`,
+      );
+    }
+  }
+
+  // The scrim is already saved by the time this runs, so an alert that
+  // can't be sent is logged rather than failing the command.
+  private async sendAlert(message: string) {
+    try {
+      await this.alertService.error(message);
+    } catch (e) {
+      console.error(
+        `Could not send alert: ${describeError(e)}\nAlert was: ${message}`,
       );
     }
   }

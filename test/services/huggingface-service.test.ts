@@ -245,6 +245,21 @@ describe("HuggingFaceService", () => {
       expect(commitMock).toHaveBeenCalledTimes(1);
     });
 
+    it("doesn't start when the deadline has already passed", async () => {
+      const service = new HuggingFaceService("hf_fake");
+      const passed = new AbortController();
+      passed.abort();
+
+      const error = await service
+        .uploadOverstatJson("23604", date, stats, passed.signal)
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(UploadTimeLimitError);
+      expect(error.message).toBe(
+        "upload time limit reached before the commit started",
+      );
+      expect(commitMock).not.toHaveBeenCalled();
+    });
+
     it("stops waiting between tries when the deadline passes", async () => {
       const service = new HuggingFaceService("hf_fake", {
         attempts: 3,

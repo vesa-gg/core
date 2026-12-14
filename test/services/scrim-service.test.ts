@@ -428,6 +428,41 @@ describe("ScrimService", () => {
         ]);
       });
 
+      it("still uploads the lobbies saved before a later lobby fails", async () => {
+        overallStatsForIdSpy.mockImplementation(async (id) => {
+          if (id === lobby2OverstatId) {
+            throw new Error("overstat down");
+          }
+          return tournamentStats;
+        });
+
+        await expect(
+          service.computeScrim(admin, channelId, links),
+        ).rejects.toThrow("overstat down");
+
+        expect(updateScrimSpy).toHaveBeenCalledTimes(1);
+        expect(huggingFaceUploadSpy.mock.calls).toEqual([
+          [overstatId, time, tournamentStats, expect.any(AbortSignal)],
+        ]);
+      });
+
+      it("still succeeds when the upload alert can't be sent", async () => {
+        huggingFaceUploadSpy.mockRejectedValue(new Error("hub down"));
+        alertServiceMock.error.mockRejectedValue(new Error("discord down"));
+        const consoleError = jest
+          .spyOn(console, "error")
+          .mockImplementation(() => undefined);
+
+        const result = await service.computeScrim(admin, channelId, links);
+
+        expect(result.links).toEqual(links);
+        expect(consoleError).toHaveBeenCalledTimes(1);
+        expect(consoleError.mock.calls[0][0]).toContain(
+          "Could not send alert: Error: discord down",
+        );
+        consoleError.mockRestore();
+      });
+
       it("skips the remaining uploads once the time limit passes", async () => {
         service = new ScrimService(
           dbMock,
