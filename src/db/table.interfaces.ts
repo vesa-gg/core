@@ -43,6 +43,40 @@ export interface LeagueTeamPlayerInsert {
   elo: number | null;
 }
 
+/** A league team as signed up, for editing its signup (see DB.getLeagueTeamSignup). */
+export interface LeagueTeamSignupRow {
+  teamId: string;
+  seasonId: string;
+  teamName: string;
+  daysUnableToPlay: string;
+  compKnowledge: string;
+  additionalComments: string | null;
+  /** league_teams.status: "pending", or "dropped" when the team left. */
+  status: string;
+  /** The season's signup_end_date. */
+  signupEndDate: string;
+  /** In slot order. */
+  players: {
+    slot: number;
+    apexRank: string;
+    platform: string;
+    prevSeasonDivision: string;
+    prevSeasonTeamName: string | null;
+    elo: number | null;
+    playerId: string;
+    discordId: string;
+    displayName: string | null;
+    overstatId: string | null;
+  }[];
+  /** Null for a season that took signups without an application. */
+  application: {
+    formId: string;
+    answers: Record<string, string | string[]>;
+    updatedAt: string;
+    reviewStatus: string;
+  } | null;
+}
+
 export interface LeagueSubRequestInsert {
   seasonId: string;
   teamId: string | null;

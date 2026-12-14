@@ -2,7 +2,10 @@ import {
   LeagueDataRepository,
   RosterChangeData,
   SignupData,
+  SignupEditData,
+  SignupEditResult,
   SignupResult,
+  StoredTeamSignup,
   SubRequestData,
   WriteResult,
 } from "../../src/repositories/league-data.repository";
@@ -30,6 +33,19 @@ export class LeagueDataRepositoryMock implements LeagueDataRepository {
 
   async writeSignup(_data: SignupData): Promise<SignupResult | null> {
     return this.writeSignupResponse;
+  }
+
+  getTeamSignupResponse: StoredTeamSignup | null = null;
+  updateSignupResponse: SignupEditResult = {
+    updatedAt: "2026-12-14T00:00:00.000Z",
+  };
+
+  async getTeamSignup(_teamId: string): Promise<StoredTeamSignup | null> {
+    return this.getTeamSignupResponse;
+  }
+
+  async updateSignup(_data: SignupEditData): Promise<SignupEditResult> {
+    return this.updateSignupResponse;
   }
 
   async writeSubRequest(_data: SubRequestData): Promise<WriteResult> {

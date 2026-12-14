@@ -4,14 +4,43 @@ import {
   SheetsPlayer,
   VesaDivision,
 } from "../models/league-models";
-import { PreparedLeagueApplication } from "../models/league-application";
+import {
+  PreparedLeagueApplication,
+  validateLeagueApplication,
+} from "../models/league-application";
 import {
   LeagueDataRepository,
   SignupResult,
+  StoredTeamSignup,
 } from "../repositories/league-data.repository";
 import { OverstatService } from "./overstat";
+import {
+  LeagueApplicationAccessError,
+  LeagueApplicationStateError,
+} from "./league-application";
 
-export { SheetsPlayer, SignupResult };
+export { SheetsPlayer, SignupResult, StoredTeamSignup };
+
+/** A team's signup as its own players see it, to edit it. */
+export interface TeamSignupView extends StoredTeamSignup {
+  /** Whether it can be edited now: pending review, before signups close. */
+  editable: boolean;
+}
+
+/** A team's signup as edited: every field, as it should now be. */
+export interface TeamSignupEdit {
+  teamName: string;
+  teamNoDays: string;
+  teamCompKnowledge: string;
+  players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+  additionalComments: string;
+  /** Unchecked answers to the team's form; leave out to keep the saved ones. */
+  answers?: unknown;
+}
+
+const NOT_ON_TEAM = "Only the team's players can see or edit its signup";
+const STALE_SIGNUP_EDIT =
+  "Someone changed this signup while you were editing it. Reload to see their changes, then edit again.";
 
 /**
  * When a team signed up, relative to the season:
@@ -105,6 +134,132 @@ export class LeagueService {
       timing: this.signupTiming(result.seasonInfo),
       players: [resolved1, resolved2, resolved3],
     };
+  }
+
+  /** A team's signup, for one of its three players to edit. */
+  async getTeamSignup(
+    actor: DiscordUserRef,
+    teamId: string,
+    now: Date = new Date(),
+  ): Promise<TeamSignupView> {
+    const team = await this.requireOwnTeam(actor, teamId);
+    let editable = true;
+    try {
+      this.checkEditable(team, now);
+    } catch {
+      editable = false;
+    }
+    return { ...team, editable };
+  }
+
+  /**
+   * Edits a team's signup: team details, roster and, when given, the
+   * application answers. Every rule a signup goes through is checked again,
+   * before anything is saved:
+   * - The editor must be one of the team's players, before and after the edit.
+   * - Three different players.
+   * - The team has an application (so the edit can be guarded), hasn't
+   *   dropped, is still pending review, and signups haven't closed.
+   * - Answers are checked against the team's form.
+   * - Overstat links must be valid and match any stored link (see
+   *   resolvePlayerOverstatLinks).
+   * - No player may be on another team this season (checked as it saves).
+   *
+   * `loadedUpdatedAt` is the application's updatedAt as loaded: the edit is
+   * refused if a teammate saved, or a review landed, since. Returns the new
+   * updatedAt and the players as written.
+   */
+  async editSignup(
+    teamId: string,
+    edit: TeamSignupEdit,
+    editedBy: DiscordUserRef,
+    loadedUpdatedAt: string,
+    now: Date = new Date(),
+  ): Promise<{
+    updatedAt: string;
+    players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+  }> {
+    const previous = await this.requireOwnTeam(editedBy, teamId);
+    const application = this.checkEditable(previous, now);
+    const ids = edit.players.map((player) => player.discordId);
+    if (new Set(ids).size !== 3) {
+      throw Error("A team needs three different players");
+    }
+    if (!ids.includes(editedBy.id)) {
+      throw Error(
+        "You can't take yourself off the team. Ask one of the other players to make that change.",
+      );
+    }
+    const answers =
+      edit.answers === undefined
+        ? application.answers
+        : validateLeagueApplication(application.form.questions, edit.answers);
+    if (application.updatedAt !== loadedUpdatedAt) {
+      throw new LeagueApplicationStateError(STALE_SIGNUP_EDIT);
+    }
+    const players = (await this.overstatService.resolvePlayerOverstatLinks(
+      edit.players,
+    )) as [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+    const { updatedAt } = await this.repository.updateSignup({
+      previous,
+      teamName: edit.teamName,
+      teamNoDays: edit.teamNoDays,
+      teamCompKnowledge: edit.teamCompKnowledge,
+      player1: players[0],
+      player2: players[1],
+      player3: players[2],
+      additionalComments: edit.additionalComments,
+      answers,
+      loadedUpdatedAt,
+    });
+    if (!updatedAt) {
+      // Changed between the read above and the write.
+      throw new LeagueApplicationStateError(STALE_SIGNUP_EDIT);
+    }
+    return { updatedAt, players };
+  }
+
+  private async requireOwnTeam(
+    actor: DiscordUserRef,
+    teamId: string,
+  ): Promise<StoredTeamSignup> {
+    const team = await this.repository.getTeamSignup(teamId);
+    // Same answer for "no such team" and "not your team".
+    if (
+      !team ||
+      !team.players.some((player) => player.discordId === actor.id)
+    ) {
+      throw new LeagueApplicationAccessError(NOT_ON_TEAM);
+    }
+    return team;
+  }
+
+  /** The team's application, when its signup can be edited now; throws why not otherwise. */
+  private checkEditable(
+    team: StoredTeamSignup,
+    now: Date,
+  ): NonNullable<StoredTeamSignup["application"]> {
+    if (!team.application) {
+      throw new LeagueApplicationStateError(
+        "This team signed up without an application, so its signup can't be edited here. Ask a League admin in Discord.",
+      );
+    }
+    if (team.status === "dropped") {
+      throw new LeagueApplicationStateError(
+        "This team has dropped, so its signup can't be edited",
+      );
+    }
+    if (now > new Date(team.signupEndDate)) {
+      throw new LeagueApplicationStateError(
+        "Signups for this season have closed, so the signup can't be edited",
+      );
+    }
+    if (team.application.reviewStatus !== "pending") {
+      throw new LeagueApplicationStateError(
+        "This application has already been reviewed, so the signup can't be edited",
+      );
+    }
+    return team.application;
   }
 
   private signupTiming(

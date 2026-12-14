@@ -1,6 +1,13 @@
 import { DB } from "../db/db";
-import { Platform, PlayerRank, VesaDivision } from "../models/league-models";
-import { OverstatService } from "../services/overstat";
+import {
+  Platform,
+  PlayerRank,
+  SheetsPlayer,
+  VesaDivision,
+} from "../models/league-models";
+import { LeagueTeamPlayerInsert } from "../db/table.interfaces";
+import { getPlayerOverstatUrl, OverstatService } from "../services/overstat";
+import { LeagueApplicationRepository } from "./league-application.repository";
 
 const FORM_CHANGED =
   "The application questions changed while you were filling them in. Reload the page and check your answers.";
@@ -8,7 +15,10 @@ import {
   LeagueDataRepository,
   RosterChangeData,
   SignupData,
+  SignupEditData,
+  SignupEditResult,
   SignupResult,
+  StoredTeamSignup,
   SubRequestData,
   WriteResult,
 } from "./league-data.repository";
@@ -152,6 +162,102 @@ export class LeagueDbRepository implements LeagueDataRepository {
     };
   }
 
+  async getTeamSignup(teamId: string): Promise<StoredTeamSignup | null> {
+    const row = await this.db.getLeagueTeamSignup(teamId);
+    if (!row) {
+      return null;
+    }
+    if (row.players.length !== 3) {
+      throw new Error(`Team ${teamId} doesn't have three players.`);
+    }
+    let application: StoredTeamSignup["application"] = null;
+    if (row.application) {
+      const form = await new LeagueApplicationRepository(this.db).getForm(
+        row.application.formId,
+      );
+      if (!form) {
+        throw new Error("The team's application form wasn't found.");
+      }
+      application = {
+        form,
+        answers: row.application.answers,
+        updatedAt: row.application.updatedAt,
+        reviewStatus: row.application.reviewStatus,
+      };
+    }
+    const players = row.players.map((p): SheetsPlayer => ({
+      name: p.displayName ?? "",
+      discordId: p.discordId,
+      ...(p.overstatId && {
+        overstatLink: getPlayerOverstatUrl(p.overstatId),
+      }),
+      elo: p.elo ?? undefined,
+      rank: enumFromName(PlayerRank, p.apexRank, "rank"),
+      previous_season_vesa_division: enumFromName(
+        VesaDivision,
+        p.prevSeasonDivision,
+        "division",
+      ),
+      ...(p.prevSeasonTeamName && {
+        previous_season_team_name: p.prevSeasonTeamName,
+      }),
+      platform: enumFromName(Platform, p.platform, "platform"),
+    })) as [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+    return {
+      teamId: row.teamId,
+      seasonId: row.seasonId,
+      teamName: row.teamName,
+      teamNoDays: row.daysUnableToPlay,
+      teamCompKnowledge: row.compKnowledge,
+      additionalComments: row.additionalComments ?? "",
+      status: row.status,
+      signupEndDate: row.signupEndDate,
+      players,
+      application,
+    };
+  }
+
+  /**
+   * Saves an edited signup (see DB.updateLeagueSignup). Only the season
+   * taking signups now: the sheet mirror writes to that season's sheet.
+   */
+  async updateSignup(data: SignupEditData): Promise<SignupEditResult> {
+    const activeSeason = await this.db.getActiveLeagueSeason();
+    if (!activeSeason || activeSeason.id !== data.previous.seasonId) {
+      throw new Error(
+        "Signups for this team's season have closed, so it can't be edited.",
+      );
+    }
+    const players = [data.player1, data.player2, data.player3];
+    const dbPlayers = await this.db.insertPlayers(
+      players.map((player) => ({
+        discordId: player.discordId,
+        displayName: player.name,
+        overstatId: this.extractOverstatId(player.overstatLink),
+        elo: player.elo,
+      })),
+    );
+    if (dbPlayers.length !== 3 || dbPlayers.some((player) => !player)) {
+      throw new Error(
+        "Failed to resolve all three players — each player must have a unique Discord ID.",
+      );
+    }
+    const updatedAt = await this.db.updateLeagueSignup(
+      data.previous.teamId,
+      data.previous.seasonId,
+      {
+        teamName: data.teamName,
+        daysUnableToPlay: data.teamNoDays,
+        compKnowledge: data.teamCompKnowledge,
+        additionalComments: data.additionalComments || null,
+      },
+      players.map((player, i) => teamPlayerRow(player, dbPlayers[i].id, i + 1)),
+      data.loadedUpdatedAt,
+      data.answers,
+    );
+    return { updatedAt };
+  }
+
   async writeSubRequest(data: SubRequestData): Promise<WriteResult> {
     const activeSeason = await this.db.getActiveLeagueSeason();
     if (!activeSeason) {
@@ -269,4 +375,35 @@ export class LeagueDbRepository implements LeagueDataRepository {
       return undefined;
     }
   }
+}
+
+function teamPlayerRow(
+  player: SheetsPlayer,
+  playerId: string,
+  slot: number,
+): LeagueTeamPlayerInsert {
+  return {
+    playerId,
+    slot,
+    apexRank: PlayerRank[player.rank],
+    platform: Platform[player.platform],
+    prevSeasonDivision: VesaDivision[player.previous_season_vesa_division],
+    prevSeasonTeamName: player.previous_season_team_name?.trim() || null,
+    elo: player.elo ?? null,
+  };
+}
+
+/** A numeric enum's value from its stored name ("Gold" -> PlayerRank.Gold). */
+function enumFromName<E extends Record<string, string | number>>(
+  enumObject: E,
+  name: string,
+  what: string,
+): E[keyof E] {
+  const value = Object.prototype.hasOwnProperty.call(enumObject, name)
+    ? enumObject[name as keyof E]
+    : undefined;
+  if (typeof value !== "number") {
+    throw new Error(`Unknown stored ${what}: ${name}`);
+  }
+  return value;
 }

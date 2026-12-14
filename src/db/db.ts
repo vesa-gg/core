@@ -6,6 +6,7 @@ import {
   LeagueRosterChangeInsert,
   LeagueSubRequestInsert,
   LeagueTeamPlayerInsert,
+  LeagueTeamSignupRow,
   ScrimSignupsWithPlayers,
 } from "./table.interfaces";
 import {
@@ -1027,9 +1028,7 @@ export abstract class DB {
     },
   ): Promise<{ teamId: string; signupNumber: number }> {
     const submittedAt = new Date();
-    // Teams still in this season: not dropped, and not turned down in review,
-    // so a rejected team's players can sign up again on a new team.
-    const activeTeams = `{ season_id: { _eq: ${gqlString(seasonId)} }, status: { _neq: "dropped" }, _not: { application: { review_status: { _eq: "rejected" } } } }`;
+    const activeTeams = activeLeagueTeams(seasonId);
     const before = (await this.customQuery(`
       query LeagueSignupCheck {
         league_teams_aggregate(where: ${activeTeams}) {
@@ -1058,18 +1057,10 @@ export abstract class DB {
         league_team: { team_name: string };
       }[];
     };
-    const taken = before.league_team_players;
-    if (taken.length > 0) {
-      const who = taken
-        .map(
-          (row) =>
-            `${row.player.display_name ?? "A player"} is already on ${row.league_team.team_name}`,
-        )
-        .join("; ");
-      throw new Error(
-        `${who} this season. If that team is yours, it's already signed up.`,
-      );
-    }
+    throwIfPlayersTaken(
+      before.league_team_players,
+      " If that team is yours, it's already signed up.",
+    );
 
     // Nested inserts: Hasura inserts the team, then its players and
     // application with the team id Postgres generated.
@@ -1128,6 +1119,231 @@ export abstract class DB {
     const signupNumber = before.league_teams_aggregate.aggregate.count + 1;
 
     return { teamId, signupNumber };
+  }
+
+  /**
+   * A league team as signed up: its fields, its players in slot order and,
+   * when the season had a form, its application (without the review's score
+   * and notes). Null when there's no such team.
+   */
+  async getLeagueTeamSignup(
+    teamId: string,
+  ): Promise<LeagueTeamSignupRow | null> {
+    const result = (await this.customQuery(`
+      query GetLeagueTeamSignup {
+        league_teams_by_pk(id: ${gqlLiteral(teamId)}) {
+          id
+          season_id
+          team_name
+          days_unable_to_play
+          comp_knowledge
+          additional_comments
+          status
+          league_season { signup_end_date }
+          league_team_players(order_by: { slot: asc }) {
+            slot
+            apex_rank
+            platform
+            prev_season_division
+            prev_season_team_name
+            elo
+            player { id discord_id display_name overstat_id }
+          }
+          application { form_id answers updated_at review_status }
+        }
+      }
+    `)) as unknown as {
+      league_teams_by_pk: {
+        id: string;
+        season_id: string;
+        team_name: string;
+        days_unable_to_play: string;
+        comp_knowledge: string;
+        additional_comments: string | null;
+        status: string;
+        league_season: { signup_end_date: string };
+        league_team_players: {
+          slot: number;
+          apex_rank: string;
+          platform: string;
+          prev_season_division: string;
+          prev_season_team_name: string | null;
+          elo: number | string | null;
+          player: {
+            id: string;
+            discord_id: string;
+            display_name: string | null;
+            overstat_id: string | null;
+          };
+        }[];
+        application: {
+          form_id: string;
+          answers: LeagueApplicationAnswers;
+          updated_at: string;
+          review_status: string;
+        } | null;
+      } | null;
+    };
+    const team = result.league_teams_by_pk;
+    if (!team) {
+      return null;
+    }
+    return {
+      teamId: team.id,
+      seasonId: team.season_id,
+      teamName: team.team_name,
+      daysUnableToPlay: team.days_unable_to_play,
+      compKnowledge: team.comp_knowledge,
+      additionalComments: team.additional_comments,
+      status: team.status,
+      signupEndDate: team.league_season.signup_end_date,
+      players: team.league_team_players.map((row) => ({
+        slot: row.slot,
+        apexRank: row.apex_rank,
+        platform: row.platform,
+        prevSeasonDivision: row.prev_season_division,
+        prevSeasonTeamName: row.prev_season_team_name,
+        elo: row.elo === null ? null : Number(row.elo),
+        playerId: row.player.id,
+        discordId: row.player.discord_id,
+        displayName: row.player.display_name,
+        overstatId: row.player.overstat_id,
+      })),
+      application: team.application
+        ? {
+            formId: team.application.form_id,
+            answers: team.application.answers,
+            updatedAt: team.application.updated_at,
+            reviewStatus: team.application.review_status,
+          }
+        : null,
+    };
+  }
+
+  /**
+   * Changes a signed-up team: its fields, its three players (by slot) and,
+   * when given, its application answers, in one GraphQL request (one
+   * transaction). Only a team with an application can be edited this way:
+   * the application's updated_at, as the editor loaded it, guards the edit.
+   *
+   * The first statement claims the application by moving its updated_at
+   * from `loadedUpdatedAt` to a new timestamp, and only while it's still
+   * pending and the team hasn't dropped. Every later statement applies only
+   * when the application carries that new timestamp, so if the claim matched
+   * nothing (a teammate saved first, or a review landed), nothing changes.
+   * Two edits at once queue on the application row; the second then finds
+   * the old updated_at gone.
+   *
+   * Like a signup, refuses players already on another team this season that
+   * hasn't dropped or been rejected in review.
+   *
+   * Returns the application's new updated_at, or null when nothing changed.
+   */
+  async updateLeagueSignup(
+    teamId: string,
+    seasonId: string,
+    team: {
+      teamName: string;
+      daysUnableToPlay: string;
+      compKnowledge: string;
+      additionalComments: string | null;
+    },
+    players: LeagueTeamPlayerInsert[],
+    loadedUpdatedAt: string,
+    answers?: LeagueApplicationAnswers,
+  ): Promise<string | null> {
+    await this.refusePlayersOnOtherTeams(
+      seasonId,
+      players.map((p) => p.playerId),
+      teamId,
+    );
+    const stamp = new Date().toISOString();
+    const claimed = `league_team: { application: { updated_at: { _eq: ${gqlLiteral(stamp)} } } }`;
+    const playerUpdates = players
+      .map(
+        (p) => `
+        slot${p.slot}: update_league_team_players(
+          where: { team_id: { _eq: ${gqlLiteral(teamId)} }, slot: { _eq: ${gqlLiteral(p.slot)} }, ${claimed} }
+          _set: ${gqlLiteral({
+            player_id: p.playerId,
+            apex_rank: p.apexRank,
+            platform: p.platform,
+            prev_season_division: p.prevSeasonDivision,
+            prev_season_team_name: p.prevSeasonTeamName ?? null,
+            elo: p.elo ?? null,
+          })}
+        ) {
+          affected_rows
+        }`,
+      )
+      .join("");
+    const result = (await this.customQuery(`
+      mutation UpdateLeagueSignup {
+        claim: update_league_team_applications(
+          where: {
+            team_id: { _eq: ${gqlLiteral(teamId)} }
+            review_status: { _eq: "pending" }
+            updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }
+            league_team: { status: { _neq: "dropped" } }
+          }
+          _set: ${gqlLiteral({
+            updated_at: stamp,
+            ...(answers && { answers: answers as GqlInput }),
+          })}
+        ) {
+          affected_rows
+        }
+        team: update_league_teams(
+          where: {
+            id: { _eq: ${gqlLiteral(teamId)} }
+            application: { updated_at: { _eq: ${gqlLiteral(stamp)} } }
+          }
+          _set: ${gqlLiteral({
+            team_name: team.teamName,
+            days_unable_to_play: team.daysUnableToPlay,
+            comp_knowledge: team.compKnowledge,
+            additional_comments: team.additionalComments,
+          })}
+        ) {
+          affected_rows
+        }${playerUpdates}
+      }
+    `)) as unknown as { claim: { affected_rows: number } };
+    return result.claim.affected_rows === 1 ? stamp : null;
+  }
+
+  /**
+   * Throws, naming them, when any of these players is on a team this season
+   * that hasn't dropped or been rejected in review (other than `exceptTeamId`).
+   */
+  private async refusePlayersOnOtherTeams(
+    seasonId: string,
+    playerIds: string[],
+    exceptTeamId: string,
+  ): Promise<void> {
+    const result = (await this.customQuery(`
+      query LeagueSignupEditCheck {
+        league_team_players(
+          where: {
+            player_id: { _in: ${gqlLiteral(playerIds)} }
+            league_team: { _and: [${activeLeagueTeams(seasonId)}, { id: { _neq: ${gqlLiteral(exceptTeamId)} } }] }
+          }
+        ) {
+          player {
+            display_name
+          }
+          league_team {
+            team_name
+          }
+        }
+      }
+    `)) as unknown as {
+      league_team_players: {
+        player: { display_name: string | null };
+        league_team: { team_name: string };
+      }[];
+    };
+    throwIfPlayersTaken(result.league_team_players, "");
   }
 
   async getLeagueTeamIdByName(
@@ -1240,5 +1456,31 @@ export abstract class DB {
           affected_rows
         }
     `;
+  }
+}
+
+/**
+ * Where-clause for teams still in this season: not dropped, and not turned
+ * down in review, so a rejected team's players can sign up again on a new team.
+ */
+function activeLeagueTeams(seasonId: string): string {
+  return `{ season_id: { _eq: ${gqlString(seasonId)} }, status: { _neq: "dropped" }, _not: { application: { review_status: { _eq: "rejected" } } } }`;
+}
+
+function throwIfPlayersTaken(
+  taken: {
+    player: { display_name: string | null };
+    league_team: { team_name: string };
+  }[],
+  hint: string,
+): void {
+  if (taken.length > 0) {
+    const who = taken
+      .map(
+        (row) =>
+          `${row.player.display_name ?? "A player"} is already on ${row.league_team.team_name}`,
+      )
+      .join("; ");
+    throw new Error(`${who} this season.${hint}`);
   }
 }
