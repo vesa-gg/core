@@ -1,7 +1,10 @@
 import { TextEncoder, TextDecoder } from "util";
 Object.assign(global, { TextEncoder, TextDecoder });
 
-import { HuggingFaceService } from "../../src/services/hugging-face";
+import {
+  HuggingFaceService,
+  UploadTimeLimitError,
+} from "../../src/services/hugging-face";
 import { commit, HubApiError } from "@huggingface/hub";
 import { OverstatTournamentResponse } from "../../src/models/overstatModels";
 
@@ -66,6 +69,7 @@ describe("HuggingFaceService", () => {
         },
       ],
       fetch: expect.any(Function),
+      abortSignal: expect.any(AbortSignal),
     });
   });
 
@@ -75,9 +79,10 @@ describe("HuggingFaceService", () => {
 
     beforeEach(() => {
       sleep = jest.fn().mockResolvedValue(undefined);
-      service = new HuggingFaceService("fake-token", {
+      service = new HuggingFaceService("hf_fake", {
         attempts: 3,
         baseDelayMs: 1000,
+        rateLimitDelayMs: 30_000,
         sleep,
       });
     });
@@ -91,7 +96,7 @@ describe("HuggingFaceService", () => {
         "https://huggingface.co/datasets/VESA-apex/apex-scrims/blob/main/scrims_2026_12_12_id_23604.json",
       );
       expect(commitMock).toHaveBeenCalledTimes(2);
-      expect(sleep.mock.calls).toEqual([[1000]]);
+      expect(sleep.mock.calls).toEqual([[1000, undefined]]);
     });
 
     it("throws the last error after every try fails, backing off", async () => {
@@ -101,17 +106,42 @@ describe("HuggingFaceService", () => {
         service.uploadOverstatJson("23604", date, stats),
       ).rejects.toThrow("fetch failed");
       expect(commitMock).toHaveBeenCalledTimes(3);
-      expect(sleep.mock.calls).toEqual([[1000], [2000]]);
+      expect(sleep.mock.calls).toEqual([
+        [1000, undefined],
+        [2000, undefined],
+      ]);
     });
 
-    it("retries Hub server errors and rate limits", async () => {
+    it("retries Hub server errors and commit conflicts", async () => {
       commitMock
         .mockRejectedValueOnce(new HubApiError("url", 503))
-        .mockRejectedValueOnce(new HubApiError("url", 429))
+        .mockRejectedValueOnce(new HubApiError("url", 412))
         .mockResolvedValueOnce({});
 
       await service.uploadOverstatJson("23604", date, stats);
       expect(commitMock).toHaveBeenCalledTimes(3);
+    });
+
+    it("retries a 409 conflict", async () => {
+      commitMock
+        .mockRejectedValueOnce(new HubApiError("url", 409))
+        .mockResolvedValueOnce({});
+
+      await service.uploadOverstatJson("23604", date, stats);
+      expect(commitMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits longer after a rate limit", async () => {
+      commitMock
+        .mockRejectedValueOnce(new HubApiError("url", 429))
+        .mockRejectedValueOnce(new HubApiError("url", 429))
+        .mockResolvedValueOnce({});
+
+      await service.uploadOverstatJson("23604", date, stats);
+      expect(sleep.mock.calls).toEqual([
+        [30_000, undefined],
+        [60_000, undefined],
+      ]);
     });
 
     it("does not retry a client error such as a bad token", async () => {
@@ -122,6 +152,117 @@ describe("HuggingFaceService", () => {
       ).rejects.toBeInstanceOf(HubApiError);
       expect(commitMock).toHaveBeenCalledTimes(1);
       expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it("does not retry a malformed token", async () => {
+      // what the hub library throws when a token doesn't start with hf_
+      commitMock.mockRejectedValue(
+        new TypeError("Your access token must start with 'hf_'"),
+      );
+
+      await expect(
+        service.uploadOverstatJson("23604", date, stats),
+      ).rejects.toThrow("must start with 'hf_'");
+      expect(commitMock).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it("keeps its defaults when an option is passed as undefined", async () => {
+      const defaulted = new HuggingFaceService("hf_fake", {
+        attempts: undefined,
+        sleep,
+      });
+      commitMock.mockRejectedValue(fetchFailed());
+
+      await expect(
+        defaulted.uploadOverstatJson("23604", date, stats),
+      ).rejects.toThrow("fetch failed");
+      expect(commitMock).toHaveBeenCalledTimes(3);
+    });
+
+    it("passes an abort signal to commit", async () => {
+      await service.uploadOverstatJson("23604", date, stats);
+      expect(commitMock.mock.calls[0][0].abortSignal).toBeInstanceOf(
+        AbortSignal,
+      );
+    });
+  });
+
+  describe("time limits", () => {
+    // a commit that only ends when its abort signal fires, as a stalled
+    // Hub would; the hub library re-raises the abort as a bare AbortError
+    const stalledCommit = (params: { abortSignal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        params.abortSignal.addEventListener("abort", () =>
+          reject(new DOMException("This operation was aborted", "AbortError")),
+        );
+      });
+
+    it("aborts a stalled try and retries it", async () => {
+      const service = new HuggingFaceService("hf_fake", {
+        attempts: 2,
+        attemptTimeoutMs: 10,
+        baseDelayMs: 0,
+      });
+      commitMock
+        .mockImplementationOnce(stalledCommit)
+        .mockResolvedValueOnce({});
+
+      await service.uploadOverstatJson("23604", date, stats);
+      expect(commitMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("says a try timed out once every try has", async () => {
+      const service = new HuggingFaceService("hf_fake", {
+        attempts: 2,
+        attemptTimeoutMs: 10,
+        baseDelayMs: 0,
+      });
+      commitMock.mockImplementation(stalledCommit);
+
+      const error = await service
+        .uploadOverstatJson("23604", date, stats)
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(UploadTimeLimitError);
+      expect(error.message).toBe("commit did not finish within 0.01s");
+      expect(commitMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops at the caller's deadline without retrying", async () => {
+      const service = new HuggingFaceService("hf_fake", {
+        attempts: 3,
+        attemptTimeoutMs: 60_000,
+      });
+      commitMock.mockImplementation(stalledCommit);
+
+      const error = await service
+        .uploadOverstatJson("23604", date, stats, AbortSignal.timeout(10))
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(UploadTimeLimitError);
+      expect(error.message).toBe(
+        "upload time limit reached before the commit finished",
+      );
+      expect(commitMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops waiting between tries when the deadline passes", async () => {
+      const service = new HuggingFaceService("hf_fake", {
+        attempts: 3,
+        baseDelayMs: 60_000,
+      });
+      commitMock.mockRejectedValue(fetchFailed());
+
+      const started = Date.now();
+      await expect(
+        service.uploadOverstatJson(
+          "23604",
+          date,
+          stats,
+          AbortSignal.timeout(20),
+        ),
+      ).rejects.toThrow("fetch failed");
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(commitMock).toHaveBeenCalledTimes(1);
     });
   });
 });

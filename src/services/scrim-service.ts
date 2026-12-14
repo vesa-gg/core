@@ -6,6 +6,16 @@ import { AlertSink } from "../types/notifications";
 import { Actor } from "../types/discord-ref";
 import { AuthService } from "./auth";
 import { describeError } from "../utility/errors";
+import { OverstatTournamentResponse } from "../models/overstatModels";
+
+interface PendingUpload {
+  overstatId: string;
+  dateTime: Date;
+  stats: OverstatTournamentResponse;
+}
+
+// Total time all of one /compute-scrim's Hugging Face uploads may take.
+export const DEFAULT_UPLOAD_TIME_LIMIT_MS = 4 * 60_000;
 
 export class ScrimService {
   constructor(
@@ -14,6 +24,7 @@ export class ScrimService {
     private huggingFaceService: HuggingFaceService,
     private alertService: AlertSink,
     private authService: AuthService,
+    private uploadTimeLimitMs: number = DEFAULT_UPLOAD_TIME_LIMIT_MS,
   ) {}
 
   async createScrim(
@@ -74,7 +85,7 @@ export class ScrimService {
       (id) => !scrims.some((scrim) => scrim.overstatId === id),
     );
 
-    await this.computeAlreadyCreatedScrims(
+    const recomputed = await this.computeAlreadyCreatedScrims(
       [...scrimsWithoutOverstatId, ...scrimsToRecompute],
       unlinkedOverstatIds,
     );
@@ -82,11 +93,15 @@ export class ScrimService {
     const newOverstatIds = unlinkedOverstatIds.slice(
       scrimsWithoutOverstatId.length,
     );
-    await this.computeNewScrims(newOverstatIds, {
+    const created = await this.computeNewScrims(newOverstatIds, {
       scrimDateTime: scrims[0].dateTime,
       discordChannelID,
       scrimType: scrims[0].scrimType,
     });
+
+    // Every lobby is saved before any upload starts, so a slow Hub can't
+    // hold up saving the rest.
+    await this.uploadToHuggingFace([...recomputed, ...created]);
 
     return { links: overstatLinks, dateTime: scrims[0].dateTime };
   }
@@ -94,7 +109,8 @@ export class ScrimService {
   private async computeAlreadyCreatedScrims(
     scrims: Scrim[],
     unlinkedOverstatIds: string[],
-  ) {
+  ): Promise<PendingUpload[]> {
+    const uploads: PendingUpload[] = [];
     let nextIdIndex = 0;
     for (const scrim of scrims) {
       let overstatId = scrim.overstatId;
@@ -112,18 +128,9 @@ export class ScrimService {
         overstatId: overstatId,
         overstatJson: stats,
       });
-      try {
-        await this.huggingFaceService.uploadOverstatJson(
-          overstatId,
-          scrim.dateTime,
-          stats,
-        );
-      } catch (e) {
-        await this.alertService.error(
-          `Failed to upload overstat JSON for ${overstatId}: ${describeError(e)}`,
-        );
-      }
+      uploads.push({ overstatId, dateTime: scrim.dateTime, stats });
     }
+    return uploads;
   }
 
   private async computeNewScrims(
@@ -133,8 +140,8 @@ export class ScrimService {
       scrimDateTime: Date;
       scrimType: ScrimType;
     },
-  ) {
-    const errors: string[] = [];
+  ): Promise<PendingUpload[]> {
+    const uploads: PendingUpload[] = [];
     for (const overstatId of newOverstatIds) {
       const stats = await this.overstatService.getOverallStatsForId(overstatId);
       await this.db.createNewScrim(
@@ -144,19 +151,48 @@ export class ScrimService {
         stats,
         scrimInfo.scrimType,
       );
+      uploads.push({
+        overstatId,
+        dateTime: scrimInfo.scrimDateTime,
+        stats,
+      });
+    }
+    return uploads;
+  }
+
+  // Uploads each lobby's stats as a backup. A failure only raises an alert,
+  // since the stats are already saved. All uploads share one time limit,
+  // well under the 15 minutes a Discord interaction token lasts, so a
+  // stalled Hub can't stop /compute-scrim from answering.
+  private async uploadToHuggingFace(uploads: PendingUpload[]) {
+    if (uploads.length === 0) {
+      return;
+    }
+    const deadline = AbortSignal.timeout(this.uploadTimeLimitMs);
+    const errors: string[] = [];
+    for (const { overstatId, dateTime, stats } of uploads) {
+      if (deadline.aborted) {
+        errors.push(`${overstatId}: skipped, upload time limit reached`);
+        continue;
+      }
       try {
         await this.huggingFaceService.uploadOverstatJson(
           overstatId,
-          scrimInfo.scrimDateTime,
+          dateTime,
           stats,
+          deadline,
         );
       } catch (e) {
         errors.push(`${overstatId}: ${describeError(e)}`);
       }
     }
-    if (errors.length > 0) {
+    if (errors.length === 1) {
       await this.alertService.error(
-        `Failed to upload overstat JSON for new scrims:\n${errors.join("\n")}`,
+        `Failed to upload overstat JSON for ${errors[0]}`,
+      );
+    } else if (errors.length > 1) {
+      await this.alertService.error(
+        `Failed to upload overstat JSON for ${errors.length} lobbies:\n${errors.join("\n")}`,
       );
     }
   }

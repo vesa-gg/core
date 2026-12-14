@@ -2,37 +2,81 @@ import { commit, HubApiError } from "@huggingface/hub";
 import { OverstatTournamentResponse } from "../models/overstatModels";
 import { Agent, fetch as undiciFetch } from "undici";
 
-// Custom agent: a longer connect timeout than undici's 10s default. The
-// headers timeout stays at undici's 5 minute default; a commit to the
-// dataset can take well over 30s for the Hub to answer, and a 30s headers
-// timeout made those uploads fail with "TypeError: fetch failed".
+// Custom agent: a longer connect timeout than undici's 10s default. Each
+// try is also capped by `attemptTimeoutMs` below, and the caller passes an
+// overall deadline, so a stalled Hub can't hold an upload for long.
 const dispatcher = new Agent({
   connect: { timeout: 30_000 },
   headersTimeout: 300_000,
 });
 
+export class UploadTimeLimitError extends Error {
+  name = "TimeoutError";
+  constructor(
+    message: string,
+    public cause?: unknown,
+  ) {
+    super(message);
+  }
+}
+
 export interface UploadRetryOptions {
   // total tries, including the first
   attempts: number;
+  // longest one try may take before it is aborted and retried
+  attemptTimeoutMs: number;
   // wait before the second try; doubles for each try after it
   baseDelayMs: number;
-  sleep: (ms: number) => Promise<void>;
+  // wait after a 429 instead, also doubling; rate limits last longer
+  rateLimitDelayMs: number;
+  // resolves after `ms`, or rejects as soon as `signal` aborts
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
+
+const abortableSleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 
 const defaultRetryOptions: UploadRetryOptions = {
   attempts: 3,
+  attemptTimeoutMs: 90_000,
   baseDelayMs: 2_000,
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  rateLimitDelayMs: 30_000,
+  sleep: abortableSleep,
 };
 
-// Network failures (fetch throws a TypeError, with the reason on `cause`),
-// rate limits and Hub server errors are worth another try. Anything else,
-// such as a bad token or a rejected file, would fail again the same way.
+// Worth another try: a network failure (fetch throws a TypeError with the
+// reason on `cause`), a try we timed out, a commit conflict (409/412, which
+// a slow earlier try still landing could cause), a rate limit or a Hub
+// server error. Anything else, such as a bad or malformed token (the hub
+// library throws a TypeError without a cause for that) or a rejected file,
+// would fail again the same way.
 export function isRetryableUploadError(error: unknown): boolean {
   if (error instanceof HubApiError) {
-    return error.statusCode === 429 || error.statusCode >= 500;
+    return (
+      [409, 412, 429].includes(error.statusCode) || error.statusCode >= 500
+    );
   }
-  return error instanceof TypeError;
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return true;
+  }
+  return (
+    error instanceof TypeError &&
+    (error as { cause?: unknown }).cause !== undefined
+  );
 }
 
 // Typed as `typeof fetch` (the global fetch signature `@huggingface/hub`
@@ -54,15 +98,25 @@ export class HuggingFaceService {
     private hfToken: string,
     retryOptions: Partial<UploadRetryOptions> = {},
   ) {
-    this.retry = { ...defaultRetryOptions, ...retryOptions };
+    // `??` per field, so an explicit `undefined` can't wipe out a default
+    this.retry = {
+      attempts: retryOptions.attempts ?? defaultRetryOptions.attempts,
+      attemptTimeoutMs:
+        retryOptions.attemptTimeoutMs ?? defaultRetryOptions.attemptTimeoutMs,
+      baseDelayMs: retryOptions.baseDelayMs ?? defaultRetryOptions.baseDelayMs,
+      rateLimitDelayMs:
+        retryOptions.rateLimitDelayMs ?? defaultRetryOptions.rateLimitDelayMs,
+      sleep: retryOptions.sleep ?? defaultRetryOptions.sleep,
+    };
   }
 
-  // retries transient failures, throws the last error if every try fails,
-  // returns the file url on success
+  // Retries transient failures and throws the last error if every try fails,
+  // or as soon as `deadline` aborts. Returns the file url on success.
   async uploadOverstatJson(
     overstatId: string,
     dateTime: Date,
     stats: OverstatTournamentResponse,
+    deadline?: AbortSignal,
   ): Promise<string> {
     const repoId = "VESA-apex/apex-scrims";
 
@@ -75,7 +129,7 @@ export class HuggingFaceService {
 
     const contentString = JSON.stringify(stats, null, 2);
 
-    const commitParams: Parameters<typeof commit>[0] = {
+    const commitParams = {
       credentials: {
         accessToken: this.hfToken,
       },
@@ -92,19 +146,47 @@ export class HuggingFaceService {
         },
       ],
       fetch: customFetch,
-    };
+    } satisfies Parameters<typeof commit>[0];
 
     // Re-committing the same file is harmless: if a try that "failed" had
     // actually landed, the retry just writes the same content again.
     for (let attempt = 1; ; attempt++) {
+      const attemptTimeout = AbortSignal.timeout(this.retry.attemptTimeoutMs);
+      const abortSignal = deadline
+        ? AbortSignal.any([deadline, attemptTimeout])
+        : attemptTimeout;
       try {
-        await commit(commitParams);
+        await commit({ ...commitParams, abortSignal });
         break;
-      } catch (e) {
+      } catch (caught) {
+        // The hub library re-raises an abort as a bare AbortError, so say
+        // which limit stopped it.
+        let e = caught;
+        if (deadline?.aborted) {
+          throw new UploadTimeLimitError(
+            "upload time limit reached before the commit finished",
+            caught,
+          );
+        }
+        if (attemptTimeout.aborted) {
+          e = new UploadTimeLimitError(
+            `commit did not finish within ${this.retry.attemptTimeoutMs / 1000}s`,
+            caught,
+          );
+        }
         if (attempt >= this.retry.attempts || !isRetryableUploadError(e)) {
           throw e;
         }
-        await this.retry.sleep(this.retry.baseDelayMs * 2 ** (attempt - 1));
+        const isRateLimit = e instanceof HubApiError && e.statusCode === 429;
+        const delay =
+          (isRateLimit ? this.retry.rateLimitDelayMs : this.retry.baseDelayMs) *
+          2 ** (attempt - 1);
+        try {
+          await this.retry.sleep(delay, deadline);
+        } catch {
+          // the deadline passed while waiting: report the try that failed
+          throw e;
+        }
       }
     }
 
