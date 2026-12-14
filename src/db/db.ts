@@ -1139,7 +1139,7 @@ export abstract class DB {
           comp_knowledge
           additional_comments
           status
-          league_season { signup_end_date }
+          league_season { signup_end_date signup_prio_end_date }
           league_team_players(order_by: { slot: asc }) {
             slot
             apex_rank
@@ -1161,7 +1161,10 @@ export abstract class DB {
         comp_knowledge: string;
         additional_comments: string | null;
         status: string;
-        league_season: { signup_end_date: string };
+        league_season: {
+          signup_end_date: string;
+          signup_prio_end_date: string;
+        };
         league_team_players: {
           slot: number;
           apex_rank: string;
@@ -1197,6 +1200,7 @@ export abstract class DB {
       additionalComments: team.additional_comments,
       status: team.status,
       signupEndDate: team.league_season.signup_end_date,
+      signupPrioEndDate: team.league_season.signup_prio_end_date,
       players: team.league_team_players.map((row) => ({
         slot: row.slot,
         apexRank: row.apex_rank,

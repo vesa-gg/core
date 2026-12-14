@@ -41,6 +41,7 @@ const previous: StoredTeamSignup = {
   additionalComments: "",
   status: "pending",
   signupEndDate: "2027-01-10T00:00:00Z",
+  signupPrioEndDate: "2027-01-03T00:00:00Z",
   players: [player(1), player(2), player(3)],
   application: {
     form: applicationForm(),

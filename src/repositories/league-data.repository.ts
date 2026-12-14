@@ -74,8 +74,13 @@ export interface StoredTeamSignup {
   additionalComments: string;
   /** league_teams.status: "pending", or "dropped" when the team left. */
   status: string;
-  /** The season's signup end; the team can edit its signup until then. */
+  /** The season's signup end. */
   signupEndDate: string;
+  /**
+   * The end of the season's priority window: the team can edit its signup
+   * itself until then. Afterwards placements start, so changes go to admins.
+   */
+  signupPrioEndDate: string;
   /** In slot order, with overstat links from the players table. */
   players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
   /** Null for a season that took signups without an application. */

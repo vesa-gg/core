@@ -212,6 +212,7 @@ export class LeagueDbRepository implements LeagueDataRepository {
       additionalComments: row.additionalComments ?? "",
       status: row.status,
       signupEndDate: row.signupEndDate,
+      signupPrioEndDate: row.signupPrioEndDate,
       players,
       application,
     };

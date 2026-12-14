@@ -23,7 +23,7 @@ export { SheetsPlayer, SignupResult, StoredTeamSignup };
 
 /** A team's signup as its own players see it, to edit it. */
 export interface TeamSignupView extends StoredTeamSignup {
-  /** Whether it can be edited now: pending review, before signups close. */
+  /** Whether the team can edit it now: pending review, before the priority deadline. */
   editable: boolean;
 }
 
@@ -159,7 +159,9 @@ export class LeagueService {
    * - The editor must be one of the team's players, before and after the edit.
    * - Three different players.
    * - The team has an application (so the edit can be guarded), hasn't
-   *   dropped, is still pending review, and signups haven't closed.
+   *   dropped, is still pending review, and the season's priority window
+   *   hasn't ended: after it, placements start and admins must approve
+   *   changes.
    * - Answers are checked against the team's form.
    * - Overstat links must be valid and match any stored link (see
    *   resolvePlayerOverstatLinks).
@@ -249,9 +251,11 @@ export class LeagueService {
         "This team has dropped, so its signup can't be edited",
       );
     }
-    if (now > new Date(team.signupEndDate)) {
+    // Placements start after the priority window, so from then on a team
+    // can't change its own signup; admins have to approve changes.
+    if (now > new Date(team.signupPrioEndDate)) {
       throw new LeagueApplicationStateError(
-        "Signups for this season have closed, so the signup can't be edited",
+        "The priority signup window has ended, so changes to your signup need a League admin's approval. Reach out in Discord.",
       );
     }
     if (team.application.reviewStatus !== "pending") {

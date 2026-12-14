@@ -55,6 +55,8 @@ export interface LeagueTeamSignupRow {
   status: string;
   /** The season's signup_end_date. */
   signupEndDate: string;
+  /** The season's signup_prio_end_date. */
+  signupPrioEndDate: string;
   /** In slot order. */
   players: {
     slot: number;

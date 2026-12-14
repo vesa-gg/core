@@ -45,6 +45,7 @@ const stored = (
   additionalComments: "",
   status: "pending",
   signupEndDate: "2027-01-10T00:00:00Z",
+  signupPrioEndDate: "2027-01-03T00:00:00Z",
   players: [player(1), player(2), player(3)],
   application: {
     form: applicationForm(),
@@ -94,11 +95,11 @@ describe("LeagueService signup edits", () => {
       expect(view.editable).toBe(true);
     });
 
-    it("says not editable once signups close", async () => {
+    it("says not editable once the priority window ends, though signups are still open", async () => {
       const view = await service.getTeamSignup(
         editor,
         "team-uuid",
-        new Date("2027-02-01T00:00:00Z"),
+        new Date("2027-01-05T00:00:00Z"),
       );
       expect(view.editable).toBe(false);
     });
@@ -197,8 +198,8 @@ describe("LeagueService signup edits", () => {
 
     it.each([
       [
-        "signups have closed",
-        stored({ signupEndDate: "2026-12-01T00:00:00Z" }),
+        "the priority window has ended",
+        stored({ signupPrioEndDate: "2026-12-01T00:00:00Z" }),
       ],
       ["the team dropped", stored({ status: "dropped" })],
       [
