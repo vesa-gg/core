@@ -141,7 +141,7 @@ describe("GoogleSheetsClient", () => {
     expect(valid).toBe(true);
   });
 
-  it("appends a row with USER_ENTERED / INSERT_ROWS and returns the updated range", async () => {
+  it("appends a row with USER_ENTERED / OVERWRITE and returns the updated range", async () => {
     responses.push(jsonResponse({ access_token: "tok-1", expires_in: 3600 }));
     responses.push(
       jsonResponse({ updates: { updatedRange: "'Discord Submittals'!A7:Z7" } }),
@@ -158,7 +158,7 @@ describe("GoogleSheetsClient", () => {
     expect(appendCall.url).toBe(
       "https://sheets.googleapis.com/v4/spreadsheets/sheet-id/values/" +
         encodeURIComponent("Discord Submittals!A1") +
-        ":append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS",
+        ":append?valueInputOption=USER_ENTERED&insertDataOption=OVERWRITE",
     );
     expect(appendCall.init.method).toBe("POST");
     expect(appendCall.init.headers).toMatchObject({
