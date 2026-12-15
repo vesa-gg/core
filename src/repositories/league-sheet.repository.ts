@@ -1,5 +1,8 @@
 import { SheetsClient } from "../google/sheets-client";
-import { leagueApplicationSheetCells } from "../models/league-application";
+import {
+  ApplicationQuestionType,
+  leagueApplicationSheetCells,
+} from "../models/league-application";
 import { SheetHelper } from "../utility/sheet-helper";
 import { DB } from "../db/db";
 import {
@@ -29,11 +32,16 @@ export const sheetText = (s: string): string =>
   /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
 
 /**
- * Application answers are always stored as plain text: with
+ * Free-text application answers are always stored as plain text: with
  * USER_ENTERED, Sheets would turn short answers like "1-2" or "5/11" into
  * dates or numbers. The leading ' isn't displayed. Empty answers stay empty.
+ *
+ * Choice and multi answers are option labels from the form, not player
+ * text, so they're written as is (still formula-guarded by sheetText). A
+ * forced-text cell fails the sheet's own data validation on those columns.
  */
-const sheetAnswer = (s: string): string => (s === "" ? s : `'${s}`);
+const sheetAnswer = (s: string, type: ApplicationQuestionType): string =>
+  type === "text" ? (s === "" ? s : `'${s}`) : sheetText(s);
 
 export class LeagueSheetRepository implements LeagueDataRepository {
   /**
@@ -86,7 +94,9 @@ export class LeagueSheetRepository implements LeagueDataRepository {
           ? leagueApplicationSheetCells(
               data.application.form.questions,
               data.application.answers,
-            ).map(sheetAnswer)
+            ).map((cell, i) =>
+              sheetAnswer(cell, data.application!.form.questions[i].type),
+            )
           : []),
       ],
     ];
