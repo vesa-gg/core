@@ -14,6 +14,7 @@
 - "!include public_league_lobbies.yaml"
 - "!include public_league_roster_changes.yaml"
 - "!include public_league_seasons.yaml"
+- "!include public_league_signup_edit_requests.yaml"
 - "!include public_league_sub_requests.yaml"
 - "!include public_league_team_applications.yaml"
 - "!include public_league_team_lobbies.yaml"

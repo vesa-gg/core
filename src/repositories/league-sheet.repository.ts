@@ -169,11 +169,15 @@ export class LeagueSheetRepository implements LeagueDataRepository {
    * MirrorLeagueRepository alerts admins to fix the row by hand.
    */
   async updateSignup(data: SignupEditData): Promise<SignupEditResult> {
-    const activeSeason = await this.db.getActiveLeagueSeason();
-    if (!activeSeason) {
-      throw new Error("No season found with active signups.");
+    // The team's own season, not the one with signups open: an admin can
+    // approve an edit after signups close.
+    const season = (await this.db.getLeagueSeasons()).find(
+      (s) => s.id === data.previous.seasonId,
+    );
+    if (!season) {
+      throw new Error("The team's league season wasn't found.");
     }
-    const { spreadsheetId, tabName } = activeSeason.signupSheet;
+    const { spreadsheetId, tabName } = season.signupSheet;
     const rows = await this.sheets.getValues(
       spreadsheetId,
       `${tabName}!A1:${SIGNUP_LAST_TEAM_COLUMN}`,

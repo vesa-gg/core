@@ -73,8 +73,10 @@ const STALE_REVIEW =
  * League application rules:
  * - Anyone can read the active season's form.
  * - A team's three players can read their application and its review status
- *   (not the score or notes), and edit it until the season's signup_end_date
- *   while it is still pending.
+ *   (not the score or notes), and edit it until the season's
+ *   signup_prio_end_date, whatever its review status (an edit sends it back
+ *   to pending). After that, changes go through LeagueService.editSignup as
+ *   requests a League admin approves.
  * - league_application_reviewer can edit forms, read every application and
  *   record a review.
  * - A form locks at its first submission; to change questions, copy it.
@@ -193,14 +195,16 @@ export class LeagueApplicationService {
     now: Date = new Date(),
   ): Promise<LeagueApplicationView> {
     const application = await this.requireTeamApplication(actor, teamId);
-    if (now > new Date(application.signupEndDate)) {
+    if (application.teamStatus === "dropped") {
       throw new LeagueApplicationStateError(
-        "Signups for this season have closed, so the application can't be edited",
+        "This team has dropped, so its application can't be edited",
       );
     }
-    if (application.reviewStatus !== "pending") {
+    // Placements start after the priority window: from then on a change is
+    // a request a League admin approves (LeagueService.editSignup).
+    if (now > new Date(application.signupPrioEndDate)) {
       throw new LeagueApplicationStateError(
-        "This application has already been reviewed, so it can't be edited",
+        "The priority signup window has ended, so changes to your application need a League admin's approval. Send them as a change request.",
       );
     }
     const form = await this.requireForm(application.formId);
@@ -218,7 +222,12 @@ export class LeagueApplicationService {
       // a review.
       throw new LeagueApplicationStateError(STALE_EDIT);
     }
-    return { ...toTeamView(application), answers, updatedAt };
+    return {
+      ...toTeamView(application),
+      answers,
+      updatedAt,
+      reviewStatus: "pending",
+    };
   }
 
   async listApplicationsForReview(
@@ -426,6 +435,7 @@ function toTeamView(
     updatedAt: application.updatedAt,
     reviewStatus: application.reviewStatus,
     signupEndDate: application.signupEndDate,
+    signupPrioEndDate: application.signupPrioEndDate,
   };
 }
 

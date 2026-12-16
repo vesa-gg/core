@@ -5,7 +5,12 @@ import {
   SheetsPlayer,
   VesaDivision,
 } from "../models/league-models";
-import { LeagueTeamPlayerInsert } from "../db/table.interfaces";
+import {
+  LeagueSignupEditRequestRow,
+  LeagueTeamPlayerInsert,
+} from "../db/table.interfaces";
+import { GqlInput } from "../db/graphql-literal";
+import { DiscordUserRef } from "../types/discord-ref";
 import { getPlayerOverstatUrl, OverstatService } from "../services/overstat";
 import { LeagueApplicationRepository } from "./league-application.repository";
 
@@ -16,6 +21,10 @@ import {
   RosterChangeData,
   SignupData,
   SignupEditData,
+  SignupEditProposal,
+  SignupEditRequest,
+  SignupEditRequestStatus,
+  SignupEditRequestStore,
   SignupEditResult,
   SignupResult,
   StoredTeamSignup,
@@ -23,7 +32,9 @@ import {
   WriteResult,
 } from "./league-data.repository";
 
-export class LeagueDbRepository implements LeagueDataRepository {
+export class LeagueDbRepository
+  implements LeagueDataRepository, SignupEditRequestStore
+{
   constructor(
     private db: DB,
     private overstatService: OverstatService,
@@ -213,22 +224,18 @@ export class LeagueDbRepository implements LeagueDataRepository {
       status: row.status,
       signupEndDate: row.signupEndDate,
       signupPrioEndDate: row.signupPrioEndDate,
+      startDate: row.startDate,
       players,
       application,
     };
   }
 
   /**
-   * Saves an edited signup (see DB.updateLeagueSignup). Only the season
-   * taking signups now: the sheet mirror writes to that season's sheet.
+   * Saves an edited signup (see DB.updateLeagueSignup). LeagueService
+   * decides whether the edit is allowed now; an admin can approve a
+   * requested change after signups close.
    */
   async updateSignup(data: SignupEditData): Promise<SignupEditResult> {
-    const activeSeason = await this.db.getActiveLeagueSeason();
-    if (!activeSeason || activeSeason.id !== data.previous.seasonId) {
-      throw new Error(
-        "Signups for this team's season have closed, so it can't be edited.",
-      );
-    }
     const players = [data.player1, data.player2, data.player3];
     const dbPlayers = await this.db.insertPlayers(
       players.map((player) => ({
@@ -255,8 +262,72 @@ export class LeagueDbRepository implements LeagueDataRepository {
       players.map((player, i) => teamPlayerRow(player, dbPlayers[i].id, i + 1)),
       data.loadedUpdatedAt,
       data.answers,
+      { resetReview: data.resetReview },
     );
     return { updatedAt };
+  }
+
+  async createSignupEditRequest(request: {
+    teamId: string;
+    requestedBy: DiscordUserRef;
+    proposed: SignupEditProposal;
+    baseUpdatedAt: string;
+  }): Promise<string> {
+    const requester = await this.db.insertPlayerIfNotExists(
+      request.requestedBy.id,
+      request.requestedBy.displayName,
+    );
+    return this.db.insertLeagueSignupEditRequest({
+      teamId: request.teamId,
+      requestedByPlayerId: requester.id,
+      // Through JSON, so optional fields left undefined are dropped.
+      proposed: JSON.parse(JSON.stringify(request.proposed)) as GqlInput,
+      baseUpdatedAt: request.baseUpdatedAt,
+    });
+  }
+
+  async getSignupEditRequest(id: string): Promise<SignupEditRequest | null> {
+    const [row] = await this.db.getLeagueSignupEditRequests({ id });
+    return row ? toSignupEditRequest(row) : null;
+  }
+
+  async getPendingSignupEditRequest(
+    teamId: string,
+  ): Promise<SignupEditRequest | null> {
+    const [row] = await this.db.getLeagueSignupEditRequests({
+      teamId,
+      status: "pending",
+    });
+    return row ? toSignupEditRequest(row) : null;
+  }
+
+  async listSignupEditRequests(
+    seasonId: string,
+    status?: SignupEditRequestStatus,
+  ): Promise<SignupEditRequest[]> {
+    const rows = await this.db.getLeagueSignupEditRequests({
+      seasonId,
+      ...(status && { status }),
+    });
+    return rows.map(toSignupEditRequest);
+  }
+
+  async setSignupEditRequestStatus(
+    id: string,
+    from: SignupEditRequestStatus,
+    to: SignupEditRequestStatus,
+    decision: { decidedBy: DiscordUserRef | null; note: string | null },
+  ): Promise<boolean> {
+    const decider = decision.decidedBy
+      ? await this.db.insertPlayerIfNotExists(
+          decision.decidedBy.id,
+          decision.decidedBy.displayName,
+        )
+      : null;
+    return this.db.setLeagueSignupEditRequestStatus(id, from, to, {
+      decidedByPlayerId: decider?.id ?? null,
+      note: decision.note,
+    });
   }
 
   async writeSubRequest(data: SubRequestData): Promise<WriteResult> {
@@ -407,4 +478,26 @@ function enumFromName<E extends Record<string, string | number>>(
     throw new Error(`Unknown stored ${what}: ${name}`);
   }
   return value;
+}
+
+function toSignupEditRequest(
+  row: LeagueSignupEditRequestRow,
+): SignupEditRequest {
+  return {
+    id: row.id,
+    teamId: row.teamId,
+    teamName: row.teamName,
+    seasonId: row.seasonId,
+    requestedBy: {
+      discordId: row.requestedByDiscordId,
+      name: row.requestedByName,
+    },
+    requestedAt: row.requestedAt,
+    proposed: row.proposed as SignupEditProposal,
+    baseUpdatedAt: row.baseUpdatedAt,
+    status: row.status,
+    decidedBy: row.decidedByName,
+    decidedAt: row.decidedAt,
+    decisionNote: row.decisionNote,
+  };
 }

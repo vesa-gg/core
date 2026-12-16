@@ -81,6 +81,8 @@ export interface StoredTeamSignup {
    * itself until then. Afterwards placements start, so changes go to admins.
    */
   signupPrioEndDate: string;
+  /** The season's start. From then on, changes are sub requests and roster changes. */
+  startDate: string;
   /** In slot order, with overstat links from the players table. */
   players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
   /** Null for a season that took signups without an application. */
@@ -108,10 +110,16 @@ export interface SignupEditData {
   answers: LeagueApplicationAnswers;
   /** The application's updatedAt as the editor loaded it. */
   loadedUpdatedAt: string;
+  /**
+   * Sets the application's review back to pending: a team changed a signup
+   * that had been reviewed, before the priority deadline. Not set when an
+   * admin approves a requested change.
+   */
+  resetReview?: boolean;
 }
 
 export interface SignupEditResult {
-  /** The application's new updatedAt; null when a teammate or a review got there first and nothing changed. */
+  /** The application's new updatedAt; null when a teammate got there first and nothing changed. */
   updatedAt: string | null;
 }
 
@@ -123,4 +131,65 @@ export interface LeagueDataRepository {
   updateSignup(data: SignupEditData): Promise<SignupEditResult>;
   writeSubRequest(data: SubRequestData): Promise<WriteResult>;
   writeRosterChange(data: RosterChangeData): Promise<WriteResult>;
+}
+
+/** A team's signup as it asks for it to be: what an edit request stores. */
+export interface SignupEditProposal {
+  teamName: string;
+  teamNoDays: string;
+  teamCompKnowledge: string;
+  players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+  additionalComments: string;
+  /** Checked against the team's form when the request was made. */
+  answers: LeagueApplicationAnswers;
+}
+
+export type SignupEditRequestStatus =
+  "pending" | "approved" | "denied" | "withdrawn";
+
+/** A change a team asked for after the priority deadline. */
+export interface SignupEditRequest {
+  id: string;
+  teamId: string;
+  teamName: string;
+  seasonId: string;
+  requestedBy: { discordId: string; name: string | null };
+  requestedAt: string;
+  proposed: SignupEditProposal;
+  /** The application's updatedAt the request was made against. */
+  baseUpdatedAt: string;
+  status: SignupEditRequestStatus;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+
+/** Where signup edit requests are kept (Nhost; the sheet has no place for them). */
+export interface SignupEditRequestStore {
+  /** Stores a request, withdrawing the team's pending one if any. Returns its ID. */
+  createSignupEditRequest(request: {
+    teamId: string;
+    requestedBy: DiscordUserRef;
+    proposed: SignupEditProposal;
+    baseUpdatedAt: string;
+  }): Promise<string>;
+  getSignupEditRequest(id: string): Promise<SignupEditRequest | null>;
+  /** The team's open request, if any. */
+  getPendingSignupEditRequest(
+    teamId: string,
+  ): Promise<SignupEditRequest | null>;
+  listSignupEditRequests(
+    seasonId: string,
+    status?: SignupEditRequestStatus,
+  ): Promise<SignupEditRequest[]>;
+  /**
+   * Moves a request from one status to another. False when it wasn't in
+   * `from`: someone else decided or withdrew it first.
+   */
+  setSignupEditRequestStatus(
+    id: string,
+    from: SignupEditRequestStatus,
+    to: SignupEditRequestStatus,
+    decision: { decidedBy: DiscordUserRef | null; note: string | null },
+  ): Promise<boolean>;
 }

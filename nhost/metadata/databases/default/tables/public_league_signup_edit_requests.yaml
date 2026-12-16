@@ -1,0 +1,13 @@
+table:
+  name: league_signup_edit_requests
+  schema: public
+object_relationships:
+  - name: decided_by
+    using:
+      foreign_key_constraint_on: decided_by_player_id
+  - name: league_team
+    using:
+      foreign_key_constraint_on: team_id
+  - name: requested_by
+    using:
+      foreign_key_constraint_on: requested_by_player_id

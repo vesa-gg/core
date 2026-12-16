@@ -49,7 +49,7 @@ interface ApplicationRow {
     team_name: string;
     status: string;
     season_id: string;
-    league_season: { signup_end_date: string };
+    league_season: { signup_end_date: string; signup_prio_end_date: string };
     league_team_players: { player: { discord_id: string } }[];
   };
 }
@@ -65,7 +65,7 @@ const APPLICATION_FIELDS = `
     team_name
     status
     season_id
-    league_season { signup_end_date }
+    league_season { signup_end_date signup_prio_end_date }
     league_team_players { player { discord_id } }
   }
 `;
@@ -282,15 +282,16 @@ export class LeagueApplicationRepository {
     answers: LeagueApplicationAnswers,
     loadedUpdatedAt: string,
   ): Promise<string | null> {
+    // Any review status: an edit sends a reviewed application back to
+    // pending, so reviewers see the new answers.
     const result = (await this.db.customQuery(`
       mutation UpdateLeagueApplicationAnswers {
         update_league_team_applications(
           where: {
             team_id: { _eq: ${gqlLiteral(teamId)} }
-            review_status: { _eq: "pending" }
             updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }
           }
-          _set: { answers: ${gqlLiteral(answers as GqlInput)}, updated_at: "now" }
+          _set: { answers: ${gqlLiteral(answers as GqlInput)}, updated_at: "now", review_status: "pending" }
         ) {
           returning {
             updated_at
@@ -413,6 +414,7 @@ function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
     reviewedAt: row.reviewed_at,
     seasonId: row.league_team.season_id,
     signupEndDate: row.league_team.league_season.signup_end_date,
+    signupPrioEndDate: row.league_team.league_season.signup_prio_end_date,
     teamName: row.league_team.team_name,
     teamStatus: row.league_team.status,
     playerDiscordIds: row.league_team.league_team_players.map(

@@ -53,6 +53,7 @@ describe("LeagueApplicationService", () => {
       reviewedAt: null,
       seasonId: "season-uuid",
       signupEndDate: "2026-12-20T00:00:00Z",
+      signupPrioEndDate: "2026-12-15T00:00:00Z",
       teamName: "Night Owls",
       teamStatus: "pending",
       playerDiscordIds: ["d1", "d2", "d3"],
@@ -161,6 +162,7 @@ describe("LeagueApplicationService", () => {
         updatedAt: "2026-12-01T00:00:00Z",
         reviewStatus: "pending",
         signupEndDate: "2026-12-20T00:00:00Z",
+        signupPrioEndDate: "2026-12-15T00:00:00Z",
       });
       expect(view).not.toHaveProperty("vesaAffinityScore");
       expect(view).not.toHaveProperty("reviewNotes");
@@ -207,7 +209,7 @@ describe("LeagueApplicationService", () => {
       expect(view.updatedAt).toBe("2026-12-09T00:00:00Z");
     });
 
-    it("refuses edits from outside the team, after signups close, or once reviewed", async () => {
+    it("refuses edits from outside the team, after the priority deadline, or once dropped", async () => {
       const updateSpy = jest
         .spyOn(repo, "updateAnswers")
         .mockResolvedValue("2026-12-09T00:00:00Z");
@@ -221,19 +223,20 @@ describe("LeagueApplicationService", () => {
           now,
         ),
       ).rejects.toThrow(LeagueApplicationAccessError);
+      // Signups are still open, but placements have started.
       await expect(
         service.editTeamApplication(
           player,
           "team-uuid",
           validAnswers(),
           loadedAt,
-          new Date("2026-12-21T00:00:00Z"),
+          new Date("2026-12-16T00:00:00Z"),
         ),
-      ).rejects.toThrow("Signups for this season have closed");
+      ).rejects.toThrow("need a League admin's approval");
 
       jest
         .spyOn(repo, "getApplication")
-        .mockResolvedValue(stored({ reviewStatus: "accepted" }));
+        .mockResolvedValue(stored({ teamStatus: "dropped" }));
       await expect(
         service.editTeamApplication(
           player,
@@ -242,8 +245,25 @@ describe("LeagueApplicationService", () => {
           loadedAt,
           now,
         ),
-      ).rejects.toThrow("already been reviewed");
+      ).rejects.toThrow("has dropped");
       expect(updateSpy).not.toHaveBeenCalled();
+    });
+
+    it("lets a reviewed application be edited before the deadline, back to pending", async () => {
+      jest
+        .spyOn(repo, "getApplication")
+        .mockResolvedValue(stored({ reviewStatus: "accepted" }));
+      jest
+        .spyOn(repo, "updateAnswers")
+        .mockResolvedValue("2026-12-09T00:00:00Z");
+      const view = await service.editTeamApplication(
+        player,
+        "team-uuid",
+        validAnswers(),
+        loadedAt,
+        now,
+      );
+      expect(view.reviewStatus).toBe("pending");
     });
 
     it("refuses to overwrite a teammate's newer edit", async () => {

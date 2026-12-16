@@ -138,7 +138,8 @@ describe("LeagueApplicationRepository", () => {
         "2026-12-02T00:00:00.123456+00:00",
       ),
     ).toBeNull();
-    expect(lastQuery()).toContain('review_status: { _eq: "pending" }');
+    expect(lastQuery()).not.toContain("review_status: { _eq");
+    expect(lastQuery()).toContain('review_status: "pending"');
     expect(lastQuery()).toContain(
       'updated_at: { _eq: "2026-12-02T00:00:00.123456+00:00" }',
     );
@@ -173,7 +174,10 @@ describe("LeagueApplicationRepository", () => {
         league_team: {
           team_name: "Night Owls",
           season_id: "season-uuid",
-          league_season: { signup_end_date: "2026-12-20T00:00:00Z" },
+          league_season: {
+            signup_end_date: "2026-12-20T00:00:00Z",
+            signup_prio_end_date: "2026-12-15T00:00:00Z",
+          },
           league_team_players: [
             { player: { discord_id: "d1" } },
             { player: { discord_id: "d2" } },
@@ -190,6 +194,7 @@ describe("LeagueApplicationRepository", () => {
       vesaAffinityScore: 7.5,
       teamName: "Night Owls",
       signupEndDate: "2026-12-20T00:00:00Z",
+      signupPrioEndDate: "2026-12-15T00:00:00Z",
       playerDiscordIds: ["d1", "d2", "d3"],
     });
   });

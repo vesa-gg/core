@@ -42,6 +42,7 @@ const previous: StoredTeamSignup = {
   status: "pending",
   signupEndDate: "2027-01-10T00:00:00Z",
   signupPrioEndDate: "2027-01-03T00:00:00Z",
+  startDate: "2027-01-17T00:00:00Z",
   players: [player(1), player(2), player(3)],
   application: {
     form: applicationForm(),
@@ -107,13 +108,20 @@ describe("findSignupRow", () => {
 describe("LeagueSheetRepository.updateSignup", () => {
   it("rewrites the team's row from column B, keeping the submission time", async () => {
     const db = new DbMock();
-    jest.spyOn(db, "getActiveLeagueSeason").mockResolvedValue({
-      signupSheet: {
-        spreadsheetId: "sheet",
-        tabName: "Signups",
-        rangeStart: "A1",
+    // The team's own season, found by ID: an approved edit can land after
+    // signups close, when no season is "active".
+    jest.spyOn(db, "getLeagueSeasons").mockResolvedValue([
+      { id: "other-season", signupSheet: { spreadsheetId: "old" } },
+      {
+        id: "season-uuid",
+        signupSheet: {
+          id: "s",
+          spreadsheetId: "sheet",
+          tabName: "Signups",
+          rangeStart: "A1",
+        },
       },
-    } as Awaited<ReturnType<DB["getActiveLeagueSeason"]>>);
+    ] as Awaited<ReturnType<DB["getLeagueSeasons"]>>);
     const sheets: jest.Mocked<SheetsClient> = {
       appendRow: jest.fn(),
       getValues: jest
@@ -138,6 +146,15 @@ describe("LeagueSheetRepository.updateSignup", () => {
     expect(cells.length).toBe(
       4 + 3 * 8 + 1 + applicationForm().questions.length,
     );
+    // Like a new signup (#19): free text is forced to text, choice answers
+    // are written as is so the sheet's validation accepts them.
+    const answers = cells.slice(4 + 3 * 8 + 1);
+    expect(answers).toContain("'9 PM Eastern");
+    expect(
+      answers.some(
+        (cell) => String(cell).startsWith("'") && String(cell).includes("duo"),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -188,7 +205,11 @@ describe("DB.updateLeagueSignup", () => {
     compKnowledge: "Lots",
     additionalComments: null,
   };
-  const update = (db: DbMock, answers?: Record<string, string>) =>
+  const update = (
+    db: DbMock,
+    answers?: Record<string, string>,
+    options?: { resetReview?: boolean },
+  ) =>
     DB.prototype.updateLeagueSignup.apply(db, [
       "team-uuid",
       "season-uuid",
@@ -196,6 +217,7 @@ describe("DB.updateLeagueSignup", () => {
       players,
       "loaded",
       answers,
+      options,
     ]);
 
   afterEach(() => jest.restoreAllMocks());
@@ -214,7 +236,8 @@ describe("DB.updateLeagueSignup", () => {
     const mutation = spy.mock.calls[1][0] as string;
     expect(mutation.indexOf("claim:")).toBeLessThan(mutation.indexOf("team:"));
     expect(mutation).toContain('updated_at: { _eq: "loaded" }');
-    expect(mutation).toContain('review_status: { _eq: "pending" }');
+    // Any review status can be edited; the review is kept unless reset.
+    expect(mutation).not.toContain("review_status");
     expect(mutation).toContain(`updated_at: { _eq: "${stamp}" }`);
     expect(mutation).toContain('answers: {why: "fun"}');
     expect(mutation).toContain('days_unable_to_play: "Mondays"');
@@ -222,6 +245,16 @@ describe("DB.updateLeagueSignup", () => {
       expect(mutation).toContain(`slot${slot}: update_league_team_players`);
     }
     expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT/);
+  });
+
+  it("sets the review back to pending when asked", async () => {
+    const db = new DbMock();
+    const spy = jest
+      .spyOn(db, "customQuery")
+      .mockResolvedValueOnce({ league_team_players: [] })
+      .mockResolvedValueOnce({ claim: { affected_rows: 1 } });
+    await update(db, undefined, { resetReview: true });
+    expect(spy.mock.calls[1][0]).toContain('review_status: "pending"');
   });
 
   it("returns null when the claim matched nothing", async () => {
@@ -247,5 +280,53 @@ describe("DB.updateLeagueSignup", () => {
       "Ace is already on Hawks this season.",
     );
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DB signup edit requests", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it("withdraws the team's pending request and stores the new one in one mutation", async () => {
+    const db = new DbMock();
+    const spy = jest.spyOn(db, "customQuery").mockResolvedValueOnce({
+      insert_league_signup_edit_requests_one: { id: "req-1" },
+    });
+    const id = await DB.prototype.insertLeagueSignupEditRequest.apply(db, [
+      {
+        teamId: "team-uuid",
+        requestedByPlayerId: "p1",
+        proposed: { teamName: "Night Owls" },
+        baseUpdatedAt: "loaded",
+      },
+    ]);
+    expect(id).toBe("req-1");
+    const mutation = spy.mock.calls[0][0] as string;
+    expect(mutation.indexOf("withdraw:")).toBeLessThan(
+      mutation.indexOf("insert_league_signup_edit_requests_one"),
+    );
+    expect(mutation).toContain('status: "withdrawn"');
+    expect(mutation).toContain('proposed: {teamName: "Night Owls"}');
+    expect(mutation).toContain('base_updated_at: "loaded"');
+  });
+
+  it("changes a request's status only from the expected one", async () => {
+    const db = new DbMock();
+    const spy = jest.spyOn(db, "customQuery").mockResolvedValueOnce({
+      update_league_signup_edit_requests: { affected_rows: 0 },
+    });
+    const changed = await DB.prototype.setLeagueSignupEditRequestStatus.apply(
+      db,
+      [
+        "req-1",
+        "pending",
+        "denied",
+        { decidedByPlayerId: "admin", note: "no" },
+      ],
+    );
+    expect(changed).toBe(false);
+    const mutation = spy.mock.calls[0][0] as string;
+    expect(mutation).toContain('status: { _eq: "pending" }');
+    expect(mutation).toContain('status: "denied"');
+    expect(mutation).toContain('decision_note: "no"');
   });
 });

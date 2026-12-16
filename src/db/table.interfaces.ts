@@ -57,6 +57,8 @@ export interface LeagueTeamSignupRow {
   signupEndDate: string;
   /** The season's signup_prio_end_date. */
   signupPrioEndDate: string;
+  /** The season's start_date. */
+  startDate: string;
   /** In slot order. */
   players: {
     slot: number;
@@ -77,6 +79,29 @@ export interface LeagueTeamSignupRow {
     updatedAt: string;
     reviewStatus: string;
   } | null;
+}
+
+export type LeagueSignupEditRequestStatus =
+  "pending" | "approved" | "denied" | "withdrawn";
+
+/** A row of league_signup_edit_requests, with the team's name and season. */
+export interface LeagueSignupEditRequestRow {
+  id: string;
+  teamId: string;
+  teamName: string;
+  seasonId: string;
+  requestedByPlayerId: string;
+  requestedByDiscordId: string;
+  requestedByName: string | null;
+  requestedAt: string;
+  /** As stored: the caller knows its shape. */
+  proposed: unknown;
+  baseUpdatedAt: string;
+  status: LeagueSignupEditRequestStatus;
+  decidedByPlayerId: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
 }
 
 export interface LeagueSubRequestInsert {

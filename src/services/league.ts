@@ -1,4 +1,4 @@
-import { DiscordUserRef } from "../types/discord-ref";
+import { Actor, DiscordUserRef } from "../types/discord-ref";
 import {
   LeaguePlayer,
   SheetsPlayer,
@@ -10,9 +10,15 @@ import {
 } from "../models/league-application";
 import {
   LeagueDataRepository,
+  SignupEditData,
+  SignupEditProposal,
+  SignupEditRequest,
+  SignupEditRequestStatus,
+  SignupEditRequestStore,
   SignupResult,
   StoredTeamSignup,
 } from "../repositories/league-data.repository";
+import { AuthService, PermissionSubject } from "./auth";
 import { OverstatService } from "./overstat";
 import {
   LeagueApplicationAccessError,
@@ -23,8 +29,43 @@ export { SheetsPlayer, SignupResult, StoredTeamSignup };
 
 /** A team's signup as its own players see it, to edit it. */
 export interface TeamSignupView extends StoredTeamSignup {
-  /** Whether the team can edit it now: pending review, before the priority deadline. */
+  /** Whether a change is saved straight away: before the priority deadline. */
   editable: boolean;
+  /**
+   * How the team can change its signup now: "edit" saves straight away,
+   * "request" asks a League admin, "closed" can't (see closedReason).
+   */
+  editMode: "edit" | "request" | "closed";
+  closedReason?: string;
+  /** The team's request waiting on an admin, when editMode is "request". */
+  pendingEditRequest: SignupEditRequest | null;
+}
+
+/** What editSignup did: saved the change, or stored it for an admin to decide. */
+export type SignupEditOutcome =
+  | {
+      status: "saved";
+      updatedAt: string;
+      players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+    }
+  | {
+      status: "requested";
+      requestId: string;
+      players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+    };
+
+/** A request with the team's signup as it is now, for an admin to compare. */
+export interface SignupEditRequestForReview extends SignupEditRequest {
+  /** Null when the team is gone. */
+  current: StoredTeamSignup | null;
+  /** Pending, but the signup changed since it was made: it can only be denied. */
+  stale: boolean;
+}
+
+/** Optional services for signup edit requests (the website passes them; the bot needn't). */
+export interface LeagueServiceOptions {
+  editRequests?: SignupEditRequestStore;
+  authService?: AuthService;
 }
 
 /** A team's signup as edited: every field, as it should now be. */
@@ -41,6 +82,10 @@ export interface TeamSignupEdit {
 const NOT_ON_TEAM = "Only the team's players can see or edit its signup";
 const STALE_SIGNUP_EDIT =
   "Someone changed this signup while you were editing it. Reload to see their changes, then edit again.";
+const STALE_REQUEST =
+  "The team's signup changed after this request was made, so it can't be applied as is. Deny it, and the team can send it again.";
+const ALREADY_DECIDED = "This request has already been decided or withdrawn";
+const NO_OPEN_REQUEST = "This team has no open signup edit request";
 
 /**
  * When a team signed up, relative to the season:
@@ -71,6 +116,7 @@ export class LeagueService {
   constructor(
     private repository: LeagueDataRepository,
     private overstatService: OverstatService,
+    private options: LeagueServiceOptions = {},
   ) {}
 
   // Every league write applies the league rules and settles each player's
@@ -136,40 +182,56 @@ export class LeagueService {
     };
   }
 
-  /** A team's signup, for one of its three players to edit. */
+  /**
+   * A team's signup, for one of its three players to edit, with how it can
+   * be changed now (see editSignup) and the team's open edit request.
+   */
   async getTeamSignup(
     actor: DiscordUserRef,
     teamId: string,
     now: Date = new Date(),
   ): Promise<TeamSignupView> {
     const team = await this.requireOwnTeam(actor, teamId);
-    let editable = true;
-    try {
-      this.checkEditable(team, now);
-    } catch {
-      editable = false;
-    }
-    return { ...team, editable };
+    const editMode = this.editMode(team, now);
+    const pendingEditRequest =
+      editMode.mode === "request" && this.editRequests
+        ? await this.editRequests.getPendingSignupEditRequest(teamId)
+        : null;
+    return {
+      ...team,
+      editable: editMode.mode === "edit",
+      editMode: editMode.mode,
+      ...(editMode.mode === "closed" && { closedReason: editMode.reason }),
+      pendingEditRequest,
+    };
   }
 
   /**
-   * Edits a team's signup: team details, roster and, when given, the
-   * application answers. Every rule a signup goes through is checked again,
-   * before anything is saved:
-   * - The editor must be one of the team's players, before and after the edit.
+   * Changes a team's signup: team details, roster and, when given, the
+   * application answers. Any of the team's three players can do it.
+   *
+   * Until the season's priority deadline the change is saved straight away,
+   * whatever the application's review status; a reviewed application goes
+   * back to pending so reviewers see the change. After the deadline
+   * placements start, so the change is stored as a request for a League
+   * admin to approve or deny (see approveSignupEditRequest); it replaces any
+   * request of the team's still pending. Once the season starts, changes are
+   * sub requests and roster changes instead.
+   *
+   * Every rule a signup goes through is checked first, either way:
+   * - The editor must be one of the team's players (before the edit; they
+   *   may take themselves off it).
    * - Three different players.
-   * - The team has an application (so the edit can be guarded), hasn't
-   *   dropped, is still pending review, and the season's priority window
-   *   hasn't ended: after it, placements start and admins must approve
-   *   changes.
+   * - The team has an application (so the edit can be guarded) and hasn't
+   *   dropped.
    * - Answers are checked against the team's form.
    * - Overstat links must be valid and match any stored link (see
    *   resolvePlayerOverstatLinks).
-   * - No player may be on another team this season (checked as it saves).
+   * - No player may be on another team this season (checked as it saves,
+   *   and again when a request is approved).
    *
-   * `loadedUpdatedAt` is the application's updatedAt as loaded: the edit is
-   * refused if a teammate saved, or a review landed, since. Returns the new
-   * updatedAt and the players as written.
+   * `loadedUpdatedAt` is the application's updatedAt as loaded: the change
+   * is refused if a teammate saved since.
    */
   async editSignup(
     teamId: string,
@@ -177,20 +239,16 @@ export class LeagueService {
     editedBy: DiscordUserRef,
     loadedUpdatedAt: string,
     now: Date = new Date(),
-  ): Promise<{
-    updatedAt: string;
-    players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
-  }> {
+  ): Promise<SignupEditOutcome> {
     const previous = await this.requireOwnTeam(editedBy, teamId);
-    const application = this.checkEditable(previous, now);
+    const editMode = this.editMode(previous, now);
+    if (editMode.mode === "closed") {
+      throw new LeagueApplicationStateError(editMode.reason);
+    }
+    const application = previous.application!;
     const ids = edit.players.map((player) => player.discordId);
     if (new Set(ids).size !== 3) {
       throw Error("A team needs three different players");
-    }
-    if (!ids.includes(editedBy.id)) {
-      throw Error(
-        "You can't take yourself off the team. Ask one of the other players to make that change.",
-      );
     }
     const answers =
       edit.answers === undefined
@@ -202,23 +260,225 @@ export class LeagueService {
     const players = (await this.overstatService.resolvePlayerOverstatLinks(
       edit.players,
     )) as [SheetsPlayer, SheetsPlayer, SheetsPlayer];
-    const { updatedAt } = await this.repository.updateSignup({
-      previous,
+    const proposed: SignupEditProposal = {
       teamName: edit.teamName,
       teamNoDays: edit.teamNoDays,
       teamCompKnowledge: edit.teamCompKnowledge,
-      player1: players[0],
-      player2: players[1],
-      player3: players[2],
+      players,
       additionalComments: edit.additionalComments,
       answers,
+    };
+
+    if (editMode.mode === "request") {
+      const requests = this.requireEditRequests();
+      const requestId = await requests.createSignupEditRequest({
+        teamId,
+        requestedBy: editedBy,
+        proposed,
+        baseUpdatedAt: loadedUpdatedAt,
+      });
+      return { status: "requested", requestId, players };
+    }
+
+    const { updatedAt } = await this.repository.updateSignup({
+      previous,
+      ...this.editData(proposed),
       loadedUpdatedAt,
+      resetReview: application.reviewStatus !== "pending",
     });
     if (!updatedAt) {
       // Changed between the read above and the write.
       throw new LeagueApplicationStateError(STALE_SIGNUP_EDIT);
     }
-    return { updatedAt, players };
+    return { status: "saved", updatedAt, players };
+  }
+
+  /** Withdraws the team's open edit request; one of its players can. */
+  async withdrawSignupEditRequest(
+    actor: DiscordUserRef,
+    teamId: string,
+  ): Promise<void> {
+    await this.requireOwnTeam(actor, teamId);
+    const requests = this.requireEditRequests();
+    const request = await requests.getPendingSignupEditRequest(teamId);
+    if (
+      !request ||
+      !(await requests.setSignupEditRequestStatus(
+        request.id,
+        "pending",
+        "withdrawn",
+        { decidedBy: actor, note: null },
+      ))
+    ) {
+      throw new LeagueApplicationStateError(NO_OPEN_REQUEST);
+    }
+  }
+
+  /**
+   * A season's signup edit requests, newest first (only pending ones by
+   * default), each with the team's signup as it is now to compare against.
+   * For manage_signups.
+   */
+  async listSignupEditRequests(
+    actor: PermissionSubject,
+    seasonId: string,
+    status: SignupEditRequestStatus | undefined = "pending",
+  ): Promise<SignupEditRequestForReview[]> {
+    await this.requireSignupManager(actor);
+    const requests = await this.requireEditRequests().listSignupEditRequests(
+      seasonId,
+      status,
+    );
+    const current = new Map<string, StoredTeamSignup | null>();
+    for (const teamId of new Set(requests.map((r) => r.teamId))) {
+      current.set(teamId, await this.repository.getTeamSignup(teamId));
+    }
+    return requests.map((request) => {
+      const team = current.get(request.teamId) ?? null;
+      return {
+        ...request,
+        current: team,
+        stale:
+          request.status === "pending" &&
+          team?.application?.updatedAt !== request.baseUpdatedAt,
+      };
+    });
+  }
+
+  /**
+   * Applies a team's requested change. For manage_signups. The request must
+   * still be pending, and the team's signup unchanged since it was made: a
+   * request is never applied over a change it wasn't made against (deny it
+   * and the team can ask again). The roster rules are checked again as it
+   * saves. The application keeps its review status.
+   */
+  async approveSignupEditRequest(
+    actor: Actor,
+    requestId: string,
+    note: string | null = null,
+  ): Promise<{ updatedAt: string }> {
+    await this.requireSignupManager(actor);
+    const requests = this.requireEditRequests();
+    const request = await this.requirePendingRequest(requestId);
+    const team = await this.repository.getTeamSignup(request.teamId);
+    if (!team?.application || team.status === "dropped") {
+      throw new LeagueApplicationStateError(
+        "This team has dropped or no longer has an application, so the request can't be applied. Deny it instead.",
+      );
+    }
+    if (team.application.updatedAt !== request.baseUpdatedAt) {
+      throw new LeagueApplicationStateError(STALE_REQUEST);
+    }
+    // Claim the request first, so a withdraw or another admin's decision
+    // can't land while it's applied; put it back if applying fails.
+    if (
+      !(await requests.setSignupEditRequestStatus(
+        requestId,
+        "pending",
+        "approved",
+        { decidedBy: actor, note },
+      ))
+    ) {
+      throw new LeagueApplicationStateError(ALREADY_DECIDED);
+    }
+    try {
+      const players = (await this.overstatService.resolvePlayerOverstatLinks(
+        request.proposed.players,
+      )) as [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+      const { updatedAt } = await this.repository.updateSignup({
+        previous: team,
+        ...this.editData({ ...request.proposed, players }),
+        loadedUpdatedAt: request.baseUpdatedAt,
+      });
+      if (!updatedAt) {
+        throw new LeagueApplicationStateError(STALE_REQUEST);
+      }
+      return { updatedAt };
+    } catch (error) {
+      await requests.setSignupEditRequestStatus(
+        requestId,
+        "approved",
+        "pending",
+        { decidedBy: null, note: null },
+      );
+      throw error;
+    }
+  }
+
+  /** Turns down a team's requested change. For manage_signups. */
+  async denySignupEditRequest(
+    actor: Actor,
+    requestId: string,
+    note: string | null = null,
+  ): Promise<void> {
+    await this.requireSignupManager(actor);
+    await this.requirePendingRequest(requestId);
+    if (
+      !(await this.requireEditRequests().setSignupEditRequestStatus(
+        requestId,
+        "pending",
+        "denied",
+        { decidedBy: actor, note },
+      ))
+    ) {
+      throw new LeagueApplicationStateError(ALREADY_DECIDED);
+    }
+  }
+
+  private editData(
+    proposed: SignupEditProposal,
+  ): Omit<SignupEditData, "previous" | "loadedUpdatedAt" | "resetReview"> {
+    const [player1, player2, player3] = proposed.players;
+    return {
+      teamName: proposed.teamName,
+      teamNoDays: proposed.teamNoDays,
+      teamCompKnowledge: proposed.teamCompKnowledge,
+      player1,
+      player2,
+      player3,
+      additionalComments: proposed.additionalComments,
+      answers: proposed.answers,
+    };
+  }
+
+  private async requirePendingRequest(
+    requestId: string,
+  ): Promise<SignupEditRequest> {
+    const request =
+      await this.requireEditRequests().getSignupEditRequest(requestId);
+    if (!request) {
+      throw new LeagueApplicationStateError("Signup edit request not found");
+    }
+    if (request.status !== "pending") {
+      throw new LeagueApplicationStateError(ALREADY_DECIDED);
+    }
+    return request;
+  }
+
+  private requireEditRequests(): SignupEditRequestStore {
+    if (!this.options.editRequests) {
+      throw new Error(
+        "Signup edit requests need Nhost: construct LeagueService with editRequests.",
+      );
+    }
+    return this.options.editRequests;
+  }
+
+  private get editRequests(): SignupEditRequestStore | undefined {
+    return this.options.editRequests;
+  }
+
+  private async requireSignupManager(actor: PermissionSubject): Promise<void> {
+    if (!this.options.authService) {
+      throw new Error(
+        "Deciding signup edit requests needs permission checks: construct LeagueService with authService.",
+      );
+    }
+    if (!(await this.options.authService.can(actor, "manage_signups"))) {
+      throw new LeagueApplicationAccessError(
+        "Only League admins can decide signup edit requests",
+      );
+    }
   }
 
   private async requireOwnTeam(
@@ -236,34 +496,42 @@ export class LeagueService {
     return team;
   }
 
-  /** The team's application, when its signup can be edited now; throws why not otherwise. */
-  private checkEditable(
+  /**
+   * How the team's players can change its signup now:
+   * - "edit" until the priority deadline: saved straight away.
+   * - "request" from then until the season starts: an admin approves it.
+   * - "closed" otherwise, with why.
+   */
+  private editMode(
     team: StoredTeamSignup,
     now: Date,
-  ): NonNullable<StoredTeamSignup["application"]> {
+  ):
+    | { mode: "edit" }
+    | { mode: "request" }
+    | { mode: "closed"; reason: string } {
     if (!team.application) {
-      throw new LeagueApplicationStateError(
-        "This team signed up without an application, so its signup can't be edited here. Ask a League admin in Discord.",
-      );
+      return {
+        mode: "closed",
+        reason:
+          "This team signed up without an application, so its signup can't be edited here. Ask a League admin in Discord.",
+      };
     }
     if (team.status === "dropped") {
-      throw new LeagueApplicationStateError(
-        "This team has dropped, so its signup can't be edited",
-      );
+      return {
+        mode: "closed",
+        reason: "This team has dropped, so its signup can't be edited",
+      };
     }
-    // Placements start after the priority window, so from then on a team
-    // can't change its own signup; admins have to approve changes.
-    if (now > new Date(team.signupPrioEndDate)) {
-      throw new LeagueApplicationStateError(
-        "The priority signup window has ended, so changes to your signup need a League admin's approval. Reach out in Discord.",
-      );
+    if (now >= new Date(team.startDate)) {
+      return {
+        mode: "closed",
+        reason:
+          "The season has started, so roster changes go through a sub request or roster change in Discord.",
+      };
     }
-    if (team.application.reviewStatus !== "pending") {
-      throw new LeagueApplicationStateError(
-        "This application has already been reviewed, so the signup can't be edited",
-      );
-    }
-    return team.application;
+    return now <= new Date(team.signupPrioEndDate)
+      ? { mode: "edit" }
+      : { mode: "request" };
   }
 
   private signupTiming(
