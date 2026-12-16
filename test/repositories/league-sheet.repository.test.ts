@@ -221,16 +221,34 @@ describe("LeagueSheetRepository", () => {
       expect(row[9]).toBe("'=Old Team");
       // A blank one says so, since the player may have had a team.
       expect(row[17]).toBe("None entered");
-      // Answers are always plain text, so Sheets can't reformat them.
+      // Free-text answers are forced to plain text so Sheets can't reformat
+      // them; choice and multi answers are option labels, written as is.
       expect(row.slice(-7)).toEqual([
         "Additional comments provided by the user",
-        "'Compete in VESA League; Practice and improve",
+        "Compete in VESA League; Practice and improve",
         "",
-        "'Play it out as a duo",
+        "Play it out as a duo",
         "",
         "'+A friend",
         "'9 PM Eastern",
       ]);
+    });
+
+    it("Should still formula-guard a choice option label", async () => {
+      const form = applicationForm();
+      const choice = form.questions.find((q) => q.type === "choice")!;
+      choice.options = [{ value: "eq", label: "=1+1" }, ...choice.options!];
+      await repo.writeSignup({
+        ...signupData,
+        application: {
+          form,
+          answers: { ...validAnswers(), [choice.key]: "eq" },
+        },
+        submittedByDiscordId: player1.discordId,
+      });
+
+      const row = sheetsClient.appendRow.mock.calls[0][2];
+      expect(row).toContain("'=1+1");
     });
 
     it("Should keep short answers like 1-2 or 5/11 from becoming dates", async () => {
