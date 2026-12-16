@@ -7,23 +7,27 @@ import {
   RANK_STEP,
   rankBetween,
   seedByElo,
+  suggestedLobbyCount,
 } from "../../src/models/lobby-board";
 
 const team = (
   teamId: string,
   elo: number | null,
   eligible = true,
+  waitlisted = false,
+  submittedAt = "2026-12-01T00:00:00Z",
 ): LobbyBoardTeam => ({
   teamId,
   teamName: teamId.toUpperCase(),
   teamStatus: "pending",
-  reviewStatus: "accepted",
+  reviewStatus: waitlisted ? "waitlisted" : "accepted",
   affinityScore: null,
   eligible,
+  waitlisted,
   combinedElo: elo,
   eloKnown: elo === null ? 0 : 3,
   players: [],
-  submittedAt: "2026-12-01T00:00:00Z",
+  submittedAt,
 });
 
 describe("rankBetween", () => {
@@ -110,28 +114,52 @@ describe("placeInLobby", () => {
 });
 
 describe("seedByElo", () => {
-  it("fills lobbies strongest first, skipping ineligible teams", () => {
+  it("fills the set lobbies strongest first, 20 to a lobby", () => {
+    const teams = Array.from({ length: 45 }, (_, i) =>
+      team(`t${String(i).padStart(2, "0")}`, 10000 - i),
+    );
+    const seed = seedByElo(teams, 2);
+    expect(seed.placements).toHaveLength(40);
+    expect(seed.left).toBe(5);
+    expect(seed.placements[0]).toEqual({
+      teamId: "t00",
+      lobby: 1,
+      rank: RANK_STEP,
+    });
+    expect(seed.placements[20]).toEqual({
+      teamId: "t20",
+      lobby: 2,
+      rank: RANK_STEP,
+    });
+  });
+
+  it("skips ineligible and waitlisted teams; unknown ELO goes last, in signup order", () => {
     const seed = seedByElo(
       [
         team("low", 3000),
         team("top", 9000),
         team("dropped", 9999, false),
-        team("mid", 6000),
-        team("unknown", null),
+        team("waiting", 9999, true, true),
+        team("late", null, true, false, "2026-12-05T00:00:00Z"),
+        team("early", null, true, false, "2026-12-02T00:00:00Z"),
       ],
-      2,
+      1,
     );
-    expect(seed.lobbyCount).toBe(2);
-    expect(seed.placements).toEqual([
-      { teamId: "top", lobby: 1, rank: RANK_STEP },
-      { teamId: "mid", lobby: 1, rank: 2 * RANK_STEP },
-      { teamId: "low", lobby: 2, rank: RANK_STEP },
-      { teamId: "unknown", lobby: 2, rank: 2 * RANK_STEP },
+    expect(seed.placements.map((p) => p.teamId)).toEqual([
+      "top",
+      "low",
+      "early",
+      "late",
     ]);
+    expect(seed.left).toBe(0);
   });
+});
 
-  it("keeps one lobby for an empty season", () => {
-    expect(seedByElo([], 20)).toEqual({ lobbyCount: 1, placements: [] });
+describe("suggestedLobbyCount", () => {
+  it("is the number of full lobbies, at least one", () => {
+    expect(suggestedLobbyCount(185)).toBe(9);
+    expect(suggestedLobbyCount(0)).toBe(1);
+    expect(suggestedLobbyCount(5000)).toBe(50);
   });
 });
 

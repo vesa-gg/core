@@ -2,15 +2,17 @@ import { DB } from "../db/db";
 import {
   CLAIM_SECONDS,
   claimIsLive,
-  DEFAULT_LOBBY_SIZE,
   LobbyBoardLogEntry,
   LobbyBoardState,
+  LobbyBoardTeam,
   LobbyBoardView,
   LobbyClaim,
   lobbyOrder,
+  LobbyRoundKind,
   MAX_LOBBIES,
   placeInLobby,
   seedByElo,
+  suggestedLobbyCount,
 } from "../models/lobby-board";
 import {
   BoardActor,
@@ -37,7 +39,7 @@ export class LobbyBoardValidationError extends Error {
 }
 
 export interface MoveTeamInput {
-  seasonId: string;
+  boardId: string;
   teamId: string;
   /** 1 is the strongest lobby; null takes the team off the board (unsorted). */
   lobby: number | null;
@@ -62,12 +64,13 @@ export interface ClaimResult {
 }
 
 export interface SeedResult {
-  /** Teams placed, strongest first, `lobbySize` to a lobby. */
+  /** Teams placed, strongest first, LOBBY_SIZE to a lobby. */
   placed: number;
   /** Placements the seed replaced. */
   replaced: number;
+  /** Accepted teams that didn't fit in the lobbies and stay unsorted. */
+  left: number;
   lobbyCount: number;
-  lobbySize: number;
 }
 
 export interface LobbyCountResult {
@@ -77,9 +80,19 @@ export interface LobbyCountResult {
   lobbyCount: number;
 }
 
-export interface SeedOptions {
-  /** Teams per lobby, 2 to 40. Defaults to 20. */
-  lobbySize?: number;
+export interface StartRoundResult {
+  boardId: string;
+  round: number;
+  kind: LobbyRoundKind;
+  label: string;
+  /** Placements carried over from the round before. */
+  copied: number;
+}
+
+export interface WaitlistResult {
+  /** False when the team was already there: nothing was written. */
+  changed: boolean;
+  reviewStatus: "accepted" | "waitlisted";
 }
 
 /**
@@ -93,16 +106,20 @@ const PUBLISHED = "Lobbies are published: reopen the board to change them";
 
 /**
  * The league lobby sorting board. League admins (`league_admin`) sort a
- * season's accepted teams into lobbies by skill, lobby 1 the strongest,
- * several at once:
+ * season's teams into lobbies by skill, lobby 1 the strongest, several at
+ * once. A season is sorted in rounds: placement day 1, 2, ..., then the
+ * final divisions, each its own board that starts as a copy of the round
+ * before.
  *
  * - each placement is its own row (team, lobby, fractional rank), so a move
  *   writes only the team that moved;
  * - a team is claimed while someone drags it, and anyone else's move of a
  *   claimed team is refused until the claim is released or lapses;
- * - the board is a draft until it is published, which freezes it (a
- *   database trigger enforces that too); reopening makes it a draft again.
- *   Publishing and reopening need `manage_seasons` (Head of League);
+ * - a round is a draft until it is published, which freezes it (a database
+ *   trigger enforces that too); reopening makes it a draft again;
+ * - Head of League (`manage_seasons`) sets the lobby count, publishes,
+ *   reopens and starts the next round; any league admin sorts and moves
+ *   teams between accepted and waitlisted;
  * - every change is logged, and a move can be undone while the team is
  *   still where that move put it.
  *
@@ -123,14 +140,15 @@ export class LobbyBoardService {
   }
 
   /**
-   * The whole board for a season, made on first load with enough lobbies
-   * for the eligible teams. Pass the caller's Nhost user id as
+   * One round's board for a season: `round` when given, else the latest.
+   * The first load makes placement day 1, with a suggested lobby count that
+   * Head of League then sets. Pass the caller's Nhost user id as
    * `viewerUserId` to let their browser subscribe to changes.
    */
   async getBoard(
     actor: Actor,
     seasonId: string,
-    options: { viewerUserId?: string | null } = {},
+    options: { round?: number | null; viewerUserId?: string | null } = {},
   ): Promise<LobbyBoardView> {
     await this.requireAdmin(actor);
     const season = await this.repo.getSeason(seasonId);
@@ -139,29 +157,48 @@ export class LobbyBoardService {
     }
     const requiresAcceptance = season.applicationFormId !== null;
     const teams = await this.repo.getTeams(seasonId, requiresAcceptance);
-    let board = await this.repo.getBoard(seasonId);
-    if (!board) {
-      const eligible = teams.filter((team) => team.eligible).length;
-      await this.repo.ensureBoard(
+    let rounds = await this.repo.listRounds(seasonId);
+    if (rounds.length === 0) {
+      const accepted = teams.filter(
+        (team) => team.eligible && !team.waitlisted,
+      ).length;
+      await this.repo.createRound(
         seasonId,
-        Math.min(
-          MAX_LOBBIES,
-          Math.max(1, Math.ceil(eligible / DEFAULT_LOBBY_SIZE)),
-        ),
+        {
+          round: 1,
+          kind: "placement",
+          label: roundLabel("placement", 1),
+          lobbyCount: suggestedLobbyCount(accepted),
+        },
+        [],
+        boardActor(actor),
+        this.now(),
+        { action: "round", details: { round: 1, kind: "placement" } },
       );
-      board = await this.repo.getBoard(seasonId);
-      if (!board) {
-        throw new Error(`Lobby board for season ${seasonId} was not created`);
-      }
+      rounds = await this.repo.listRounds(seasonId);
+    }
+    const chosen =
+      options.round == null
+        ? rounds[rounds.length - 1]
+        : rounds.find((r) => r.round === options.round);
+    if (!chosen) {
+      throw new LobbyBoardValidationError(
+        `This season has no round ${options.round}`,
+      );
+    }
+    const board = await this.repo.getBoard(chosen.boardId);
+    if (!board) {
+      throw new Error(`Lobby board ${chosen.boardId} disappeared`);
     }
     let viewerExpiresAt: string | null = null;
     if (options.viewerUserId) {
       viewerExpiresAt = await this.grantViewer(options.viewerUserId);
     }
-    const log = await this.repo.getLog(seasonId, LOG_LIMIT);
+    const log = await this.repo.getLog(board.boardId, LOG_LIMIT);
     return {
       ...board,
       seasonName: season.name,
+      rounds,
       requiresAcceptance,
       teams,
       log,
@@ -184,21 +221,84 @@ export class LobbyBoardService {
   }
 
   /**
+   * Starts the season's next round as a copy of the latest one, which must
+   * be published: placements and lobby count carry over, and admins then
+   * move teams by the day's results. `divisions` starts the final round;
+   * nothing comes after it. Head of League only.
+   */
+  async startRound(
+    actor: Actor,
+    seasonId: string,
+    kind: LobbyRoundKind,
+  ): Promise<StartRoundResult> {
+    await this.authService.requirePermission(actor, "manage_seasons");
+    if (kind !== "placement" && kind !== "divisions") {
+      throw new LobbyBoardValidationError(
+        "A round is a placement day or the final divisions",
+      );
+    }
+    const rounds = await this.repo.listRounds(seasonId);
+    const latest = rounds[rounds.length - 1];
+    if (!latest) {
+      throw new LobbyBoardValidationError(
+        "This season has no lobby board yet; load it first",
+      );
+    }
+    if (latest.kind === "divisions") {
+      throw new LobbyBoardStateError("The final divisions are the last round");
+    }
+    if (latest.status !== "published") {
+      throw new LobbyBoardStateError(
+        `Publish ${latest.label} before starting the next round`,
+      );
+    }
+    const previous = await this.repo.getBoard(latest.boardId);
+    if (!previous) {
+      throw new Error(`Lobby board ${latest.boardId} disappeared`);
+    }
+    const round = latest.round + 1;
+    const day = rounds.filter((r) => r.kind === "placement").length + 1;
+    const label = roundLabel(kind, day);
+    const placements = previous.placements.map((p) => ({
+      teamId: p.teamId,
+      lobby: p.lobby,
+      rank: p.rank,
+    }));
+    const boardId = await this.repo.createRound(
+      seasonId,
+      { round, kind, label, lobbyCount: previous.lobbyCount },
+      placements,
+      boardActor(actor),
+      this.now(),
+      {
+        action: "round",
+        details: { round, kind, from: latest.round, copied: placements.length },
+      },
+    );
+    if (!boardId) {
+      throw new LobbyBoardStateError(
+        "Someone else started the next round first",
+      );
+    }
+    return { boardId, round, kind, label, copied: placements.length };
+  }
+
+  /**
    * Holds a team while the actor drags it, for CLAIM_SECONDS; claiming again
    * renews it. When someone else holds it, `held` is false and `claim` says
    * who.
    */
   async claimTeam(
     actor: Actor,
-    seasonId: string,
+    boardId: string,
     teamId: string,
   ): Promise<ClaimResult> {
     await this.requireAdmin(actor);
-    const board = await this.draftBoard(seasonId);
+    const board = await this.draftBoard(boardId);
     await this.teamOnSeason(teamId, board.seasonId);
     const now = this.now();
     const claim = await this.repo.claimTeam(
-      seasonId,
+      boardId,
       teamId,
       boardActor(actor),
       now,
@@ -213,18 +313,19 @@ export class LobbyBoardService {
    */
   async releaseTeam(
     actor: Actor,
-    seasonId: string,
+    boardId: string,
     teamId: string,
   ): Promise<{ released: boolean }> {
     await this.requireAdmin(actor);
-    const team = await this.teamOnSeason(teamId, seasonId);
-    return { released: await this.repo.releaseClaim(team.teamId, actor.id) };
+    return {
+      released: await this.repo.releaseClaim(boardId, teamId, actor.id),
+    };
   }
 
   /** Moves a team to a lobby (or off the board) at a position, and releases the actor's claim on it. */
   async moveTeam(actor: Actor, input: MoveTeamInput): Promise<MoveResult> {
     await this.requireAdmin(actor);
-    const board = await this.draftBoard(input.seasonId);
+    const board = await this.draftBoard(input.boardId);
     const team = await this.teamOnSeason(input.teamId, board.seasonId);
     if (input.lobby !== null) {
       checkLobby(input.lobby, board.lobbyCount);
@@ -265,7 +366,7 @@ export class LobbyBoardService {
 
     const logId = await this.write(() =>
       this.repo.writeMove(
-        board.seasonId,
+        board.boardId,
         boardActor(actor),
         this.now(),
         {
@@ -293,18 +394,18 @@ export class LobbyBoardService {
    */
   async undo(
     actor: Actor,
-    seasonId: string,
+    boardId: string,
     logId: string,
   ): Promise<MoveResult> {
     await this.requireAdmin(actor);
     const entry = await this.repo.getLogEntry(logId);
-    if (!entry || entry.seasonId !== seasonId) {
+    if (!entry || entry.boardId !== boardId) {
       throw new LobbyBoardValidationError("No such change on this board");
     }
     if ((entry.action !== "move" && entry.action !== "undo") || !entry.teamId) {
       throw new LobbyBoardValidationError("Only a team's move can be undone");
     }
-    const board = await this.draftBoard(seasonId);
+    const board = await this.draftBoard(boardId);
     if (await this.repo.isUndone(logId)) {
       throw new LobbyBoardStateError("That change was already undone");
     }
@@ -337,7 +438,7 @@ export class LobbyBoardService {
         : [];
     const newLogId = await this.write(() =>
       this.repo.writeMove(
-        seasonId,
+        boardId,
         boardActor(actor),
         this.now(),
         {
@@ -366,15 +467,17 @@ export class LobbyBoardService {
   }
 
   /**
-   * Adds or removes lobbies at the bottom (the weakest end). A lobby can
-   * only be removed while it's empty.
+   * Sets how many lobbies the round has. Head of League only: the count is
+   * chosen, not computed, to keep a healthy waitlist. Lobbies are added or
+   * removed at the bottom (the weakest end), and a lobby can only be
+   * removed while it's empty.
    */
   async setLobbyCount(
     actor: Actor,
-    seasonId: string,
+    boardId: string,
     lobbyCount: number,
   ): Promise<LobbyCountResult> {
-    await this.requireAdmin(actor);
+    await this.authService.requirePermission(actor, "manage_seasons");
     if (
       !Number.isInteger(lobbyCount) ||
       lobbyCount < 1 ||
@@ -384,7 +487,7 @@ export class LobbyBoardService {
         `Lobby count must be a whole number from 1 to ${MAX_LOBBIES}`,
       );
     }
-    const board = await this.draftBoard(seasonId);
+    const board = await this.draftBoard(boardId);
     if (lobbyCount === board.lobbyCount) {
       return { changed: false, from: board.lobbyCount, lobbyCount };
     }
@@ -398,7 +501,7 @@ export class LobbyBoardService {
       );
     }
     await this.repo.setLobbyCount(
-      seasonId,
+      boardId,
       boardActor(actor),
       this.now(),
       lobbyCount,
@@ -411,23 +514,14 @@ export class LobbyBoardService {
   }
 
   /**
-   * Replaces the whole draft with eligible teams sorted by combined ELO,
-   * `lobbySize` to a lobby, as a starting point. Refused while anyone holds
-   * a team.
+   * Replaces the whole draft with accepted teams sorted by combined ELO,
+   * LOBBY_SIZE to a lobby, filling the lobbies Head of League set. Teams
+   * that don't fit stay unsorted, and waitlisted teams stay on the
+   * waitlist. A starting point; refused while anyone holds a team.
    */
-  async seedByElo(
-    actor: Actor,
-    seasonId: string,
-    options: SeedOptions = {},
-  ): Promise<SeedResult> {
+  async seedByElo(actor: Actor, boardId: string): Promise<SeedResult> {
     await this.requireAdmin(actor);
-    const lobbySize = options.lobbySize ?? DEFAULT_LOBBY_SIZE;
-    if (!Number.isInteger(lobbySize) || lobbySize < 2 || lobbySize > 40) {
-      throw new LobbyBoardValidationError(
-        "Lobby size must be a whole number from 2 to 40",
-      );
-    }
-    const board = await this.draftBoard(seasonId);
+    const board = await this.draftBoard(boardId);
     const now = this.now();
     const holder = board.claims.find(
       (claim) =>
@@ -438,31 +532,21 @@ export class LobbyBoardService {
         `${holder.claimedByName} is moving a team; try again in a moment`,
       );
     }
-    const season = await this.repo.getSeason(seasonId);
-    const teams = await this.repo.getTeams(
-      seasonId,
-      season?.applicationFormId != null,
-    );
-    const seed = seedByElo(teams, lobbySize);
-    if (seed.lobbyCount > MAX_LOBBIES) {
-      throw new LobbyBoardValidationError(
-        `That would need ${seed.lobbyCount} lobbies; the most is ${MAX_LOBBIES}`,
-      );
-    }
+    const teams = await this.seasonTeams(board.seasonId);
+    const seed = seedByElo(teams, board.lobbyCount);
     await this.write(() =>
       this.repo.replacePlacements(
-        seasonId,
+        boardId,
         boardActor(actor),
         now,
         seed.placements,
-        seed.lobbyCount,
         {
           action: "seed",
           details: {
-            lobbySize,
             placed: seed.placements.length,
             replaced: board.placements.length,
-            lobbyCount: seed.lobbyCount,
+            left: seed.left,
+            lobbyCount: board.lobbyCount,
           },
         },
       ),
@@ -470,30 +554,89 @@ export class LobbyBoardService {
     return {
       placed: seed.placements.length,
       replaced: board.placements.length,
-      lobbyCount: seed.lobbyCount,
-      lobbySize,
+      left: seed.left,
+      lobbyCount: board.lobbyCount,
     };
   }
 
   /**
-   * Freezes the board. Head of League only (`manage_seasons`), since it's
-   * the final say on the lobbies. Returns how many eligible teams were left
+   * Moves a team's application between accepted and waitlisted, from the
+   * board. Any league admin; allowed on a published round too, since it
+   * changes the team, not the lobbies. Where the team sits doesn't change:
+   * a waitlisted team can still play a placement day.
+   */
+  async setWaitlisted(
+    actor: Actor,
+    boardId: string,
+    teamId: string,
+    waitlisted: boolean,
+  ): Promise<WaitlistResult> {
+    await this.requireAdmin(actor);
+    const board = await this.repo.getBoard(boardId);
+    if (!board) {
+      throw new LobbyBoardValidationError("No such lobby board");
+    }
+    const season = await this.repo.getSeason(board.seasonId);
+    if (!season?.applicationFormId) {
+      throw new LobbyBoardValidationError(
+        "This season takes no applications, so it has no waitlist",
+      );
+    }
+    const teams = await this.repo.getTeams(board.seasonId, true);
+    const team = teams.find((t) => t.teamId === teamId);
+    if (!team) {
+      throw new LobbyBoardValidationError(
+        "That team didn't sign up for this season",
+      );
+    }
+    if (
+      team.reviewStatus !== "accepted" &&
+      team.reviewStatus !== "waitlisted"
+    ) {
+      throw new LobbyBoardValidationError(
+        "Only an accepted or waitlisted team can be moved between them",
+      );
+    }
+    const target = waitlisted ? "waitlisted" : "accepted";
+    if (team.reviewStatus === target) {
+      return { changed: false, reviewStatus: target };
+    }
+    const changed = await this.repo.setWaitlisted(
+      boardId,
+      teamId,
+      waitlisted,
+      await this.repo.playerIdFor(actor.id),
+      boardActor(actor),
+      this.now(),
+      {
+        action: waitlisted ? "waitlist" : "accept",
+        teamId,
+        teamName: team.teamName,
+      },
+    );
+    if (!changed) {
+      throw new LobbyBoardStateError(
+        `${team.teamName}'s application changed since; reload and try again`,
+      );
+    }
+    return { changed: true, reviewStatus: target };
+  }
+
+  /**
+   * Freezes the round. Head of League only (`manage_seasons`), since it's
+   * the final say on the lobbies. Returns how many accepted teams were left
    * unsorted.
    */
-  async publish(actor: Actor, seasonId: string): Promise<{ unsorted: number }> {
+  async publish(actor: Actor, boardId: string): Promise<{ unsorted: number }> {
     await this.authService.requirePermission(actor, "manage_seasons");
-    const board = await this.draftBoard(seasonId);
-    const season = await this.repo.getSeason(seasonId);
-    const teams = await this.repo.getTeams(
-      seasonId,
-      season?.applicationFormId != null,
-    );
+    const board = await this.draftBoard(boardId);
+    const teams = await this.seasonTeams(board.seasonId);
     const placed = new Set(board.placements.map((p) => p.teamId));
     const unsorted = teams.filter(
-      (team) => team.eligible && !placed.has(team.teamId),
+      (team) => team.eligible && !team.waitlisted && !placed.has(team.teamId),
     ).length;
     const changed = await this.repo.setStatus(
-      seasonId,
+      boardId,
       boardActor(actor),
       this.now(),
       "draft",
@@ -508,18 +651,29 @@ export class LobbyBoardService {
     return { unsorted };
   }
 
-  /** Makes a published board a draft again. Head of League only, like publish. */
-  async reopen(actor: Actor, seasonId: string): Promise<{ status: "draft" }> {
+  /**
+   * Makes a published round a draft again. Head of League only, like
+   * publish. Only the latest round can be reopened: a later round was
+   * copied from it, so changing it would not reach the next day.
+   */
+  async reopen(actor: Actor, boardId: string): Promise<{ status: "draft" }> {
     await this.authService.requirePermission(actor, "manage_seasons");
-    const board = await this.repo.getBoard(seasonId);
+    const board = await this.repo.getBoard(boardId);
     if (!board) {
-      throw new LobbyBoardValidationError("This season has no lobby board yet");
+      throw new LobbyBoardValidationError("No such lobby board");
     }
     if (board.status !== "published") {
       throw new LobbyBoardStateError("The lobbies aren't published");
     }
+    const rounds = await this.repo.listRounds(board.seasonId);
+    const latest = rounds[rounds.length - 1];
+    if (latest && latest.boardId !== boardId) {
+      throw new LobbyBoardStateError(
+        `${latest.label} has started; change that round instead`,
+      );
+    }
     const changed = await this.repo.setStatus(
-      seasonId,
+      boardId,
       boardActor(actor),
       this.now(),
       "published",
@@ -533,9 +687,9 @@ export class LobbyBoardService {
   }
 
   /** Newest first. */
-  async getLog(actor: Actor, seasonId: string): Promise<LobbyBoardLogEntry[]> {
+  async getLog(actor: Actor, boardId: string): Promise<LobbyBoardLogEntry[]> {
     await this.requireAdmin(actor);
-    return this.repo.getLog(seasonId, LOG_LIMIT);
+    return this.repo.getLog(boardId, LOG_LIMIT);
   }
 
   private async grantViewer(userId: string): Promise<string> {
@@ -550,12 +704,15 @@ export class LobbyBoardService {
     await this.authService.requirePermission(actor, "league_admin");
   }
 
-  private async draftBoard(seasonId: string): Promise<LobbyBoardState> {
-    const board = await this.repo.getBoard(seasonId);
+  private async seasonTeams(seasonId: string): Promise<LobbyBoardTeam[]> {
+    const season = await this.repo.getSeason(seasonId);
+    return this.repo.getTeams(seasonId, season?.applicationFormId != null);
+  }
+
+  private async draftBoard(boardId: string): Promise<LobbyBoardState> {
+    const board = await this.repo.getBoard(boardId);
     if (!board) {
-      throw new LobbyBoardValidationError(
-        "This season has no lobby board yet; load it first",
-      );
+      throw new LobbyBoardValidationError("No such lobby board");
     }
     if (board.status === "published") {
       throw new LobbyBoardStateError(PUBLISHED);
@@ -611,6 +768,10 @@ export class LobbyBoardService {
 
 function boardActor(actor: Actor): BoardActor {
   return { discordId: actor.id, name: actor.displayName };
+}
+
+function roundLabel(kind: LobbyRoundKind, day: number): string {
+  return kind === "divisions" ? "Final divisions" : `Placement day ${day}`;
 }
 
 function checkLobby(lobby: number, lobbyCount: number): void {

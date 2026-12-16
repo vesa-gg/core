@@ -3,6 +3,8 @@ import {
   LobbyBoardState,
   LobbyBoardTeam,
   LobbyClaim,
+  LobbyRound,
+  LobbyRoundKind,
   RANK_STEP,
 } from "../../src/models/lobby-board";
 import {
@@ -22,6 +24,7 @@ import { Actor } from "../../src/types/discord-ref";
 import { DbMock } from "../mocks/db.mock";
 
 const SEASON = "season-1";
+const BOARD = "board-1";
 const ADMIN_ROLE = "role-admin";
 /** Head of League: league_admin and manage_seasons. */
 const HEAD_ROLE = "role-head-of-league";
@@ -46,20 +49,28 @@ const team = (
   teamId: string,
   combinedElo: number | null,
   eligible = true,
+  reviewStatus: "accepted" | "waitlisted" | "pending" = "accepted",
+  submittedAt = "2026-12-01T00:00:00Z",
 ): LobbyBoardTeam => ({
   teamId,
   teamName: `Team ${teamId}`,
   teamStatus: eligible ? "pending" : "dropped",
-  reviewStatus: "accepted",
+  reviewStatus,
   affinityScore: null,
-  eligible,
+  eligible: eligible && reviewStatus !== "pending",
+  waitlisted: reviewStatus === "waitlisted",
   combinedElo,
   eloKnown: 3,
   players: [],
-  submittedAt: "2026-12-01T00:00:00Z",
+  submittedAt,
 });
 
-/** The board in memory, with the same rules the real tables and trigger have. */
+type FakeBoard = Omit<LobbyBoardState, "placements" | "claims"> & {
+  placements: Map<string, PlacementWrite & { placedByName: string }>;
+  claims: Map<string, LobbyClaim>;
+};
+
+/** The boards in memory, with the same rules the real tables and trigger have. */
 class FakeRepo extends LobbyBoardRepository {
   season: LobbyBoardSeason | null = {
     id: SEASON,
@@ -67,12 +78,12 @@ class FakeRepo extends LobbyBoardRepository {
     applicationFormId: "form-1",
   };
   teams: LobbyBoardTeam[] = [];
-  board: Omit<LobbyBoardState, "placements" | "claims"> | null = null;
-  placements = new Map<string, PlacementWrite & { placedByName: string }>();
-  claims = new Map<string, LobbyClaim>();
-  log: (LobbyBoardLogEntry & { seasonId: string })[] = [];
+  boards: FakeBoard[] = [];
+  log: (LobbyBoardLogEntry & { boardId: string })[] = [];
   viewers = new Map<string, Date>();
   failNextWrite: Error | null = null;
+  /** Someone else changed this team's application behind the board's back. */
+  staleApplication: string | null = null;
 
   constructor() {
     super(new DbMock());
@@ -83,7 +94,7 @@ class FakeRepo extends LobbyBoardRepository {
   }
 
   override async getTeams(_seasonId: string, _requiresAcceptance: boolean) {
-    return this.teams;
+    return this.teams.map((t) => ({ ...t }));
   }
 
   override async getTeam(teamId: string) {
@@ -93,31 +104,70 @@ class FakeRepo extends LobbyBoardRepository {
       : null;
   }
 
-  override async ensureBoard(seasonId: string, lobbyCount: number) {
-    this.board ??= {
+  override async listRounds(seasonId: string): Promise<LobbyRound[]> {
+    return this.boards
+      .filter((b) => b.seasonId === seasonId)
+      .sort((a, b) => a.round - b.round)
+      .map((b) => ({
+        boardId: b.boardId,
+        round: b.round,
+        kind: b.kind,
+        label: b.label,
+        status: b.status,
+        lobbyCount: b.lobbyCount,
+      }));
+  }
+
+  override async createRound(
+    seasonId: string,
+    round: {
+      round: number;
+      kind: LobbyRoundKind;
+      label: string;
+      lobbyCount: number;
+    },
+    placements: PlacementWrite[],
+    actor: BoardActor,
+    _now: Date,
+    log: LogWrite,
+  ) {
+    if (this.boards.some((b) => b.round === round.round)) return null;
+    const boardId = `board-${round.round}`;
+    this.boards.push({
+      boardId,
       seasonId,
-      lobbyCount,
+      ...round,
       status: "draft",
       publishedAt: null,
       publishedByName: null,
       updatedAt: "2026-12-16T00:00:00Z",
-    };
+      placements: new Map(
+        placements.map((p) => [p.teamId, { ...p, placedByName: actor.name }]),
+      ),
+      claims: new Map(),
+    });
+    this.addLog(boardId, actor, log);
+    return boardId;
   }
 
-  override async getBoard(_seasonId: string): Promise<LobbyBoardState | null> {
-    if (!this.board) return null;
+  override async getBoard(boardId: string): Promise<LobbyBoardState | null> {
+    const board = this.find(boardId);
+    if (!board) return null;
     return {
-      ...this.board,
-      placements: [...this.placements.values()].map((p) => ({
+      ...board,
+      placements: [...board.placements.values()].map((p) => ({
         ...p,
         updatedAt: "2026-12-16T00:00:00Z",
       })),
-      claims: [...this.claims.values()],
+      claims: [...board.claims.values()],
     };
   }
 
-  override async getLog(_seasonId: string, limit: number) {
-    return [...this.log].reverse().slice(0, limit);
+  override async getLog(boardId: string, limit: number) {
+    return this.log
+      .filter((entry) => entry.boardId === boardId)
+      .reverse()
+      .slice(0, limit);
   }
 
   override async getLogEntry(id: string) {
@@ -129,13 +179,14 @@ class FakeRepo extends LobbyBoardRepository {
   }
 
   override async claimTeam(
-    _seasonId: string,
+    boardId: string,
     teamId: string,
     actor: BoardActor,
     now: Date,
     expiresAt: Date,
   ) {
-    const held = this.claims.get(teamId);
+    const claims = this.find(boardId)!.claims;
+    const held = claims.get(teamId);
     if (
       held &&
       held.claimedByDiscordId !== actor.discordId &&
@@ -149,20 +200,25 @@ class FakeRepo extends LobbyBoardRepository {
       claimedByName: actor.name,
       expiresAt: expiresAt.toISOString(),
     };
-    this.claims.set(teamId, claim);
+    claims.set(teamId, claim);
     return claim;
   }
 
-  override async releaseClaim(teamId: string, discordId: string) {
-    if (this.claims.get(teamId)?.claimedByDiscordId === discordId) {
-      this.claims.delete(teamId);
+  override async releaseClaim(
+    boardId: string,
+    teamId: string,
+    discordId: string,
+  ) {
+    const claims = this.find(boardId)!.claims;
+    if (claims.get(teamId)?.claimedByDiscordId === discordId) {
+      claims.delete(teamId);
       return true;
     }
     return false;
   }
 
   override async writeMove(
-    seasonId: string,
+    boardId: string,
     actor: BoardActor,
     _now: Date,
     change: {
@@ -172,89 +228,126 @@ class FakeRepo extends LobbyBoardRepository {
     },
     log: LogWrite,
   ) {
-    this.checkWritable();
-    if (change.removeTeamId) this.placements.delete(change.removeTeamId);
+    const board = this.writable(boardId);
+    if (change.removeTeamId) board.placements.delete(change.removeTeamId);
     for (const p of change.upserts) {
-      this.placements.set(p.teamId, { ...p, placedByName: actor.name });
+      board.placements.set(p.teamId, { ...p, placedByName: actor.name });
     }
-    await this.releaseClaim(change.releaseTeamId, actor.discordId);
-    return this.addLog(seasonId, actor, log);
+    await this.releaseClaim(boardId, change.releaseTeamId, actor.discordId);
+    return this.addLog(boardId, actor, log);
   }
 
   override async replacePlacements(
-    seasonId: string,
+    boardId: string,
     actor: BoardActor,
     _now: Date,
     placements: PlacementWrite[],
-    lobbyCount: number,
     log: LogWrite,
   ) {
-    this.checkWritable();
-    this.placements.clear();
+    const board = this.writable(boardId);
+    board.placements.clear();
     for (const p of placements)
-      this.placements.set(p.teamId, { ...p, placedByName: actor.name });
-    this.board!.lobbyCount = lobbyCount;
-    return this.addLog(seasonId, actor, log);
+      board.placements.set(p.teamId, { ...p, placedByName: actor.name });
+    return this.addLog(boardId, actor, log);
   }
 
   override async setLobbyCount(
-    seasonId: string,
+    boardId: string,
     actor: BoardActor,
     _now: Date,
     lobbyCount: number,
     log: LogWrite,
   ) {
-    this.board!.lobbyCount = lobbyCount;
-    this.addLog(seasonId, actor, log);
+    this.find(boardId)!.lobbyCount = lobbyCount;
+    this.addLog(boardId, actor, log);
   }
 
   override async setStatus(
-    seasonId: string,
+    boardId: string,
     actor: BoardActor,
     _now: Date,
     from: "draft" | "published",
     to: "draft" | "published",
     log: LogWrite,
   ) {
-    if (this.board?.status !== from) return false;
-    this.board.status = to;
-    this.board.publishedByName = to === "published" ? actor.name : null;
-    this.claims.clear();
-    this.addLog(seasonId, actor, log);
+    const board = this.find(boardId);
+    if (board?.status !== from) return false;
+    board.status = to;
+    board.publishedByName = to === "published" ? actor.name : null;
+    board.claims.clear();
+    this.addLog(boardId, actor, log);
     return true;
+  }
+
+  override async setWaitlisted(
+    boardId: string,
+    teamId: string,
+    waitlisted: boolean,
+    reviewerPlayerId: string | null,
+    actor: BoardActor,
+    _now: Date,
+    log: LogWrite,
+  ) {
+    const found = this.teams.find((t) => t.teamId === teamId);
+    if (!found || this.staleApplication === teamId) return false;
+    if (found.reviewStatus !== (waitlisted ? "accepted" : "waitlisted")) {
+      return false;
+    }
+    found.reviewStatus = waitlisted ? "waitlisted" : "accepted";
+    found.waitlisted = waitlisted;
+    this.reviewers.push(reviewerPlayerId);
+    this.addLog(boardId, actor, log);
+    return true;
+  }
+
+  reviewers: (string | null)[] = [];
+
+  override async playerIdFor(discordId: string) {
+    return discordId === alice.id ? "alice-player" : null;
   }
 
   override async grantViewer(userId: string, expiresAt: Date) {
     this.viewers.set(userId, expiresAt);
   }
 
-  where(teamId: string) {
-    return this.placements.get(teamId) ?? null;
+  /** The latest round. */
+  get board(): FakeBoard {
+    return this.boards[this.boards.length - 1];
   }
 
-  lobby(lobby: number) {
-    return [...this.placements.values()]
+  where(teamId: string, board = this.board) {
+    return board.placements.get(teamId) ?? null;
+  }
+
+  lobby(lobby: number, board = this.board) {
+    return [...board.placements.values()]
       .filter((p) => p.lobby === lobby)
       .sort((a, b) => a.rank - b.rank)
       .map((p) => p.teamId);
   }
 
-  private checkWritable() {
+  private find(boardId: string) {
+    return this.boards.find((b) => b.boardId === boardId);
+  }
+
+  private writable(boardId: string) {
     if (this.failNextWrite) {
       const err = this.failNextWrite;
       this.failNextWrite = null;
       throw err;
     }
-    if (this.board?.status === "published") {
+    const board = this.find(boardId)!;
+    if (board.status === "published") {
       throw new Error("Lobbies are published: reopen the board to change them");
     }
+    return board;
   }
 
-  private addLog(seasonId: string, actor: BoardActor, log: LogWrite) {
+  private addLog(boardId: string, actor: BoardActor, log: LogWrite) {
     const id = `log-${this.log.length + 1}`;
     this.log.push({
       id,
-      seasonId,
+      boardId,
       action: log.action,
       teamId: log.teamId ?? null,
       teamName: log.teamName ?? null,
@@ -294,8 +387,7 @@ describe("LobbyBoardService", () => {
     teamId: string,
     lobby: number | null,
     afterTeamId: string | null = null,
-  ) =>
-    service.moveTeam(actor, { seasonId: SEASON, teamId, lobby, afterTeamId });
+  ) => service.moveTeam(actor, { boardId: BOARD, teamId, lobby, afterTeamId });
 
   beforeEach(async () => {
     repo = new FakeRepo();
@@ -322,17 +414,46 @@ describe("LobbyBoardService", () => {
       );
     });
 
-    it("makes the board on first load with a lobby per 20 eligible teams", async () => {
-      repo.board = null;
-      repo.teams = Array.from({ length: 41 }, (_, i) =>
-        team(`t${i}`, 1000 + i),
-      );
+    it("makes placement day 1 on first load, suggesting a lobby per 20 accepted teams", async () => {
+      repo.boards = [];
+      repo.log = [];
+      repo.teams = [
+        ...Array.from({ length: 41 }, (_, i) => team(`t${i}`, 1000 + i)),
+        ...Array.from({ length: 30 }, (_, i) =>
+          team(`w${i}`, 1000, true, "waitlisted"),
+        ),
+      ];
       const view = await service.getBoard(alice, SEASON);
-      expect(view.lobbyCount).toBe(3);
-      expect(view.status).toBe("draft");
-      expect(view.seasonName).toBe("S16");
-      expect(view.requiresAcceptance).toBe(true);
-      expect(view.teams).toHaveLength(41);
+      expect(view).toMatchObject({
+        boardId: BOARD,
+        round: 1,
+        kind: "placement",
+        label: "Placement day 1",
+        lobbyCount: 2,
+        status: "draft",
+        seasonName: "S16",
+        requiresAcceptance: true,
+      });
+      expect(view.rounds).toHaveLength(1);
+      expect(view.teams).toHaveLength(71);
+      expect(view.log[0]).toMatchObject({ action: "round" });
+    });
+
+    it("doesn't make a second round on the next load", async () => {
+      await service.getBoard(bob, SEASON);
+      expect(repo.boards).toHaveLength(1);
+    });
+
+    it("loads the round asked for, else the latest", async () => {
+      await service.publish(alice, BOARD);
+      await service.startRound(alice, SEASON, "placement");
+      expect((await service.getBoard(bob, SEASON)).round).toBe(2);
+      expect((await service.getBoard(bob, SEASON, { round: 1 })).boardId).toBe(
+        BOARD,
+      );
+      await expect(
+        service.getBoard(bob, SEASON, { round: 7 }),
+      ).rejects.toBeInstanceOf(LobbyBoardValidationError);
     });
 
     it("grants the caller's browser a few hours of read access", async () => {
@@ -444,7 +565,7 @@ describe("LobbyBoardService", () => {
     });
 
     it("refuses a team someone else is holding, until the claim lapses", async () => {
-      expect((await service.claimTeam(bob, SEASON, "a")).held).toBe(true);
+      expect((await service.claimTeam(bob, BOARD, "a")).held).toBe(true);
       await expect(move(alice, "a", 1)).rejects.toThrow(
         "Bob is moving this team",
       );
@@ -453,9 +574,9 @@ describe("LobbyBoardService", () => {
     });
 
     it("releases the mover's own claim", async () => {
-      await service.claimTeam(alice, SEASON, "a");
+      await service.claimTeam(alice, BOARD, "a");
       await move(alice, "a", 1);
-      expect(repo.claims.has("a")).toBe(false);
+      expect(repo.board.claims.has("a")).toBe(false);
     });
 
     it("is for league admins only", async () => {
@@ -476,30 +597,30 @@ describe("LobbyBoardService", () => {
 
   describe("claimTeam", () => {
     it("tells the second admin who holds the team", async () => {
-      await service.claimTeam(alice, SEASON, "a");
-      const second = await service.claimTeam(bob, SEASON, "a");
+      await service.claimTeam(alice, BOARD, "a");
+      const second = await service.claimTeam(bob, BOARD, "a");
       expect(second.held).toBe(false);
       expect(second.claim.claimedByName).toBe("Alice");
     });
 
     it("lets the holder renew it", async () => {
-      await service.claimTeam(alice, SEASON, "a");
+      await service.claimTeam(alice, BOARD, "a");
       clock = new Date(clock.getTime() + 20_000);
-      const renewed = await service.claimTeam(alice, SEASON, "a");
+      const renewed = await service.claimTeam(alice, BOARD, "a");
       expect(renewed.held).toBe(true);
       expect(renewed.claim.expiresAt).toBe("2026-12-16T05:00:50.000Z");
     });
 
     it("only releases the actor's own claim", async () => {
-      await service.claimTeam(alice, SEASON, "a");
-      expect(await service.releaseTeam(bob, SEASON, "a")).toEqual({
+      await service.claimTeam(alice, BOARD, "a");
+      expect(await service.releaseTeam(bob, BOARD, "a")).toEqual({
         released: false,
       });
-      expect(repo.claims.has("a")).toBe(true);
-      expect(await service.releaseTeam(alice, SEASON, "a")).toEqual({
+      expect(repo.board.claims.has("a")).toBe(true);
+      expect(await service.releaseTeam(alice, BOARD, "a")).toEqual({
         released: true,
       });
-      expect(repo.claims.has("a")).toBe(false);
+      expect(repo.board.claims.has("a")).toBe(false);
     });
   });
 
@@ -507,7 +628,7 @@ describe("LobbyBoardService", () => {
     it("puts a move back", async () => {
       await move(alice, "a", 1);
       const { logId } = await move(alice, "a", null);
-      await service.undo(bob, SEASON, logId!);
+      await service.undo(bob, BOARD, logId!);
       expect(repo.where("a")).toMatchObject({ lobby: 1, rank: RANK_STEP });
       expect(repo.log.at(-1)).toMatchObject({
         action: "undo",
@@ -518,38 +639,38 @@ describe("LobbyBoardService", () => {
 
     it("takes a newly placed team back off the board", async () => {
       const { logId } = await move(alice, "a", 1);
-      await service.undo(alice, SEASON, logId!);
+      await service.undo(alice, BOARD, logId!);
       expect(repo.where("a")).toBeNull();
     });
 
     it("refuses when the team has moved since", async () => {
-      await service.setLobbyCount(alice, SEASON, 2);
+      await service.setLobbyCount(alice, BOARD, 2);
       const { logId } = await move(alice, "a", 1);
       await move(bob, "a", 2);
-      await expect(service.undo(alice, SEASON, logId!)).rejects.toThrow(
+      await expect(service.undo(alice, BOARD, logId!)).rejects.toThrow(
         "Team a has moved since",
       );
     });
 
     it("undoes an entry only once", async () => {
       const { logId } = await move(alice, "a", 1);
-      await service.undo(alice, SEASON, logId!);
-      await expect(service.undo(alice, SEASON, logId!)).rejects.toThrow(
+      await service.undo(alice, BOARD, logId!);
+      await expect(service.undo(alice, BOARD, logId!)).rejects.toThrow(
         "already undone",
       );
     });
 
     it("refuses board-wide changes", async () => {
-      await service.setLobbyCount(alice, SEASON, 2);
+      await service.setLobbyCount(alice, BOARD, 2);
       await expect(
-        service.undo(alice, SEASON, repo.log.at(-1)!.id),
+        service.undo(alice, BOARD, repo.log.at(-1)!.id),
       ).rejects.toBeInstanceOf(LobbyBoardValidationError);
     });
   });
 
   describe("setLobbyCount", () => {
     it("adds lobbies and logs it", async () => {
-      expect(await service.setLobbyCount(alice, SEASON, 3)).toEqual({
+      expect(await service.setLobbyCount(alice, BOARD, 3)).toEqual({
         changed: true,
         from: 1,
         lobbyCount: 3,
@@ -562,16 +683,16 @@ describe("LobbyBoardService", () => {
     });
 
     it("won't remove a lobby with teams in it", async () => {
-      await service.setLobbyCount(alice, SEASON, 3);
+      await service.setLobbyCount(alice, BOARD, 3);
       await move(alice, "a", 3);
-      await expect(service.setLobbyCount(alice, SEASON, 2)).rejects.toThrow(
+      await expect(service.setLobbyCount(alice, BOARD, 2)).rejects.toThrow(
         "Move the teams out of lobby 3 first",
       );
     });
 
     it("writes nothing when the count is unchanged", async () => {
       const logged = repo.log.length;
-      expect(await service.setLobbyCount(alice, SEASON, 1)).toEqual({
+      expect(await service.setLobbyCount(alice, BOARD, 1)).toEqual({
         changed: false,
         from: 1,
         lobbyCount: 1,
@@ -579,67 +700,219 @@ describe("LobbyBoardService", () => {
       expect(repo.log).toHaveLength(logged);
     });
 
+    it("is Head of League only", async () => {
+      await expect(service.setLobbyCount(bob, BOARD, 3)).rejects.toBeInstanceOf(
+        UnauthorizedError,
+      );
+    });
+
     it("refuses silly counts", async () => {
       await expect(
-        service.setLobbyCount(alice, SEASON, 0),
+        service.setLobbyCount(alice, BOARD, 0),
       ).rejects.toBeInstanceOf(LobbyBoardValidationError);
       await expect(
-        service.setLobbyCount(alice, SEASON, 1.5),
+        service.setLobbyCount(alice, BOARD, 1.5),
       ).rejects.toBeInstanceOf(LobbyBoardValidationError);
     });
   });
 
   describe("seedByElo", () => {
-    it("replaces the draft with eligible teams by ELO", async () => {
+    it("fills the lobbies Head of League set with accepted teams by ELO", async () => {
       repo.teams.push(team("gone", 99999, false));
-      await move(alice, "d", 1);
-      expect(await service.seedByElo(alice, SEASON, { lobbySize: 2 })).toEqual({
-        placed: 4,
+      repo.teams.push(team("wait", 99999, true, "waitlisted"));
+      repo.teams.push(
+        ...Array.from({ length: 40 }, (_, i) => team(`x${i}`, 100 + i)),
+      );
+      await service.setLobbyCount(alice, BOARD, 2);
+      await move(alice, "wait", 1);
+      expect(await service.seedByElo(bob, BOARD)).toEqual({
+        placed: 40,
         replaced: 1,
+        left: 4,
         lobbyCount: 2,
-        lobbySize: 2,
       });
-      expect(repo.board!.lobbyCount).toBe(2);
-      expect(repo.lobby(1)).toEqual(["a", "b"]);
-      expect(repo.lobby(2)).toEqual(["c", "d"]);
+      expect(repo.lobby(1).slice(0, 4)).toEqual(["a", "b", "c", "d"]);
+      expect(repo.lobby(2)).toHaveLength(20);
       expect(repo.where("gone")).toBeNull();
+      expect(repo.where("wait")).toBeNull();
       expect(repo.log.at(-1)).toMatchObject({
         action: "seed",
-        details: { lobbySize: 2, placed: 4, replaced: 1, lobbyCount: 2 },
+        details: { placed: 40, replaced: 1, left: 4, lobbyCount: 2 },
       });
     });
 
     it("waits while someone else holds a team", async () => {
-      await service.claimTeam(bob, SEASON, "a");
-      await expect(service.seedByElo(alice, SEASON)).rejects.toThrow(
+      await service.claimTeam(bob, BOARD, "a");
+      await expect(service.seedByElo(alice, BOARD)).rejects.toThrow(
         "Bob is moving a team",
       );
     });
+  });
 
-    it("refuses a silly lobby size", async () => {
+  describe("setWaitlisted", () => {
+    it("lets any league admin waitlist an accepted team, and logs it", async () => {
+      expect(await service.setWaitlisted(bob, BOARD, "a", true)).toEqual({
+        changed: true,
+        reviewStatus: "waitlisted",
+      });
+      expect(repo.teams.find((t) => t.teamId === "a")!.reviewStatus).toBe(
+        "waitlisted",
+      );
+      expect(repo.log.at(-1)).toMatchObject({
+        action: "waitlist",
+        teamId: "a",
+        actorName: "Bob",
+      });
+    });
+
+    it("accepts a waitlisted team, recording the reviewer", async () => {
+      repo.teams.push(team("w", null, true, "waitlisted"));
+      expect(await service.setWaitlisted(alice, BOARD, "w", false)).toEqual({
+        changed: true,
+        reviewStatus: "accepted",
+      });
+      expect(repo.reviewers).toEqual(["alice-player"]);
+      expect(repo.log.at(-1)).toMatchObject({ action: "accept" });
+    });
+
+    it("leaves a placed team where it is: waitlisted teams can play placements", async () => {
+      await move(alice, "a", 1);
+      await service.setWaitlisted(alice, BOARD, "a", true);
+      expect(repo.where("a")).toMatchObject({ lobby: 1 });
+    });
+
+    it("works on a published round, since it changes the team, not the lobbies", async () => {
+      await service.publish(alice, BOARD);
       await expect(
-        service.seedByElo(alice, SEASON, { lobbySize: 1 }),
+        service.setWaitlisted(bob, BOARD, "a", true),
+      ).resolves.toMatchObject({ changed: true });
+    });
+
+    it("writes nothing when the team is already there", async () => {
+      const logged = repo.log.length;
+      expect(await service.setWaitlisted(alice, BOARD, "a", false)).toEqual({
+        changed: false,
+        reviewStatus: "accepted",
+      });
+      expect(repo.log).toHaveLength(logged);
+    });
+
+    it("refuses a team that is neither accepted nor waitlisted", async () => {
+      repo.teams.push(team("p", null, true, "pending"));
+      await expect(
+        service.setWaitlisted(alice, BOARD, "p", true),
       ).rejects.toBeInstanceOf(LobbyBoardValidationError);
+      await expect(
+        service.setWaitlisted(alice, BOARD, "nope", true),
+      ).rejects.toBeInstanceOf(LobbyBoardValidationError);
+    });
+
+    it("refuses when the application changed since", async () => {
+      repo.staleApplication = "a";
+      await expect(
+        service.setWaitlisted(alice, BOARD, "a", true),
+      ).rejects.toBeInstanceOf(LobbyBoardStateError);
+    });
+
+    it("refuses a season with no applications", async () => {
+      repo.season!.applicationFormId = null;
+      await expect(
+        service.setWaitlisted(alice, BOARD, "a", true),
+      ).rejects.toThrow("no waitlist");
+    });
+
+    it("is for league admins only", async () => {
+      await expect(
+        service.setWaitlisted(player, BOARD, "a", true),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+    });
+  });
+
+  describe("startRound", () => {
+    beforeEach(async () => {
+      await service.setLobbyCount(alice, BOARD, 2);
+      await move(alice, "a", 1);
+      await move(alice, "b", 2);
+    });
+
+    it("copies the published round's lobbies into the next placement day", async () => {
+      await service.publish(alice, BOARD);
+      expect(await service.startRound(alice, SEASON, "placement")).toEqual({
+        boardId: "board-2",
+        round: 2,
+        kind: "placement",
+        label: "Placement day 2",
+        copied: 2,
+      });
+      expect(repo.board).toMatchObject({ status: "draft", lobbyCount: 2 });
+      expect(repo.lobby(1)).toEqual(["a"]);
+      expect(repo.lobby(2)).toEqual(["b"]);
+    });
+
+    it("lets the new round move teams without touching the one before", async () => {
+      await service.publish(alice, BOARD);
+      await service.startRound(alice, SEASON, "placement");
+      await service.moveTeam(bob, {
+        boardId: "board-2",
+        teamId: "b",
+        lobby: 1,
+        afterTeamId: "a",
+      });
+      expect(repo.lobby(1)).toEqual(["a", "b"]);
+      expect(repo.lobby(1, repo.boards[0])).toEqual(["a"]);
+    });
+
+    it("refuses until the latest round is published", async () => {
+      await expect(
+        service.startRound(alice, SEASON, "placement"),
+      ).rejects.toThrow("Publish Placement day 1");
+    });
+
+    it("ends with the final divisions", async () => {
+      await service.publish(alice, BOARD);
+      expect((await service.startRound(alice, SEASON, "divisions")).label).toBe(
+        "Final divisions",
+      );
+      await service.publish(alice, "board-2");
+      await expect(
+        service.startRound(alice, SEASON, "placement"),
+      ).rejects.toThrow("last round");
+    });
+
+    it("only reopens the latest round", async () => {
+      await service.publish(alice, BOARD);
+      await service.startRound(alice, SEASON, "placement");
+      await expect(service.reopen(alice, BOARD)).rejects.toThrow(
+        "Placement day 2 has started",
+      );
+    });
+
+    it("is Head of League only", async () => {
+      await service.publish(alice, BOARD);
+      await expect(
+        service.startRound(bob, SEASON, "placement"),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
     });
   });
 
   describe("publish and reopen", () => {
     it("freezes the board, then reopens it", async () => {
       await move(alice, "a", 1);
-      expect(await service.publish(alice, SEASON)).toEqual({ unsorted: 3 });
+      expect(await service.publish(alice, BOARD)).toEqual({ unsorted: 3 });
       expect(repo.board!.status).toBe("published");
       await expect(move(bob, "b", 1)).rejects.toThrow("Lobbies are published");
-      await expect(service.claimTeam(bob, SEASON, "b")).rejects.toBeInstanceOf(
+      await expect(service.claimTeam(bob, BOARD, "b")).rejects.toBeInstanceOf(
         LobbyBoardStateError,
       );
       await expect(
-        service.setLobbyCount(bob, SEASON, 2),
+        service.setLobbyCount(alice, BOARD, 2),
       ).rejects.toBeInstanceOf(LobbyBoardStateError);
 
-      await service.reopen(alice, SEASON);
+      await service.reopen(alice, BOARD);
       expect(repo.board!.status).toBe("draft");
       await expect(move(bob, "b", 1)).resolves.toMatchObject({ moved: true });
       expect(repo.log.map((entry) => entry.action)).toEqual([
+        "round",
         "move",
         "publish",
         "reopen",
@@ -647,30 +920,35 @@ describe("LobbyBoardService", () => {
       ]);
     });
 
+    it("doesn't count waitlisted teams as unsorted", async () => {
+      repo.teams.push(team("w", null, true, "waitlisted"));
+      expect(await service.publish(alice, BOARD)).toEqual({ unsorted: 4 });
+    });
+
     it("drops every claim on publish", async () => {
-      await service.claimTeam(bob, SEASON, "a");
-      await service.publish(alice, SEASON);
-      expect(repo.claims.size).toBe(0);
+      await service.claimTeam(bob, BOARD, "a");
+      await service.publish(alice, BOARD);
+      expect(repo.board.claims.size).toBe(0);
     });
 
     it("refuses to publish twice or reopen a draft", async () => {
-      await service.publish(alice, SEASON);
-      await expect(service.publish(alice, SEASON)).rejects.toBeInstanceOf(
+      await service.publish(alice, BOARD);
+      await expect(service.publish(alice, BOARD)).rejects.toBeInstanceOf(
         LobbyBoardStateError,
       );
-      await service.reopen(alice, SEASON);
-      await expect(service.reopen(alice, SEASON)).rejects.toThrow(
+      await service.reopen(alice, BOARD);
+      await expect(service.reopen(alice, BOARD)).rejects.toThrow(
         "aren't published",
       );
     });
 
     it("is Head of League only; other league admins only sort", async () => {
-      await expect(service.publish(bob, SEASON)).rejects.toBeInstanceOf(
+      await expect(service.publish(bob, BOARD)).rejects.toBeInstanceOf(
         UnauthorizedError,
       );
       expect(repo.board!.status).toBe("draft");
-      await service.publish(alice, SEASON);
-      await expect(service.reopen(bob, SEASON)).rejects.toBeInstanceOf(
+      await service.publish(alice, BOARD);
+      await expect(service.reopen(bob, BOARD)).rejects.toBeInstanceOf(
         UnauthorizedError,
       );
       expect(repo.board!.status).toBe("published");

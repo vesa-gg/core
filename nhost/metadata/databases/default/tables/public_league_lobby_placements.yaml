@@ -4,7 +4,7 @@ table:
 object_relationships:
   - name: board
     using:
-      foreign_key_constraint_on: season_id
+      foreign_key_constraint_on: board_id
   - name: league_team
     using:
       foreign_key_constraint_on: team_id
@@ -13,7 +13,7 @@ select_permissions:
     permission:
       columns:
         - team_id
-        - season_id
+        - board_id
         - lobby
         - rank
         - placed_by_name

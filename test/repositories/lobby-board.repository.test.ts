@@ -105,7 +105,9 @@ describe("LobbyBoardRepository", () => {
       eloKnown: 2,
     });
     expect(teams[0].players.map((p) => p.elo)).toEqual([1500, 1200, null]);
-    expect(teams[1].eligible).toBe(false);
+    expect(teams[0].waitlisted).toBe(false);
+    // Waitlisted teams belong on the board: they can play placements.
+    expect(teams[1]).toMatchObject({ eligible: true, waitlisted: true });
     expect(teams[2].eligible).toBe(false);
 
     customQuerySpy.mockResolvedValue({
@@ -198,11 +200,74 @@ describe("LobbyBoardRepository", () => {
     customQuerySpy.mockResolvedValue({
       delete_league_lobby_claims: { affected_rows: 0 },
     });
-    expect(await repo.releaseClaim("t1", "123")).toBe(false);
+    expect(await repo.releaseClaim("b1", "t1", "123")).toBe(false);
     customQuerySpy.mockResolvedValue({
       delete_league_lobby_claims: { affected_rows: 1 },
     });
-    expect(await repo.releaseClaim("t1", "123")).toBe(true);
+    expect(await repo.releaseClaim("b1", "t1", "123")).toBe(true);
+  });
+
+  it("makes a round with its placements and log in one insert", async () => {
+    customQuerySpy.mockResolvedValue({
+      insert_league_lobby_boards_one: { id: "b2" },
+    });
+    const id = await repo.createRound(
+      "s1",
+      { round: 2, kind: "placement", label: "Placement day 2", lobbyCount: 8 },
+      [{ teamId: "t1", lobby: 1, rank: 1024 }],
+      actor,
+      now,
+      { action: "round", details: { round: 2 } },
+    );
+    expect(id).toBe("b2");
+    const query = lastQuery();
+    expect(query).toContain(
+      "constraint: league_lobby_boards_season_id_round_key",
+    );
+    expect(query).toContain('placements: { data: [{team_id: "t1"');
+    expect(query).toContain('log: { data: [{action: "round"');
+
+    customQuerySpy.mockRejectedValue(
+      new Error(
+        'Graph ql error: cannot proceed to insert array relations since insert to table "league_lobby_boards" affects zero rows',
+      ),
+    );
+    expect(
+      await repo.createRound(
+        "s1",
+        {
+          round: 2,
+          kind: "placement",
+          label: "Placement day 2",
+          lobbyCount: 8,
+        },
+        [],
+        actor,
+        now,
+        { action: "round" },
+      ),
+    ).toBeNull();
+  });
+
+  it("moves an application between accepted and waitlisted only from the other one", async () => {
+    customQuerySpy.mockResolvedValueOnce({ application: { affected_rows: 0 } });
+    expect(
+      await repo.setWaitlisted("b1", "t1", true, "p1", actor, now, {
+        action: "waitlist",
+      }),
+    ).toBe(false);
+    expect(lastQuery()).toContain('review_status: { _eq: "accepted" }');
+    expect(lastQuery()).toContain('review_status: "waitlisted"');
+    expect(customQuerySpy).toHaveBeenCalledTimes(1);
+
+    customQuerySpy.mockResolvedValueOnce({ application: { affected_rows: 1 } });
+    customQuerySpy.mockResolvedValueOnce({ log: { id: "x" } });
+    expect(
+      await repo.setWaitlisted("b1", "t1", false, "p1", actor, now, {
+        action: "accept",
+      }),
+    ).toBe(true);
+    expect(lastQuery()).toContain('board_id: "b1"');
   });
 
   it("changes status only from the expected one", async () => {

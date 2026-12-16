@@ -13,14 +13,25 @@ import { ApplicationReviewStatus } from "./league-application";
 export type LobbyBoardStatus = "draft" | "published";
 
 export type LobbyBoardAction =
-  "move" | "undo" | "seed" | "lobbies" | "publish" | "reopen";
+  | "round"
+  | "move"
+  | "undo"
+  | "seed"
+  | "lobbies"
+  | "publish"
+  | "reopen"
+  | "waitlist"
+  | "accept";
+
+/** Placement days come first; the last round sets the final divisions. */
+export type LobbyRoundKind = "placement" | "divisions";
 
 /** Gap between neighbouring ranks when a lobby is written from scratch. */
 export const RANK_STEP = 1024;
 /** Below this gap a lobby is renumbered instead of halving again. */
 export const MIN_RANK_GAP = 1e-6;
-/** Teams per lobby when the board is first made or seeded. */
-export const DEFAULT_LOBBY_SIZE = 20;
+/** Teams in an Apex custom lobby. */
+export const LOBBY_SIZE = 20;
 export const MAX_LOBBIES = 50;
 /** How long a claim lasts without being renewed. */
 export const CLAIM_SECONDS = 30;
@@ -47,11 +58,17 @@ export interface LobbyBoardTeam {
   /** Reviewers' overall score for the application, admin-only. */
   affinityScore: number | null;
   /**
-   * Whether the team belongs on the board: not dropped, and accepted when
-   * the season takes applications. A placed team that stops being eligible
-   * stays where it is, flagged, until an admin moves it out.
+   * Whether the team belongs on the board: not dropped, and accepted or
+   * waitlisted when the season takes applications. A placed team that stops
+   * being eligible stays where it is, flagged, until an admin moves it out.
    */
   eligible: boolean;
+  /**
+   * The application is waitlisted. A waitlisted team can still be placed in
+   * a lobby (to evaluate it on a placement day); this is about the team, not
+   * where it sits.
+   */
+  waitlisted: boolean;
   /** The three players' ELO added up, scaled up from the known ones; null when none is known. */
   combinedElo: number | null;
   /** How many of the players have a known ELO. */
@@ -92,9 +109,24 @@ export interface LobbyBoardLogEntry {
   createdAt: string;
 }
 
+/** One round of a season's sorting. */
+export interface LobbyRound {
+  boardId: string;
+  round: number;
+  kind: LobbyRoundKind;
+  /** "Placement day 2", "Final divisions". */
+  label: string;
+  status: LobbyBoardStatus;
+  lobbyCount: number;
+}
+
 /** The parts of a board that change while admins sort. */
 export interface LobbyBoardState {
+  boardId: string;
   seasonId: string;
+  round: number;
+  kind: LobbyRoundKind;
+  label: string;
   lobbyCount: number;
   status: LobbyBoardStatus;
   publishedAt: string | null;
@@ -107,7 +139,9 @@ export interface LobbyBoardState {
 /** Everything the board page loads once; changes then stream in. */
 export interface LobbyBoardView extends LobbyBoardState {
   seasonName: string;
-  /** True when the season has an application form: only accepted teams are eligible. */
+  /** Every round of the season, in order. */
+  rounds: LobbyRound[];
+  /** True when the season has an application form: only accepted and waitlisted teams are eligible. */
   requiresAcceptance: boolean;
   teams: LobbyBoardTeam[];
   /** Newest first. */
@@ -216,7 +250,11 @@ export function placeInLobby(
   };
 }
 
-/** Strongest first: higher combined ELO, unknown ELO last, then by name. */
+/**
+ * Strongest first: higher combined ELO, unknown ELO last. Ties, and teams
+ * with no ELO, go in signup order, since ELO may not be filled in when
+ * sorting starts.
+ */
 export function compareTeamsBySkill(
   a: LobbyBoardTeam,
   b: LobbyBoardTeam,
@@ -226,32 +264,56 @@ export function compareTeamsBySkill(
     if (b.combinedElo === null) return -1;
     return b.combinedElo - a.combinedElo;
   }
-  return a.teamName.localeCompare(b.teamName);
+  return compareSignupOrder(a, b);
+}
+
+/** Signup order: first to sign up first. */
+export function compareSignupOrder(
+  a: { submittedAt: string; teamName: string },
+  b: { submittedAt: string; teamName: string },
+): number {
+  return (
+    a.submittedAt.localeCompare(b.submittedAt) ||
+    a.teamName.localeCompare(b.teamName)
+  );
 }
 
 /**
- * A starting draft: eligible teams by combined ELO, `lobbySize` to a lobby,
- * lobby 1 the strongest. Admins then adjust by hand.
+ * A starting draft for the lobbies Head of League chose: eligible teams
+ * that aren't waitlisted, strongest first, LOBBY_SIZE to a lobby, lobby 1
+ * the strongest. Teams beyond the lobbies stay unsorted, and waitlisted
+ * teams stay on the waitlist; admins then adjust by hand.
  */
 export function seedByElo(
   teams: LobbyBoardTeam[],
-  lobbySize: number,
+  lobbyCount: number,
 ): {
-  lobbyCount: number;
   placements: { teamId: string; lobby: number; rank: number }[];
+  /** Accepted teams that didn't fit in the lobbies. */
+  left: number;
 } {
   const ordered = teams
-    .filter((team) => team.eligible)
+    .filter((team) => team.eligible && !team.waitlisted)
     .sort(compareTeamsBySkill);
-  const placements = ordered.map((team, i) => ({
+  const seats = lobbyCount * LOBBY_SIZE;
+  const placements = ordered.slice(0, seats).map((team, i) => ({
     teamId: team.teamId,
-    lobby: Math.floor(i / lobbySize) + 1,
-    rank: ((i % lobbySize) + 1) * RANK_STEP,
+    lobby: Math.floor(i / LOBBY_SIZE) + 1,
+    rank: ((i % LOBBY_SIZE) + 1) * RANK_STEP,
   }));
-  return {
-    lobbyCount: Math.max(1, Math.ceil(ordered.length / lobbySize)),
-    placements,
-  };
+  return { placements, left: Math.max(0, ordered.length - seats) };
+}
+
+/**
+ * The lobby count to start a season with: as many full lobbies as the
+ * eligible teams fill, at least one. Only a starting point; Head of League
+ * sets the real count, usually lower, to keep a healthy waitlist.
+ */
+export function suggestedLobbyCount(eligibleTeams: number): number {
+  return Math.min(
+    MAX_LOBBIES,
+    Math.max(1, Math.floor(eligibleTeams / LOBBY_SIZE)),
+  );
 }
 
 /**
