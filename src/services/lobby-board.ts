@@ -101,7 +101,8 @@ const PUBLISHED = "Lobbies are published: reopen the board to change them";
  * - a team is claimed while someone drags it, and anyone else's move of a
  *   claimed team is refused until the claim is released or lapses;
  * - the board is a draft until it is published, which freezes it (a
- *   database trigger enforces that too); reopening makes it a draft again;
+ *   database trigger enforces that too); reopening makes it a draft again.
+ *   Publishing and reopening need `manage_seasons` (Head of League);
  * - every change is logged, and a move can be undone while the team is
  *   still where that move put it.
  *
@@ -474,9 +475,13 @@ export class LobbyBoardService {
     };
   }
 
-  /** Freezes the board. Returns how many eligible teams were left unsorted. */
+  /**
+   * Freezes the board. Head of League only (`manage_seasons`), since it's
+   * the final say on the lobbies. Returns how many eligible teams were left
+   * unsorted.
+   */
   async publish(actor: Actor, seasonId: string): Promise<{ unsorted: number }> {
-    await this.requireAdmin(actor);
+    await this.authService.requirePermission(actor, "manage_seasons");
     const board = await this.draftBoard(seasonId);
     const season = await this.repo.getSeason(seasonId);
     const teams = await this.repo.getTeams(
@@ -503,9 +508,9 @@ export class LobbyBoardService {
     return { unsorted };
   }
 
-  /** Makes a published board a draft again. */
+  /** Makes a published board a draft again. Head of League only, like publish. */
   async reopen(actor: Actor, seasonId: string): Promise<{ status: "draft" }> {
-    await this.requireAdmin(actor);
+    await this.authService.requirePermission(actor, "manage_seasons");
     const board = await this.repo.getBoard(seasonId);
     if (!board) {
       throw new LobbyBoardValidationError("This season has no lobby board yet");

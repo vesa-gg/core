@@ -23,11 +23,13 @@ import { DbMock } from "../mocks/db.mock";
 
 const SEASON = "season-1";
 const ADMIN_ROLE = "role-admin";
+/** Head of League: league_admin and manage_seasons. */
+const HEAD_ROLE = "role-head-of-league";
 
 const alice: Actor = {
   id: "alice-discord",
   displayName: "Alice",
-  roleIds: [ADMIN_ROLE],
+  roleIds: [ADMIN_ROLE, HEAD_ROLE],
 };
 const bob: Actor = {
   id: "bob-discord",
@@ -277,11 +279,12 @@ describe("LobbyBoardService", () => {
 
   const authService = {
     requirePermission: jest.fn(async (actor: Actor, permission: string) => {
+      const role = permission === "manage_seasons" ? HEAD_ROLE : ADMIN_ROLE;
       if (
-        permission !== "league_admin" ||
-        !actor.roleIds.includes(ADMIN_ROLE)
+        !["league_admin", "manage_seasons"].includes(permission) ||
+        !actor.roleIds.includes(role)
       ) {
-        throw new UnauthorizedError("league_admin");
+        throw new UnauthorizedError(permission as "league_admin");
       }
     }),
   } as unknown as AuthService;
@@ -633,7 +636,7 @@ describe("LobbyBoardService", () => {
         service.setLobbyCount(bob, SEASON, 2),
       ).rejects.toBeInstanceOf(LobbyBoardStateError);
 
-      await service.reopen(bob, SEASON);
+      await service.reopen(alice, SEASON);
       expect(repo.board!.status).toBe("draft");
       await expect(move(bob, "b", 1)).resolves.toMatchObject({ moved: true });
       expect(repo.log.map((entry) => entry.action)).toEqual([
@@ -652,13 +655,25 @@ describe("LobbyBoardService", () => {
 
     it("refuses to publish twice or reopen a draft", async () => {
       await service.publish(alice, SEASON);
-      await expect(service.publish(bob, SEASON)).rejects.toBeInstanceOf(
+      await expect(service.publish(alice, SEASON)).rejects.toBeInstanceOf(
         LobbyBoardStateError,
       );
       await service.reopen(alice, SEASON);
-      await expect(service.reopen(bob, SEASON)).rejects.toThrow(
+      await expect(service.reopen(alice, SEASON)).rejects.toThrow(
         "aren't published",
       );
+    });
+
+    it("is Head of League only; other league admins only sort", async () => {
+      await expect(service.publish(bob, SEASON)).rejects.toBeInstanceOf(
+        UnauthorizedError,
+      );
+      expect(repo.board!.status).toBe("draft");
+      await service.publish(alice, SEASON);
+      await expect(service.reopen(bob, SEASON)).rejects.toBeInstanceOf(
+        UnauthorizedError,
+      );
+      expect(repo.board!.status).toBe("published");
     });
   });
 });
