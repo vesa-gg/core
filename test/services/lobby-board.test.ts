@@ -333,10 +333,40 @@ describe("LobbyBoardService", () => {
     });
 
     it("grants the caller's browser a few hours of read access", async () => {
-      await service.getBoard(alice, SEASON, { viewerUserId: "nhost-user" });
+      const view = await service.getBoard(alice, SEASON, {
+        viewerUserId: "nhost-user",
+      });
+      expect(view.viewerExpiresAt).toBe("2026-12-16T09:00:00.000Z");
       expect(repo.viewers.get("nhost-user")).toEqual(
         new Date("2026-12-16T09:00:00Z"),
       );
+    });
+
+    it("asks for no grant without a viewer", async () => {
+      expect(
+        (await service.getBoard(alice, SEASON)).viewerExpiresAt,
+      ).toBeNull();
+      expect(repo.viewers.size).toBe(0);
+    });
+  });
+
+  describe("keepViewing", () => {
+    it("renews the grant from now", async () => {
+      await service.getBoard(alice, SEASON, { viewerUserId: "nhost-user" });
+      clock = new Date("2026-12-16T08:30:00Z");
+      expect(await service.keepViewing(alice, "nhost-user")).toEqual({
+        viewerExpiresAt: "2026-12-16T12:30:00.000Z",
+      });
+      expect(repo.viewers.get("nhost-user")).toEqual(
+        new Date("2026-12-16T12:30:00Z"),
+      );
+    });
+
+    it("is for league admins only, so losing the role stops renewals", async () => {
+      await expect(
+        service.keepViewing(player, "nhost-user"),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(repo.viewers.size).toBe(0);
     });
 
     it("refuses an unknown season", async () => {

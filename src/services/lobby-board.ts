@@ -82,8 +82,12 @@ export interface SeedOptions {
   lobbySize?: number;
 }
 
-/** How long a viewer grant lets a browser read the board through Hasura. */
-const VIEWER_HOURS = 4;
+/**
+ * How long a viewer grant lets a browser read the board through Hasura. An
+ * open board page renews it (keepViewing) well before it runs out, so it
+ * only lapses for someone who closed the page or lost league_admin.
+ */
+export const VIEWER_GRANT_HOURS = 4;
 const LOG_LIMIT = 50;
 const PUBLISHED = "Lobbies are published: reopen the board to change them";
 
@@ -149,11 +153,9 @@ export class LobbyBoardService {
         throw new Error(`Lobby board for season ${seasonId} was not created`);
       }
     }
+    let viewerExpiresAt: string | null = null;
     if (options.viewerUserId) {
-      await this.repo.grantViewer(
-        options.viewerUserId,
-        new Date(this.now().getTime() + VIEWER_HOURS * 3600_000),
-      );
+      viewerExpiresAt = await this.grantViewer(options.viewerUserId);
     }
     const log = await this.repo.getLog(seasonId, LOG_LIMIT);
     return {
@@ -163,7 +165,21 @@ export class LobbyBoardService {
       teams,
       log,
       serverTime: this.now().toISOString(),
+      viewerExpiresAt,
     };
+  }
+
+  /**
+   * Renews the caller's read access to boards for another
+   * VIEWER_GRANT_HOURS. The board page calls it while it stays open, so a
+   * long sorting session keeps its live updates.
+   */
+  async keepViewing(
+    actor: Actor,
+    viewerUserId: string,
+  ): Promise<{ viewerExpiresAt: string }> {
+    await this.requireAdmin(actor);
+    return { viewerExpiresAt: await this.grantViewer(viewerUserId) };
   }
 
   /**
@@ -515,6 +531,14 @@ export class LobbyBoardService {
   async getLog(actor: Actor, seasonId: string): Promise<LobbyBoardLogEntry[]> {
     await this.requireAdmin(actor);
     return this.repo.getLog(seasonId, LOG_LIMIT);
+  }
+
+  private async grantViewer(userId: string): Promise<string> {
+    const expiresAt = new Date(
+      this.now().getTime() + VIEWER_GRANT_HOURS * 3600_000,
+    );
+    await this.repo.grantViewer(userId, expiresAt);
+    return expiresAt.toISOString();
   }
 
   private async requireAdmin(actor: Actor): Promise<void> {

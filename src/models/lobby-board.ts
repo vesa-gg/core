@@ -114,6 +114,11 @@ export interface LobbyBoardView extends LobbyBoardState {
   log: LobbyBoardLogEntry[];
   /** The server's clock when this was read, so a browser can judge claim expiry. */
   serverTime: string;
+  /**
+   * Until when the caller's browser may read the board through Hasura, or
+   * null when no grant was asked for. Renew it with keepViewing.
+   */
+  viewerExpiresAt: string | null;
 }
 
 /**
