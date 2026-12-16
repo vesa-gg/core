@@ -1,0 +1,4 @@
+table:
+  name: league_lobby_board_viewers
+  schema: public
+# No permissions: only the Worker (admin secret) reads or writes it.

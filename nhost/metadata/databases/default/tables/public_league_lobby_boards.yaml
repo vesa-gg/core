@@ -1,0 +1,42 @@
+table:
+  name: league_lobby_boards
+  schema: public
+object_relationships:
+  - name: league_season
+    using:
+      foreign_key_constraint_on: season_id
+array_relationships:
+  - name: claims
+    using:
+      foreign_key_constraint_on:
+        column: season_id
+        table:
+          name: league_lobby_claims
+          schema: public
+  - name: log
+    using:
+      foreign_key_constraint_on:
+        column: season_id
+        table:
+          name: league_lobby_board_log
+          schema: public
+  - name: placements
+    using:
+      foreign_key_constraint_on:
+        column: season_id
+        table:
+          name: league_lobby_placements
+          schema: public
+# Read-only for signed-in users the Worker has granted (league_lobby_board_viewers);
+# every write goes through the Worker and core's LobbyBoardService.
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - season_id
+        - lobby_count
+        - status
+        - published_at
+        - published_by_name
+        - updated_at
+      filter: {"_exists":{"_table":{"name":"league_lobby_board_viewers","schema":"public"},"_where":{"_and":[{"user_id":{"_eq":"X-Hasura-User-Id"}},{"expires_at":{"_gt":"now()"}}]}}}
