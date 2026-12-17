@@ -1,6 +1,6 @@
 # Signup change requests
 
-_Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md)._
+_Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md)._
 
 ## Problem
 
@@ -59,12 +59,18 @@ League placements start when a season's priority signup window ends. A team can 
 - A player taken off a team (by a teammate's edit or an approved request) loses access to its signup right away.
 - If the sheet row can't be matched (see Sheet backup above), the Nhost change still lands. The failure goes to the Worker's alert sink, and an admin fixes the row by hand.
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
+- A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
 
 ## Rollout and testing
 
 
 - Core, the Nhost migration and the website (the team's edit page with its warning and request state, the admin request queue, and the review-queue flag) ship together. The bot needs no changes.
 - Testing: unit tests in core, plus one full run on local Nhost with a season whose deadlines are moved around the current time. The run covers edit, request, replace, withdraw, approve, deny, a stale request, and the review flag.
+
+## Future work
+
+- **Proposed: block an identical roster from signing up again after a rejection.** A rejected team should edit its signup, not sign up again. Today the signup check (`activeLeagueTeams` in `src/db/db.ts`) ignores rejected teams, so the same three players can sign up again, even under the same name. That leaves two sheet rows that match on name and Discord IDs, so sheet backups for the new team fail with an alert. Proposal: refuse a signup whose three players match a rejected team's roster this season. Players from a rejected team can still join different teams, as #15 intended. This is a separate bugfix branch.
+- **Proposed: read team ELO live.** ELO is copied onto the signup when it's saved, so it goes out of date. It would be better to query each player's current ELO when it's shown, rather than store it with the signup.
 
 ## Open questions
 
