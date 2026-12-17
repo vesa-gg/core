@@ -9,7 +9,7 @@ League placements start when a season's priority signup window ends. A team can 
 ## Users
 
 - **Team players:** any of the team's three players. They edit their own signup and send change requests.
-- **League admins (`manage_signups`):** they approve or deny change requests.
+- **League admins (`manage_signups_league`):** they approve or deny change requests.
 - **Application reviewers (`league_application_reviewer`):** they see changed applications come back for review, with what changed.
 
 ## Requirements
@@ -25,7 +25,7 @@ League placements start when a season's priority signup window ends. A team can 
 - The team sees its open request, who sent it, when, and the outcome of its past requests, including any deny note.
 
 **Deciding requests**
-- Admins with `manage_signups` list a season's requests. Each one shows the signup before (as it was when the request was made), the requested signup, and the signup as it is now.
+- Admins with `manage_signups_league` list a season's requests. Each one shows the signup before (as it was when the request was made), the requested signup, and the signup as it is now.
 - An admin approves or denies a request with an optional note. Both stay possible after the season starts.
 - **Sheet backup:** every saved change (a direct edit, or an approved request) rewrites the team's row in its season's signup sheet from column B. Column A, the submission time, is kept. This works even after signups close. The row is found by the team's name before the change. If several rows have that name, the three Discord IDs pick between them. This matching is brittle, since a team renamed in the sheet won't match, but it's kept as built. Pending requests don't touch the sheet.
 - Approval is refused if the signup changed after the request was made (ADR 0003). Approving re-checks the roster rules, including that no player is on another team. If applying fails, the request goes back to pending and the admin sees why.

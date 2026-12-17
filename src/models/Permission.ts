@@ -19,6 +19,8 @@ export const PERMISSIONS = [
   "manage_permissions",
   // Create and edit league seasons.
   "manage_seasons",
+  // Approve or deny teams' league signup change requests.
+  "manage_signups_league",
   // Not checked by any code yet.
   "lobby_host",
   "moderator",

@@ -9,7 +9,7 @@ Placements start once a season's priority signup window ends. After that point, 
 ## Decision
 
 - **Before the deadline (inclusive):** a team's players save changes directly.
-- **From the deadline until the season starts:** a change runs the same checks, then is stored in `league_signup_edit_requests` for a `manage_signups` admin to approve or deny.
+- **From the deadline until the season starts:** a change runs the same checks, then is stored in `league_signup_edit_requests` for a League admin (`manage_signups_league`) to approve or deny.
 - **After the season starts:** teams can edit or withdraw an existing request, but not start a new one. Admins can still decide requests.
 - **One open request per team:** this is enforced by a partial unique index. Editing a request replaces it, and the old version is kept as `replaced`.
 

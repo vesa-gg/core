@@ -366,7 +366,7 @@ export class LeagueService {
   /**
    * A season's signup edit requests, newest first (only pending ones by
    * default), each with the team's signup as it is now to compare against.
-   * For manage_signups.
+   * For manage_signups_league.
    */
   async listSignupEditRequests(
     actor: PermissionSubject,
@@ -395,7 +395,7 @@ export class LeagueService {
   }
 
   /**
-   * Applies a team's requested change. For manage_signups. The request must
+   * Applies a team's requested change. For manage_signups_league. The request must
    * still be pending, and the team's signup unchanged since it was made: a
    * request is never applied over a change it wasn't made against (deny it
    * and the team can ask again). The roster rules are checked again as it
@@ -474,7 +474,7 @@ export class LeagueService {
     }
   }
 
-  /** Turns down a team's requested change. For manage_signups. */
+  /** Turns down a team's requested change. For manage_signups_league. */
   async denySignupEditRequest(
     actor: Actor,
     requestId: string,
@@ -546,7 +546,7 @@ export class LeagueService {
         "Deciding signup edit requests needs permission checks: construct LeagueService with authService.",
       );
     }
-    if (!(await this.options.authService.can(actor, "manage_signups"))) {
+    if (!(await this.options.authService.can(actor, "manage_signups_league"))) {
       throw new LeagueApplicationAccessError(
         "Only League admins can decide signup edit requests",
       );

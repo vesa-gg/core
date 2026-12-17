@@ -4,7 +4,7 @@
 -- Changes a team asks for after the season's priority window. Until
 -- signup_prio_end_date a team's players edit their signup themselves; after
 -- it placements start, so an edit is stored here instead and a League admin
--- (manage_signups) approves or denies it. Approving applies `proposed` to the
+-- (manage_signups_league) approves or denies it. Approving applies `proposed` to the
 -- team, its players and its application.
 CREATE TABLE public.league_signup_edit_requests (
     id uuid DEFAULT gen_random_uuid() PRIMARY KEY,

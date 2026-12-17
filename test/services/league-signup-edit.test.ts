@@ -458,7 +458,7 @@ describe("LeagueService signup edits", () => {
       await expect(
         service.approveSignupEditRequest(admin, "req-1", "ok"),
       ).resolves.toEqual({ updatedAt: "new-stamp" });
-      expect(auth.can).toHaveBeenCalledWith(admin, "manage_signups");
+      expect(auth.can).toHaveBeenCalledWith(admin, "manage_signups_league");
       expect(requests.setSignupEditRequestStatus).toHaveBeenCalledWith(
         "req-1",
         "pending",
@@ -492,7 +492,7 @@ describe("LeagueService signup edits", () => {
       ).resolves.toEqual({ updatedAt: "new-stamp" });
     });
 
-    it("refuses anyone without manage_signups", async () => {
+    it("refuses anyone without manage_signups_league", async () => {
       auth.can.mockResolvedValue(false);
       await expect(
         service.approveSignupEditRequest(admin, "req-1"),
