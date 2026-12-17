@@ -1273,6 +1273,12 @@ export abstract class DB {
     options: {
       resetReview?: boolean;
       history?: LeagueTeamSignupHistoryInsert;
+      /** Marks this pending edit request approved, in the same transaction. */
+      approveRequest?: {
+        id: string;
+        decidedByPlayerId: string | null;
+        note: string | null;
+      };
     } = {},
   ): Promise<string | null> {
     await this.refusePlayersOnOtherTeams(
@@ -1300,13 +1306,43 @@ export abstract class DB {
         }`,
       )
       .join("");
+    const { approveRequest } = options;
+    // An approval goes first, under the same conditions as the claim, and the
+    // claim then needs it to have taken: the request is approved exactly when
+    // the change is applied, with no window where it shows approved but
+    // isn't, and nothing to roll back.
+    const approve = approveRequest
+      ? `
+        approve: update_league_signup_edit_requests(
+          where: {
+            id: { _eq: ${gqlLiteral(approveRequest.id)} }
+            team_id: { _eq: ${gqlLiteral(teamId)} }
+            status: { _eq: "pending" }
+            league_team: {
+              status: { _neq: "dropped" }
+              application: { updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} } }
+            }
+          }
+          _set: ${gqlLiteral({
+            status: "approved",
+            decided_by_player_id: approveRequest.decidedByPlayerId,
+            decided_at: stamp,
+            decision_note: approveRequest.note,
+          })}
+        ) {
+          affected_rows
+        }`
+      : "";
+    const approved = approveRequest
+      ? `league_signup_edit_requests: { id: { _eq: ${gqlLiteral(approveRequest.id)} }, status: { _eq: "approved" }, decided_at: { _eq: ${gqlLiteral(stamp)} } }`
+      : "";
     const result = (await this.customQuery(`
-      mutation UpdateLeagueSignup {
+      mutation UpdateLeagueSignup {${approve}
         claim: update_league_team_applications(
           where: {
             team_id: { _eq: ${gqlLiteral(teamId)} }
             updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }
-            league_team: { status: { _neq: "dropped" } }
+            league_team: { status: { _neq: "dropped" } ${approved} }
           }
           _set: ${gqlLiteral({
             updated_at: stamp,

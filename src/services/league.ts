@@ -429,59 +429,46 @@ export class LeagueService {
     if (!sameInstant(team.application.updatedAt, request.baseUpdatedAt)) {
       throw new LeagueApplicationStateError(STALE_REQUEST);
     }
-    // Claim the request first, so a withdraw or another admin's decision
-    // can't land while it's applied; put it back if applying fails.
-    if (
-      !(await requests.setSignupEditRequestStatus(
-        requestId,
-        "pending",
-        "approved",
-        { decidedBy: actor, note },
-      ))
-    ) {
-      throw new LeagueApplicationStateError(ALREADY_DECIDED);
-    }
-    try {
-      const players = (await this.overstatService.resolvePlayerOverstatLinks(
-        request.proposed.players,
-      )) as [SheetsPlayer, SheetsPlayer, SheetsPlayer];
-      const proposed = { ...request.proposed, players };
-      const before = storedSnapshot(team);
-      const after = signupSnapshot(proposed);
-      const changedFields = changedSignupFields(before, after);
-      const { updatedAt } = await this.repository.updateSignup({
-        previous: team,
-        ...this.editData(proposed),
-        loadedUpdatedAt: request.baseUpdatedAt,
-        // An admin has looked at the change: the review status stays.
-        history: {
-          source: "approved_request",
-          changedBy: {
-            id: request.requestedBy.discordId,
-            displayName: request.requestedBy.name ?? "",
-          },
-          requestId: request.id,
-          approvedBy: actor,
-          before,
-          after,
-          changedFields,
-          reviewStatusBefore: team.application.reviewStatus,
-          reviewStatusAfter: team.application.reviewStatus,
+    const players = (await this.overstatService.resolvePlayerOverstatLinks(
+      request.proposed.players,
+    )) as [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+    const proposed = { ...request.proposed, players };
+    const before = storedSnapshot(team);
+    const after = signupSnapshot(proposed);
+    const changedFields = changedSignupFields(before, after);
+    // The request is marked approved in the same transaction as the change,
+    // and only if it's still pending and the signup unchanged: both or
+    // neither happen.
+    const { updatedAt } = await this.repository.updateSignup({
+      previous: team,
+      ...this.editData(proposed),
+      loadedUpdatedAt: request.baseUpdatedAt,
+      approveRequest: { requestId, note },
+      // An admin has looked at the change: the review status stays.
+      history: {
+        source: "approved_request",
+        changedBy: {
+          id: request.requestedBy.discordId,
+          displayName: request.requestedBy.name ?? "",
         },
-      });
-      if (!updatedAt) {
-        throw new LeagueApplicationStateError(STALE_REQUEST);
-      }
-      return { requestId, updatedAt, changedFields };
-    } catch (error) {
-      await requests.setSignupEditRequestStatus(
-        requestId,
-        "approved",
-        "pending",
-        { decidedBy: null, note: null },
+        requestId: request.id,
+        approvedBy: actor,
+        before,
+        after,
+        changedFields,
+        reviewStatusBefore: team.application.reviewStatus,
+        reviewStatusAfter: team.application.reviewStatus,
+      },
+    });
+    if (!updatedAt) {
+      // Someone decided or withdrew it, or the team saved, since the reads
+      // above.
+      const now = await requests.getSignupEditRequest(requestId);
+      throw new LeagueApplicationStateError(
+        now?.status === "pending" ? STALE_REQUEST : ALREADY_DECIDED,
       );
-      throw error;
     }
+    return { requestId, updatedAt, changedFields };
   }
 
   /** Turns down a team's requested change. For manage_signups_league. */

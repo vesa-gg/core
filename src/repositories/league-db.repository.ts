@@ -258,6 +258,7 @@ export class LeagueDbRepository
         "Failed to resolve all three players — each player must have a unique Discord ID.",
       );
     }
+    const history = await signupHistoryInsert(this.db, data.history);
     const updatedAt = await this.db.updateLeagueSignup(
       data.previous.teamId,
       data.previous.seasonId,
@@ -272,7 +273,12 @@ export class LeagueDbRepository
       data.answers,
       {
         resetReview: data.resetReview,
-        history: await signupHistoryInsert(this.db, data.history),
+        history,
+        approveRequest: data.approveRequest && {
+          id: data.approveRequest.requestId,
+          decidedByPlayerId: history.approvedByPlayerId,
+          note: data.approveRequest.note,
+        },
       },
     );
     return { updatedAt };

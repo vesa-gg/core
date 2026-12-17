@@ -2,7 +2,10 @@ import {
   findSignupRow,
   LeagueSheetRepository,
 } from "../../src/repositories/league-sheet.repository";
-import { MirrorLeagueRepository } from "../../src/repositories/mirror-league.repository";
+import {
+  MirrorLeagueRepository,
+  SignupSheetMirror,
+} from "../../src/repositories/mirror-league.repository";
 import {
   SignupEditData,
   StoredTeamSignup,
@@ -167,6 +170,73 @@ describe("LeagueSheetRepository.updateSignup", () => {
   });
 });
 
+describe("LeagueSheetRepository.syncSignupRow", () => {
+  it("rewrites the team's row to match the team as stored", async () => {
+    const db = new DbMock();
+    jest.spyOn(db, "getLeagueSeasons").mockResolvedValue([
+      {
+        id: "season-uuid",
+        signupSheet: {
+          id: "s",
+          spreadsheetId: "sheet",
+          tabName: "Signups",
+          rangeStart: "A1",
+        },
+      },
+    ] as Awaited<ReturnType<DB["getLeagueSeasons"]>>);
+    const sheets: jest.Mocked<SheetsClient> = {
+      appendRow: jest.fn(),
+      getValues: jest
+        .fn()
+        .mockResolvedValue([["Time", "Team"], row("Night Owls", ids(1, 2, 3))]),
+      updateRow: jest.fn(),
+      getSheetTitles: jest.fn(),
+      canEdit: jest.fn(),
+    };
+    const answers = { ...validAnswers(), gameStartTime: "Late nights" };
+
+    await new LeagueSheetRepository(db, sheets).syncSignupRow({
+      ...previous,
+      application: { ...previous.application!, answers },
+    });
+
+    const [, range, cells] = sheets.updateRow.mock.calls[0];
+    expect(range).toBe("Signups!B2");
+    expect(cells[0]).toBe("Night Owls");
+    expect(cells[1]).toBe("Sundays");
+    expect(cells).toContain(player(3).discordId);
+    expect(cells).toContain("'Late nights");
+  });
+});
+
+describe("SignupSheetMirror", () => {
+  it("copies the team as Nhost stores it to the sheet", async () => {
+    const primary = new LeagueDataRepositoryMock();
+    jest.spyOn(primary, "getTeamSignup").mockResolvedValue(previous);
+    const sheet = { syncSignupRow: jest.fn().mockResolvedValue(undefined) };
+    const alerts = { warn: jest.fn(), error: jest.fn() };
+    await new SignupSheetMirror(primary, sheet, alerts).syncTeam("team-uuid");
+    expect(primary.getTeamSignup).toHaveBeenCalledWith("team-uuid");
+    expect(sheet.syncSignupRow).toHaveBeenCalledWith(previous);
+    expect(alerts.error).not.toHaveBeenCalled();
+  });
+
+  it("reports a sheet failure instead of throwing", async () => {
+    const primary = new LeagueDataRepositoryMock();
+    jest.spyOn(primary, "getTeamSignup").mockResolvedValue(previous);
+    const sheet = {
+      syncSignupRow: jest.fn().mockRejectedValue(new Error("Sheets down")),
+    };
+    const alerts = { warn: jest.fn(), error: jest.fn() };
+    await expect(
+      new SignupSheetMirror(primary, sheet, alerts).syncTeam("team-uuid"),
+    ).resolves.toBeUndefined();
+    expect(alerts.error).toHaveBeenCalledWith(
+      expect.stringContaining("Sheets down"),
+    );
+  });
+});
+
 describe("MirrorLeagueRepository.updateSignup", () => {
   it("mirrors an edit Nhost made", async () => {
     const primary = new LeagueDataRepositoryMock();
@@ -217,7 +287,7 @@ describe("DB.updateLeagueSignup", () => {
   const update = (
     db: DbMock,
     answers?: Record<string, string>,
-    options?: { resetReview?: boolean },
+    options?: Parameters<DB["updateLeagueSignup"]>[6],
   ) =>
     DB.prototype.updateLeagueSignup.apply(db, [
       "team-uuid",
@@ -265,6 +335,36 @@ describe("DB.updateLeagueSignup", () => {
     // The stored value comes back, as Hasura writes it, not the stamp sent.
     expect(mutation).toMatch(/returning\s*{\s*updated_at\s*}/);
     expect(updatedAt).toBe(STORED);
+  });
+
+  it("approves a request first, and applies the change only if that took", async () => {
+    const db = new DbMock();
+    const spy = jest
+      .spyOn(db, "customQuery")
+      .mockResolvedValueOnce({ league_team_players: [] })
+      .mockResolvedValueOnce({
+        claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
+      });
+    await update(db, undefined, {
+      approveRequest: { id: "req-1", decidedByPlayerId: "admin", note: "ok" },
+    });
+    const mutation = spy.mock.calls[1][0] as string;
+    const stamp = claimStamp(mutation);
+    const approve = mutation.indexOf(
+      "approve: update_league_signup_edit_requests",
+    );
+    expect(approve).toBeGreaterThan(-1);
+    expect(approve).toBeLessThan(mutation.indexOf("claim:"));
+    const approval = mutation.slice(approve, mutation.indexOf("claim:"));
+    expect(approval).toContain('status: { _eq: "pending" }');
+    expect(approval).toContain('updated_at: { _eq: "loaded" }');
+    expect(approval).toContain('status: { _neq: "dropped" }');
+    expect(approval).toContain(`decided_at: "${stamp}"`);
+    expect(approval).toContain('decided_by_player_id: "admin"');
+    expect(approval).toContain('decision_note: "ok"');
+    expect(mutation.slice(mutation.indexOf("claim:"))).toContain(
+      `league_signup_edit_requests: { id: { _eq: "req-1" }, status: { _eq: "approved" }, decided_at: { _eq: "${stamp}" } }`,
+    );
   });
 
   it("sets the review back to pending when asked", async () => {

@@ -282,6 +282,35 @@ describe("LeagueApplicationService", () => {
       });
     });
 
+    it("copies a saved edit to the signup sheet", async () => {
+      const sheetSync = { syncTeam: jest.fn().mockResolvedValue(undefined) };
+      const synced = new LeagueApplicationService(db, auth, repo, sheetSync);
+      jest
+        .spyOn(repo, "updateAnswers")
+        .mockResolvedValueOnce("2026-12-09T00:00:00Z")
+        .mockResolvedValueOnce(null);
+      await synced.editTeamApplication(
+        player,
+        "team-uuid",
+        { ...validAnswers(), howFoundVesa: "A friend" },
+        loadedAt,
+        now,
+      );
+      expect(sheetSync.syncTeam).toHaveBeenCalledWith("team-uuid");
+      // Not when the save didn't happen.
+      sheetSync.syncTeam.mockClear();
+      await expect(
+        synced.editTeamApplication(
+          player,
+          "team-uuid",
+          { ...validAnswers(), howFoundVesa: "A friend" },
+          loadedAt,
+          now,
+        ),
+      ).rejects.toThrow();
+      expect(sheetSync.syncTeam).not.toHaveBeenCalled();
+    });
+
     it("checks a rejected team's players before putting it back in the season", async () => {
       jest
         .spyOn(repo, "getApplication")
@@ -309,7 +338,9 @@ describe("LeagueApplicationService", () => {
 
     it("doesn't check the roster again for a team that was never rejected", async () => {
       const refuseSpy = jest.spyOn(repo, "refusePlayersOnOtherTeams");
-      jest.spyOn(repo, "updateAnswers").mockResolvedValue("2026-12-09T00:00:00Z");
+      jest
+        .spyOn(repo, "updateAnswers")
+        .mockResolvedValue("2026-12-09T00:00:00Z");
       await service.editTeamApplication(
         player,
         "team-uuid",
@@ -379,15 +410,13 @@ describe("LeagueApplicationService", () => {
 
     it("flags applications changed since their last review, against the reviewed version", async () => {
       canSpy.mockResolvedValue(true);
-      jest
-        .spyOn(repo, "listSeasonApplications")
-        .mockResolvedValue([
-          stored({
-            reviewedAt: "2026-12-05T00:00:00Z",
-            reviewStatus: "pending",
-          }),
-          stored({ teamId: "never-reviewed" }),
-        ]);
+      jest.spyOn(repo, "listSeasonApplications").mockResolvedValue([
+        stored({
+          reviewedAt: "2026-12-05T00:00:00Z",
+          reviewStatus: "pending",
+        }),
+        stored({ teamId: "never-reviewed" }),
+      ]);
       const historySpy = jest
         .spyOn(db, "getLeagueTeamSignupHistory")
         .mockResolvedValue([
@@ -443,12 +472,10 @@ describe("LeagueApplicationService", () => {
 
     it("records the reviewer and score", async () => {
       canSpy.mockResolvedValue(true);
-      const setReviewSpy = jest
-        .spyOn(repo, "setReview")
-        .mockResolvedValue({
-          reviewedAt: "2026-12-10T00:00:00Z",
-          updatedAt: "2026-12-10T00:00:00.5+00:00",
-        });
+      const setReviewSpy = jest.spyOn(repo, "setReview").mockResolvedValue({
+        reviewedAt: "2026-12-10T00:00:00Z",
+        updatedAt: "2026-12-10T00:00:00.5+00:00",
+      });
       const review = {
         reviewStatus: "accepted" as const,
         vesaAffinityScore: 9,

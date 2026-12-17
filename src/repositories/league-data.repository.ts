@@ -123,6 +123,12 @@ export interface SignupEditData {
   resetReview?: boolean;
   /** The league_team_signup_history row, written with the change. */
   history: SignupHistoryWrite;
+  /**
+   * The pending edit request this change applies: it's marked approved (by
+   * `history.approvedBy`) in the same transaction, and the change is made
+   * only if that took. Not mirrored to the sheet, which has no requests.
+   */
+  approveRequest?: { requestId: string; note: string | null };
 }
 
 /** A change history row as the service describes it, before it's stored. */

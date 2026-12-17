@@ -476,7 +476,7 @@ describe("LeagueService signup edits", () => {
       requests.getSignupEditRequest.mockResolvedValue(request());
     });
 
-    it("approving claims the request, then applies it without touching the review", async () => {
+    it("approving applies the change and approves the request together, without touching the review", async () => {
       await expect(
         service.approveSignupEditRequest(admin, "req-1", "ok"),
       ).resolves.toEqual({
@@ -485,14 +485,10 @@ describe("LeagueService signup edits", () => {
         changedFields: ["teamNoDays", "player3"],
       });
       expect(auth.can).toHaveBeenCalledWith(admin, "manage_signups_league");
-      expect(requests.setSignupEditRequestStatus).toHaveBeenCalledWith(
-        "req-1",
-        "pending",
-        "approved",
-        { decidedBy: admin, note: "ok" },
-      );
+      expect(requests.setSignupEditRequestStatus).not.toHaveBeenCalled();
       expect(repository.updateSignup).toHaveBeenCalledWith(
         expect.objectContaining({
+          approveRequest: { requestId: "req-1", note: "ok" },
           previous: stored(),
           teamNoDays: "Fridays",
           player3: player(4),
@@ -543,19 +539,28 @@ describe("LeagueService signup edits", () => {
       expect(repository.updateSignup).not.toHaveBeenCalled();
     });
 
-    it("puts the request back to pending when applying it fails", async () => {
+    it("leaves the request pending when applying it fails, with the error", async () => {
       repository.updateSignup.mockRejectedValueOnce(
         new Error("Ace is already on Hawks this season."),
       );
       await expect(
         service.approveSignupEditRequest(admin, "req-1"),
       ).rejects.toThrow("Ace is already on Hawks");
-      expect(requests.setSignupEditRequestStatus).toHaveBeenLastCalledWith(
-        "req-1",
-        "approved",
-        "pending",
-        { decidedBy: null, note: null },
-      );
+      expect(requests.setSignupEditRequestStatus).not.toHaveBeenCalled();
+    });
+
+    it("says why when the request or signup changed between the check and the save", async () => {
+      repository.updateSignup.mockResolvedValue({ updatedAt: null });
+      requests.getSignupEditRequest
+        .mockResolvedValueOnce(request())
+        .mockResolvedValueOnce(request({ status: "withdrawn" }));
+      await expect(
+        service.approveSignupEditRequest(admin, "req-1"),
+      ).rejects.toThrow(/already been decided/);
+      requests.getSignupEditRequest.mockResolvedValue(request());
+      await expect(
+        service.approveSignupEditRequest(admin, "req-1"),
+      ).rejects.toThrow(LeagueApplicationStateError);
     });
 
     it("refuses a request that was already decided", async () => {

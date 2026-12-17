@@ -1,3 +1,4 @@
+import { SignupSheetSync } from "../repositories/mirror-league.repository";
 import { sameInstant } from "../utility/timestamps";
 import { DB } from "../db/db";
 import {
@@ -100,6 +101,8 @@ export class LeagueApplicationService {
     private db: DB,
     private authService: AuthService,
     repository?: LeagueApplicationRepository,
+    /** Copies answer edits to the signup sheet, which keeps a copy of them. */
+    private sheetSync?: SignupSheetSync,
   ) {
     this.repository = repository ?? new LeagueApplicationRepository(db);
   }
@@ -261,6 +264,9 @@ export class LeagueApplicationService {
       // a review.
       throw new LeagueApplicationStateError(STALE_EDIT);
     }
+    // The sheet keeps a copy of the answers; a failure there is reported,
+    // not thrown: Nhost has the edit.
+    await this.sheetSync?.syncTeam(teamId);
     return {
       ...toTeamView(application),
       answers,

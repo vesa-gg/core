@@ -169,10 +169,54 @@ export class LeagueSheetRepository implements LeagueDataRepository {
    * MirrorLeagueRepository alerts admins to fix the row by hand.
    */
   async updateSignup(data: SignupEditData): Promise<SignupEditResult> {
+    const { previous } = data;
+    await this.rewriteSignupRow(previous, {
+      teamName: data.teamName,
+      teamNoDays: data.teamNoDays,
+      teamCompKnowledge: data.teamCompKnowledge,
+      players: [data.player1, data.player2, data.player3],
+      additionalComments: data.additionalComments,
+      application: previous.application
+        ? { form: previous.application.form, answers: data.answers }
+        : undefined,
+    });
+    // Nhost decides whether the edit happened; this only mirrors it.
+    return { updatedAt: null };
+  }
+
+  /**
+   * Rewrites the team's row to match the team as Nhost stores it now, for a
+   * change made without going through updateSignup (an answers-only edit).
+   * The team's name and players must be the ones the row has.
+   */
+  async syncSignupRow(team: StoredTeamSignup): Promise<void> {
+    await this.rewriteSignupRow(team, {
+      ...team,
+      application: team.application ?? undefined,
+    });
+  }
+
+  /** Finds the team's row by `find` and rewrites it from column B. */
+  private async rewriteSignupRow(
+    find: StoredTeamSignup,
+    row: {
+      teamName: string;
+      teamNoDays: string;
+      teamCompKnowledge: string;
+      players: SheetsPlayer[];
+      additionalComments: string;
+      application:
+        | {
+            form: { questions: ApplicationQuestionInput[] };
+            answers: LeagueApplicationAnswers;
+          }
+        | undefined;
+    },
+  ): Promise<void> {
     // The team's own season, not the one with signups open: an admin can
     // approve an edit after signups close.
     const season = (await this.db.getLeagueSeasons()).find(
-      (s) => s.id === data.previous.seasonId,
+      (s) => s.id === find.seasonId,
     );
     if (!season) {
       throw new Error("The team's league season wasn't found.");
@@ -182,25 +226,20 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       spreadsheetId,
       `${tabName}!A1:${SIGNUP_LAST_TEAM_COLUMN}`,
     );
-    const rowNumber = findSignupRow(rows, data.previous);
-    const { previous } = data;
+    const rowNumber = findSignupRow(rows, find);
     const cells = this.signupCells(
-      data.teamName,
-      data.teamNoDays,
-      data.teamCompKnowledge,
-      [data.player1, data.player2, data.player3],
-      data.additionalComments,
-      previous.application
-        ? { form: previous.application.form, answers: data.answers }
-        : undefined,
+      row.teamName,
+      row.teamNoDays,
+      row.teamCompKnowledge,
+      row.players,
+      row.additionalComments,
+      row.application,
     );
     await this.sheets.updateRow(
       spreadsheetId,
       `${tabName}!B${rowNumber}`,
       cells,
     );
-    // Nhost decides whether the edit happened; this only mirrors it.
-    return { updatedAt: null };
   }
 
   async writeSubRequest(data: SubRequestData): Promise<WriteResult> {
