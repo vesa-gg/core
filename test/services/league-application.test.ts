@@ -10,6 +10,7 @@ import {
 } from "../../src/repositories/league-application.repository";
 import { LeagueApplicationValidationError } from "../../src/models/league-application";
 import { Player } from "../../src/models/Player";
+import { SignupHistoryEntry } from "../../src/models/league-signup-history";
 import { DbMock } from "../mocks/db.mock";
 import {
   applicationForm,
@@ -172,6 +173,12 @@ describe("LeagueApplicationService", () => {
       const listSpy = jest
         .spyOn(repo, "listPlayerApplications")
         .mockResolvedValue([stored(), stored({ teamId: "older-team" })]);
+      const historySpy = jest
+        .spyOn(repo, "listSignupHistory")
+        .mockResolvedValue([
+          { teamId: "team-uuid", changedAt: "2026-12-05T00:00:00+00:00" },
+          { teamId: "team-uuid", changedAt: "2026-12-07T00:00:00+00:00" },
+        ] as SignupHistoryEntry[]);
 
       const result = await service.listOwnApplications(player);
 
@@ -182,6 +189,12 @@ describe("LeagueApplicationService", () => {
       ]);
       expect(result[0].form.id).toBe("form-uuid");
       expect(result[0].application).not.toHaveProperty("reviewNotes");
+      // The team's latest change, not updated_at (a review moves that too).
+      expect(historySpy).toHaveBeenCalledWith(["team-uuid", "older-team"]);
+      expect(result.map((r) => r.lastEditedAt)).toEqual([
+        "2026-12-07T00:00:00+00:00",
+        null,
+      ]);
     });
 
     it("hides it from anyone not on the team", async () => {

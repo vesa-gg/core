@@ -62,6 +62,12 @@ export interface SignupApplicationInput {
 export interface OwnLeagueApplication {
   application: LeagueApplicationView;
   form: LeagueApplicationForm;
+  /**
+   * When the team last changed its signup (its own edit or an approved
+   * request), from the signup history; null if it never has. Not
+   * application.updatedAt, which a review moves on too.
+   */
+  lastEditedAt: string | null;
 }
 
 /** What the website's signup page needs: whether signups are open, and the form. */
@@ -182,9 +188,20 @@ export class LeagueApplicationService {
     for (const formId of new Set(applications.map((a) => a.formId))) {
       forms.set(formId, await this.requireForm(formId));
     }
+    const lastEdited = new Map<string, string>();
+    if (applications.length > 0) {
+      // Oldest first, so the last one seen per team is its latest.
+      const history = await this.repository.listSignupHistory(
+        applications.map((a) => a.teamId),
+      );
+      for (const entry of history) {
+        lastEdited.set(entry.teamId, entry.changedAt);
+      }
+    }
     return applications.map((application) => ({
       application: toTeamView(application),
       form: forms.get(application.formId)!,
+      lastEditedAt: lastEdited.get(application.teamId) ?? null,
     }));
   }
 
