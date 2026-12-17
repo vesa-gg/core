@@ -20,6 +20,13 @@ array_relationships:
         table:
           name: league_roster_changes
           schema: public
+  - name: league_signup_edit_requests
+    using:
+      foreign_key_constraint_on:
+        column: team_id
+        table:
+          name: league_signup_edit_requests
+          schema: public
   - name: league_sub_requests
     using:
       foreign_key_constraint_on:
@@ -40,4 +47,11 @@ array_relationships:
         column: team_id
         table:
           name: league_team_players
+          schema: public
+  - name: league_team_signup_history
+    using:
+      foreign_key_constraint_on:
+        column: team_id
+        table:
+          name: league_team_signup_history
           schema: public

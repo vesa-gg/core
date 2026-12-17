@@ -79,8 +79,13 @@ export interface LeagueApplicationView {
   submittedAt: string;
   updatedAt: string;
   reviewStatus: ApplicationReviewStatus;
-  /** Edits are allowed until then, while the review status is pending. */
   signupEndDate: string;
+  /**
+   * The team edits its application itself until then; afterwards placements
+   * start, so changes are requests a League admin approves (see
+   * LeagueService.editSignup).
+   */
+  signupPrioEndDate: string;
 }
 
 /** What reviewers see: the team's view plus the review. */

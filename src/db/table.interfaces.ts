@@ -43,6 +43,98 @@ export interface LeagueTeamPlayerInsert {
   elo: number | null;
 }
 
+/** A league team as signed up, for editing its signup (see DB.getLeagueTeamSignup). */
+export interface LeagueTeamSignupRow {
+  teamId: string;
+  seasonId: string;
+  teamName: string;
+  daysUnableToPlay: string;
+  compKnowledge: string;
+  additionalComments: string | null;
+  /** league_teams.status: "pending", or "dropped" when the team left. */
+  status: string;
+  /** The season's signup_end_date. */
+  signupEndDate: string;
+  /** The season's signup_prio_end_date. */
+  signupPrioEndDate: string;
+  /** The season's start_date. */
+  startDate: string;
+  /** In slot order. */
+  players: {
+    slot: number;
+    apexRank: string;
+    platform: string;
+    prevSeasonDivision: string;
+    prevSeasonTeamName: string | null;
+    elo: number | null;
+    playerId: string;
+    discordId: string;
+    displayName: string | null;
+    overstatId: string | null;
+  }[];
+  /** Null for a season that took signups without an application. */
+  application: {
+    formId: string;
+    answers: Record<string, string | string[]>;
+    updatedAt: string;
+    reviewStatus: string;
+  } | null;
+}
+
+export type LeagueSignupEditRequestStatus =
+  "pending" | "approved" | "denied" | "withdrawn" | "replaced";
+
+/** A row of league_signup_edit_requests, with the team's name and season. */
+export interface LeagueSignupEditRequestRow {
+  id: string;
+  teamId: string;
+  teamName: string;
+  seasonId: string;
+  requestedByPlayerId: string;
+  requestedByDiscordId: string;
+  requestedByName: string | null;
+  requestedAt: string;
+  /** As stored: the caller knows the shapes. */
+  previous: unknown;
+  proposed: unknown;
+  baseUpdatedAt: string;
+  status: LeagueSignupEditRequestStatus;
+  decidedByPlayerId: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+
+/** A league_team_signup_history row to insert. */
+export interface LeagueTeamSignupHistoryInsert {
+  changedByPlayerId: string;
+  source: "team_edit" | "approved_request";
+  requestId: string | null;
+  approvedByPlayerId: string | null;
+  before: unknown;
+  after: unknown;
+  changedFields: string[];
+  reviewStatusBefore: string;
+  reviewStatusAfter: string;
+}
+
+/** A league_team_signup_history row, with names. */
+export interface LeagueTeamSignupHistoryRow {
+  id: string;
+  teamId: string;
+  changedAt: string;
+  changedByDiscordId: string;
+  changedByName: string | null;
+  source: "team_edit" | "approved_request";
+  requestId: string | null;
+  approvedByName: string | null;
+  before: unknown;
+  after: unknown;
+  changedFields: string[];
+  reviewStatusBefore: string;
+  reviewStatusAfter: string;
+}
+
 export interface LeagueSubRequestInsert {
   seasonId: string;
   teamId: string | null;

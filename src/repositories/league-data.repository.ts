@@ -1,6 +1,15 @@
 import { DiscordUserRef } from "../types/discord-ref";
 import { LeaguePlayer, SheetsPlayer } from "../models/league-models";
-import { PreparedLeagueApplication } from "../models/league-application";
+import {
+  LeagueApplicationAnswers,
+  LeagueApplicationForm,
+  PreparedLeagueApplication,
+} from "../models/league-application";
+import {
+  SignupChangeSource,
+  SignupHistoryEntry,
+  SignupSnapshot,
+} from "../models/league-signup-history";
 
 export interface SignupData {
   teamName: string;
@@ -60,9 +69,179 @@ export interface WriteResult {
   tabName: string | null;
 }
 
+/** A signed-up team as stored, for checking and making an edit to its signup. */
+export interface StoredTeamSignup {
+  teamId: string;
+  seasonId: string;
+  teamName: string;
+  teamNoDays: string;
+  teamCompKnowledge: string;
+  additionalComments: string;
+  /** league_teams.status: "pending", or "dropped" when the team left. */
+  status: string;
+  /** The season's signup end. */
+  signupEndDate: string;
+  /**
+   * The end of the season's priority window: the team can edit its signup
+   * itself until then. Afterwards placements start, so changes go to admins.
+   */
+  signupPrioEndDate: string;
+  /** The season's start. From then on, changes are sub requests and roster changes. */
+  startDate: string;
+  /** In slot order, with overstat links from the players table. */
+  players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+  /** Null for a season that took signups without an application. */
+  application: {
+    form: LeagueApplicationForm;
+    answers: LeagueApplicationAnswers;
+    /** Guards edits: passed back unchanged by whoever loaded it. */
+    updatedAt: string;
+    reviewStatus: string;
+  } | null;
+}
+
+/** A team's edited signup, every field as it should now be. */
+export interface SignupEditData {
+  /** The team before the edit. The sheet finds the team's row by it. */
+  previous: StoredTeamSignup;
+  teamName: string;
+  teamNoDays: string;
+  teamCompKnowledge: string;
+  player1: SheetsPlayer;
+  player2: SheetsPlayer;
+  player3: SheetsPlayer;
+  additionalComments: string;
+  /** Checked against `form`; the stored answers when they didn't change. */
+  answers: LeagueApplicationAnswers;
+  /** The application's updatedAt as the editor loaded it. */
+  loadedUpdatedAt: string;
+  /**
+   * Sets the application's review back to pending: a team changed a signup
+   * that had been reviewed, before the priority deadline. Not set when an
+   * admin approves a requested change.
+   */
+  resetReview?: boolean;
+  /** The league_team_signup_history row, written with the change. */
+  history: SignupHistoryWrite;
+  /**
+   * The pending edit request this change applies: it's marked approved (by
+   * `history.approvedBy`) in the same transaction, and the change is made
+   * only if that took. Not mirrored to the sheet, which has no requests.
+   */
+  approveRequest?: { requestId: string; note: string | null };
+}
+
+/** A change history row as the service describes it, before it's stored. */
+export interface SignupHistoryWrite {
+  source: SignupChangeSource;
+  /** The team's player who made or asked for the change. */
+  changedBy: DiscordUserRef;
+  /** For an approved request: the request and the admin who approved it. */
+  requestId?: string;
+  approvedBy?: DiscordUserRef;
+  before: Partial<SignupSnapshot>;
+  after: Partial<SignupSnapshot>;
+  changedFields: string[];
+  reviewStatusBefore: string;
+  reviewStatusAfter: string;
+}
+
+export interface SignupEditResult {
+  /** The application's new updatedAt; null when a teammate got there first and nothing changed. */
+  updatedAt: string | null;
+}
+
 export interface LeagueDataRepository {
   getRosterDiscordIds(): Promise<Map<string, string>>;
   writeSignup(data: SignupData): Promise<SignupResult | null>;
+  /** Null when there's no such team, or this repository can't look teams up by ID. */
+  getTeamSignup(teamId: string): Promise<StoredTeamSignup | null>;
+  updateSignup(data: SignupEditData): Promise<SignupEditResult>;
   writeSubRequest(data: SubRequestData): Promise<WriteResult>;
   writeRosterChange(data: RosterChangeData): Promise<WriteResult>;
+}
+
+/** A team's signup as it asks for it to be: what an edit request stores. */
+export interface SignupEditProposal {
+  teamName: string;
+  teamNoDays: string;
+  teamCompKnowledge: string;
+  players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
+  additionalComments: string;
+  /** Checked against the team's form when the request was made. */
+  answers: LeagueApplicationAnswers;
+}
+
+export type SignupEditRequestStatus =
+  | "pending"
+  | "approved"
+  | "denied"
+  | "withdrawn"
+  /** The team changed the request: a newer one took its place. */
+  | "replaced";
+
+/** A change a team asked for after the priority deadline. */
+export interface SignupEditRequest {
+  id: string;
+  teamId: string;
+  teamName: string;
+  seasonId: string;
+  requestedBy: { discordId: string; name: string | null };
+  requestedAt: string;
+  /** The signup as it was when the request was made. */
+  previous: SignupSnapshot;
+  proposed: SignupEditProposal;
+  /** The application's updatedAt the request was made against. */
+  baseUpdatedAt: string;
+  status: SignupEditRequestStatus;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+
+/** Where signup edit requests are kept (Nhost; the sheet has no place for them). */
+export interface SignupEditRequestStore {
+  /**
+   * Throws, naming them, when any of these players (by Discord ID) is on
+   * another team this season that hasn't dropped or been rejected in review.
+   */
+  refusePlayersOnOtherTeams(
+    seasonId: string,
+    discordIds: string[],
+    exceptTeamId: string,
+  ): Promise<void>;
+  /** Stores a request, marking the team's pending one, if any, replaced. Returns its ID. */
+  createSignupEditRequest(request: {
+    teamId: string;
+    requestedBy: DiscordUserRef;
+    previous: SignupSnapshot;
+    proposed: SignupEditProposal;
+    baseUpdatedAt: string;
+  }): Promise<string>;
+  getSignupEditRequest(id: string): Promise<SignupEditRequest | null>;
+  /** The team's requests, newest first. */
+  listTeamSignupEditRequests(teamId: string): Promise<SignupEditRequest[]>;
+  /** The team's open request, if any. */
+  getPendingSignupEditRequest(
+    teamId: string,
+  ): Promise<SignupEditRequest | null>;
+  listSignupEditRequests(
+    seasonId: string,
+    status?: SignupEditRequestStatus,
+  ): Promise<SignupEditRequest[]>;
+  /**
+   * Moves a request from one status to another. False when it wasn't in
+   * `from`: someone else decided or withdrew it first.
+   */
+  setSignupEditRequestStatus(
+    id: string,
+    from: SignupEditRequestStatus,
+    to: SignupEditRequestStatus,
+    decision: { decidedBy: DiscordUserRef | null; note: string | null },
+  ): Promise<boolean>;
+  /** The team's change history, oldest first; only changes after `after` when given. */
+  listSignupHistory(
+    teamId: string,
+    after?: string,
+  ): Promise<SignupHistoryEntry[]>;
 }

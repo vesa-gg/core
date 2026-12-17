@@ -41,6 +41,12 @@ export interface SheetsClient {
     row: SheetCell[],
   ): Promise<SheetsAppendResult>;
   getValues(spreadsheetId: string, range: string): Promise<string[][]>;
+  /** Overwrites the cells of one row, starting at `range` (e.g. `Tab!B5`). */
+  updateRow(
+    spreadsheetId: string,
+    range: string,
+    row: SheetCell[],
+  ): Promise<void>;
   getSheetTitles(spreadsheetId: string): Promise<string[]>;
   /**
    * Whether the service account can edit the spreadsheet (false when it can
@@ -124,6 +130,22 @@ export class GoogleSheetsClient implements SheetsClient {
       method: "GET",
     });
     return data.values ?? [];
+  }
+
+  async updateRow(
+    spreadsheetId: string,
+    range: string,
+    row: SheetCell[],
+  ): Promise<void> {
+    // USER_ENTERED, as appendRow: cells are parsed as if typed, so callers
+    // make free text formula-safe the same way.
+    const url =
+      `${SHEETS_BASE_URL}/${encodeURIComponent(spreadsheetId)}` +
+      `/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`;
+    await this.request(url, {
+      method: "PUT",
+      body: JSON.stringify({ range, majorDimension: "ROWS", values: [row] }),
+    });
   }
 
   async getSheetTitles(spreadsheetId: string): Promise<string[]> {

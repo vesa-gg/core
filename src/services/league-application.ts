@@ -1,3 +1,5 @@
+import { SignupSheetSync } from "../repositories/mirror-league.repository";
+import { sameInstant } from "../utility/timestamps";
 import { DB } from "../db/db";
 import {
   ApplicationQuestionInput,
@@ -17,6 +19,12 @@ import {
   StoredLeagueApplication,
 } from "../repositories/league-application.repository";
 import { Actor, DiscordUserRef } from "../types/discord-ref";
+import {
+  changedSignupFields,
+  SignupChangesSinceReview,
+  signupChangesSinceReview,
+  SignupHistoryEntry,
+} from "../models/league-signup-history";
 import { AuthService, PermissionSubject } from "./auth";
 
 /** The caller may not do this (not on the team, or not a reviewer). */
@@ -36,6 +44,11 @@ export class LeagueApplicationStateError extends Error {
 }
 
 const MAX_NOTES_LENGTH = 5000;
+
+/** An application as reviewers see it, flagged when it changed since its last review. */
+export interface ApplicationForReview extends StoredLeagueApplication {
+  changesSinceReview: SignupChangesSinceReview | null;
+}
 
 /** A new team's application as the website sends it. */
 export interface SignupApplicationInput {
@@ -73,8 +86,10 @@ const STALE_REVIEW =
  * League application rules:
  * - Anyone can read the active season's form.
  * - A team's three players can read their application and its review status
- *   (not the score or notes), and edit it until the season's signup_end_date
- *   while it is still pending.
+ *   (not the score or notes), and edit it until the season's
+ *   signup_prio_end_date, whatever its review status (an edit sends it back
+ *   to pending). After that, changes go through LeagueService.editSignup as
+ *   requests a League admin approves.
  * - league_application_reviewer can edit forms, read every application and
  *   record a review.
  * - A form locks at its first submission; to change questions, copy it.
@@ -86,6 +101,8 @@ export class LeagueApplicationService {
     private db: DB,
     private authService: AuthService,
     repository?: LeagueApplicationRepository,
+    /** Copies answer edits to the signup sheet, which keeps a copy of them. */
+    private sheetSync?: SignupSheetSync,
   ) {
     this.repository = repository ?? new LeagueApplicationRepository(db);
   }
@@ -193,52 +210,126 @@ export class LeagueApplicationService {
     now: Date = new Date(),
   ): Promise<LeagueApplicationView> {
     const application = await this.requireTeamApplication(actor, teamId);
-    if (now > new Date(application.signupEndDate)) {
+    if (application.teamStatus === "dropped") {
       throw new LeagueApplicationStateError(
-        "Signups for this season have closed, so the application can't be edited",
+        "This team has dropped, so its application can't be edited",
       );
     }
-    if (application.reviewStatus !== "pending") {
+    // Placements start after the priority window: from then on a change is
+    // a request a League admin approves (LeagueService.editSignup).
+    if (now > new Date(application.signupPrioEndDate)) {
       throw new LeagueApplicationStateError(
-        "This application has already been reviewed, so it can't be edited",
+        "The priority signup window has ended, so changes to your application need a League admin's approval. Send them as a change request.",
       );
     }
     const form = await this.requireForm(application.formId);
     const answers = validateLeagueApplication(form.questions, rawAnswers);
-    if (application.updatedAt !== loadedUpdatedAt) {
+    if (!sameInstant(application.updatedAt, loadedUpdatedAt)) {
       throw new LeagueApplicationStateError(STALE_EDIT);
+    }
+    const changedFields = changedSignupFields(
+      { answers: application.answers },
+      { answers },
+    );
+    if (changedFields.length === 0) {
+      throw new LeagueApplicationStateError(
+        "Nothing changed, so there's nothing to save",
+      );
+    }
+    if (application.reviewStatus === "rejected") {
+      // The edit sends it back to pending, which puts the team back in the
+      // season: its players mustn't have joined another team since.
+      await this.repository.refusePlayersOnOtherTeams(
+        application.seasonId,
+        application.playerDiscordIds,
+        teamId,
+      );
     }
     const updatedAt = await this.repository.updateAnswers(
       teamId,
       answers,
       loadedUpdatedAt,
+      {
+        source: "team_edit",
+        changedBy: actor,
+        before: { answers: application.answers },
+        after: { answers },
+        changedFields,
+        reviewStatusBefore: application.reviewStatus,
+        reviewStatusAfter: "pending",
+      },
     );
     if (!updatedAt) {
       // Changed between the read above and the write: a teammate's save or
       // a review.
       throw new LeagueApplicationStateError(STALE_EDIT);
     }
-    return { ...toTeamView(application), answers, updatedAt };
+    // The sheet keeps a copy of the answers; a failure there is reported,
+    // not thrown: Nhost has the edit.
+    await this.sheetSync?.syncTeam(teamId);
+    return {
+      ...toTeamView(application),
+      answers,
+      updatedAt,
+      reviewStatus: "pending",
+    };
   }
 
+  /**
+   * A season's applications, each flagged with what changed since it was
+   * last reviewed (null when nothing has, or it hasn't been reviewed).
+   */
   async listApplicationsForReview(
     actor: PermissionSubject,
     seasonId: string,
-  ): Promise<StoredLeagueApplication[]> {
+  ): Promise<ApplicationForReview[]> {
     await this.requireReviewer(actor);
-    return this.repository.listSeasonApplications(seasonId);
+    const applications = await this.repository.listSeasonApplications(seasonId);
+    return this.withChangesSinceReview(applications);
   }
 
   async getApplicationForReview(
     actor: PermissionSubject,
     teamId: string,
-  ): Promise<StoredLeagueApplication> {
+  ): Promise<ApplicationForReview> {
     await this.requireReviewer(actor);
     const application = await this.repository.getApplication(teamId);
     if (!application) {
       throw new LeagueApplicationStateError("No application for this team");
     }
-    return application;
+    const [flagged] = await this.withChangesSinceReview([application]);
+    return flagged;
+  }
+
+  /** A team's whole signup change history, oldest first. For reviewers. */
+  async getSignupHistory(
+    actor: PermissionSubject,
+    teamId: string,
+  ): Promise<SignupHistoryEntry[]> {
+    await this.requireReviewer(actor);
+    return this.repository.listSignupHistory([teamId]);
+  }
+
+  private async withChangesSinceReview(
+    applications: StoredLeagueApplication[],
+  ): Promise<ApplicationForReview[]> {
+    const reviewed = applications.filter((a) => a.reviewedAt);
+    const history =
+      reviewed.length > 0
+        ? await this.repository.listSignupHistory(reviewed.map((a) => a.teamId))
+        : [];
+    return applications.map((application) => ({
+      ...application,
+      changesSinceReview: application.reviewedAt
+        ? signupChangesSinceReview(
+            history.filter(
+              (entry) =>
+                entry.teamId === application.teamId &&
+                new Date(entry.changedAt) > new Date(application.reviewedAt!),
+            ),
+          )
+        : null,
+    }));
   }
 
   /**
@@ -265,7 +356,7 @@ export class LeagueApplicationService {
       );
     }
     if (
-      application.updatedAt !== loaded.updatedAt ||
+      !sameInstant(application.updatedAt, loaded.updatedAt) ||
       application.reviewedAt !== loaded.reviewedAt
     ) {
       throw new LeagueApplicationStateError(STALE_REVIEW);
@@ -274,20 +365,21 @@ export class LeagueApplicationService {
       actor.id,
       actor.displayName,
     );
-    const reviewedAt = await this.repository.setReview(
+    const saved = await this.repository.setReview(
       teamId,
       review,
       reviewer.id,
       loaded,
     );
-    if (!reviewedAt) {
+    if (!saved) {
       throw new LeagueApplicationStateError(STALE_REVIEW);
     }
     return {
       ...application,
       ...review,
       reviewedByPlayerId: reviewer.id,
-      reviewedAt,
+      reviewedAt: saved.reviewedAt,
+      updatedAt: saved.updatedAt,
     };
   }
 
@@ -336,7 +428,7 @@ export class LeagueApplicationService {
     if (form.lockedAt) {
       throw new LeagueApplicationStateError(LOCKED_FORM);
     }
-    if (form.updatedAt !== loadedUpdatedAt) {
+    if (!sameInstant(form.updatedAt, loadedUpdatedAt)) {
       throw new LeagueApplicationStateError(STALE_FORM);
     }
     const checked = checkForm(name, questions);
@@ -352,7 +444,10 @@ export class LeagueApplicationService {
       // The repository makes a stale or locked save fail rather than half
       // apply; tell that apart from other failures by reading the form again.
       const now = await this.repository.getForm(formId);
-      if (now && (now.lockedAt || now.updatedAt !== loadedUpdatedAt)) {
+      if (
+        now &&
+        (now.lockedAt || !sameInstant(now.updatedAt, loadedUpdatedAt))
+      ) {
         throw new LeagueApplicationStateError(
           now.lockedAt ? LOCKED_FORM : STALE_FORM,
         );
@@ -426,6 +521,7 @@ function toTeamView(
     updatedAt: application.updatedAt,
     reviewStatus: application.reviewStatus,
     signupEndDate: application.signupEndDate,
+    signupPrioEndDate: application.signupPrioEndDate,
   };
 }
 

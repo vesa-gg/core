@@ -1,6 +1,8 @@
 import { SheetsClient } from "../google/sheets-client";
 import {
+  ApplicationQuestionInput,
   ApplicationQuestionType,
+  LeagueApplicationAnswers,
   leagueApplicationSheetCells,
 } from "../models/league-application";
 import { SheetHelper } from "../utility/sheet-helper";
@@ -16,7 +18,10 @@ import {
   LeagueDataRepository,
   RosterChangeData,
   SignupData,
+  SignupEditData,
+  SignupEditResult,
   SignupResult,
+  StoredTeamSignup,
   SubRequestData,
   WriteResult,
 } from "./league-data.repository";
@@ -43,6 +48,52 @@ export const sheetText = (s: string): string =>
 const sheetAnswer = (s: string, type: ApplicationQuestionType): string =>
   type === "text" ? (s === "" ? s : `'${s}`) : sheetText(s);
 
+/**
+ * Signup row layout: A time, B team name, C days, D comp knowledge,
+ * E returning players, then 8 cells per player (name, Discord ID, ...), then
+ * additional comments (AD) and the application answers.
+ */
+const SIGNUP_TEAM_NAME_INDEX = 1;
+const SIGNUP_FIRST_PLAYER_INDEX = 5;
+const SIGNUP_PLAYER_WIDTH = 8;
+/** Up to the additional comments, so the read skips the answers. */
+const SIGNUP_LAST_TEAM_COLUMN = "AD";
+
+/**
+ * The 1-based sheet row of a team's signup in rows read from A1: the only row
+ * with its name, or else the only one with its name and three Discord IDs.
+ */
+export function findSignupRow(
+  rows: string[][],
+  team: Pick<StoredTeamSignup, "teamName" | "players">,
+): number {
+  const name = team.teamName.trim();
+  const named = rows
+    .map((row, index) => ({ row, number: index + 1 }))
+    .filter(({ row }) => (row[SIGNUP_TEAM_NAME_INDEX] ?? "").trim() === name);
+  const ids = team.players.map((player) => player.discordId).sort();
+  const matches =
+    named.length === 1
+      ? named
+      : named.filter(({ row }) => {
+          const rowIds = [0, 1, 2]
+            .map(
+              (i) =>
+                row[SIGNUP_FIRST_PLAYER_INDEX + i * SIGNUP_PLAYER_WIDTH + 1] ??
+                "",
+            )
+            .map((id) => id.trim())
+            .sort();
+          return rowIds.every((id, i) => id === ids[i]);
+        });
+  if (matches.length !== 1) {
+    throw new Error(
+      `Found ${matches.length === 0 ? "no" : matches.length} signup rows for "${name}"; update the team's row by hand.`,
+    );
+  }
+  return matches[0].number;
+}
+
 export class LeagueSheetRepository implements LeagueDataRepository {
   /**
    * @param sheets e.g. `new GoogleSheetsClient(serviceAccountKeyJson)`; the
@@ -68,36 +119,18 @@ export class LeagueSheetRepository implements LeagueDataRepository {
     if (!activeSeason) {
       throw new Error("No season found with active signups.");
     }
-    const returningPlayersCount = [player1, player2, player3].reduce(
-      (count, player) => {
-        if (player.previous_season_vesa_division !== VesaDivision.None) {
-          return count + 1;
-        } else {
-          return count;
-        }
-      },
-      0,
-    );
 
     const values = [
       [
         new Date().toISOString(),
-        sheetText(teamName),
-        sheetText(teamNoDays),
-        sheetText(teamCompKnowledge),
-        `${returningPlayersCount} returning players`,
-        ...this.convertSheetsPlayer(player1),
-        ...this.convertSheetsPlayer(player2),
-        ...this.convertSheetsPlayer(player3),
-        sheetText(additionalComments),
-        ...(data.application
-          ? leagueApplicationSheetCells(
-              data.application.form.questions,
-              data.application.answers,
-            ).map((cell, i) =>
-              sheetAnswer(cell, data.application!.form.questions[i].type),
-            )
-          : []),
+        ...this.signupCells(
+          teamName,
+          teamNoDays,
+          teamCompKnowledge,
+          [player1, player2, player3],
+          additionalComments,
+          data.application,
+        ),
       ],
     ];
 
@@ -120,6 +153,93 @@ export class LeagueSheetRepository implements LeagueDataRepository {
         startDate: activeSeason.startDate,
       },
     };
+  }
+
+  /** The sheet can't look a team up by its ID; Nhost serves this read. */
+  async getTeamSignup(_teamId: string): Promise<StoredTeamSignup | null> {
+    return null;
+  }
+
+  /**
+   * Rewrites the team's row in the season's signup sheet, from column B on:
+   * the submission time in column A stays. The row is the one with the
+   * team's name before the edit; when several rows have that name, the one
+   * that also has the same three Discord IDs. Throws when no single row
+   * matches (say an admin renamed the team in the sheet), so
+   * MirrorLeagueRepository alerts admins to fix the row by hand.
+   */
+  async updateSignup(data: SignupEditData): Promise<SignupEditResult> {
+    const { previous } = data;
+    await this.rewriteSignupRow(previous, {
+      teamName: data.teamName,
+      teamNoDays: data.teamNoDays,
+      teamCompKnowledge: data.teamCompKnowledge,
+      players: [data.player1, data.player2, data.player3],
+      additionalComments: data.additionalComments,
+      application: previous.application
+        ? { form: previous.application.form, answers: data.answers }
+        : undefined,
+    });
+    // Nhost decides whether the edit happened; this only mirrors it.
+    return { updatedAt: null };
+  }
+
+  /**
+   * Rewrites the team's row to match the team as Nhost stores it now, for a
+   * change made without going through updateSignup (an answers-only edit).
+   * The team's name and players must be the ones the row has.
+   */
+  async syncSignupRow(team: StoredTeamSignup): Promise<void> {
+    await this.rewriteSignupRow(team, {
+      ...team,
+      application: team.application ?? undefined,
+    });
+  }
+
+  /** Finds the team's row by `find` and rewrites it from column B. */
+  private async rewriteSignupRow(
+    find: StoredTeamSignup,
+    row: {
+      teamName: string;
+      teamNoDays: string;
+      teamCompKnowledge: string;
+      players: SheetsPlayer[];
+      additionalComments: string;
+      application:
+        | {
+            form: { questions: ApplicationQuestionInput[] };
+            answers: LeagueApplicationAnswers;
+          }
+        | undefined;
+    },
+  ): Promise<void> {
+    // The team's own season, not the one with signups open: an admin can
+    // approve an edit after signups close.
+    const season = (await this.db.getLeagueSeasons()).find(
+      (s) => s.id === find.seasonId,
+    );
+    if (!season) {
+      throw new Error("The team's league season wasn't found.");
+    }
+    const { spreadsheetId, tabName } = season.signupSheet;
+    const rows = await this.sheets.getValues(
+      spreadsheetId,
+      `${tabName}!A1:${SIGNUP_LAST_TEAM_COLUMN}`,
+    );
+    const rowNumber = findSignupRow(rows, find);
+    const cells = this.signupCells(
+      row.teamName,
+      row.teamNoDays,
+      row.teamCompKnowledge,
+      row.players,
+      row.additionalComments,
+      row.application,
+    );
+    await this.sheets.updateRow(
+      spreadsheetId,
+      `${tabName}!B${rowNumber}`,
+      cells,
+    );
   }
 
   async writeSubRequest(data: SubRequestData): Promise<WriteResult> {
@@ -249,6 +369,39 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       id: sheet.spreadsheetId,
       range: `${sheet.tabName}!${sheet.rangeStart}`,
     };
+  }
+
+  /** A signup row's cells after the submission time (column A). */
+  private signupCells(
+    teamName: string,
+    teamNoDays: string,
+    teamCompKnowledge: string,
+    players: SheetsPlayer[],
+    additionalComments: string,
+    application?: {
+      form: { questions: ApplicationQuestionInput[] };
+      answers: LeagueApplicationAnswers;
+    },
+  ): (string | number)[] {
+    const returningPlayersCount = players.filter(
+      (player) => player.previous_season_vesa_division !== VesaDivision.None,
+    ).length;
+    return [
+      sheetText(teamName),
+      sheetText(teamNoDays),
+      sheetText(teamCompKnowledge),
+      `${returningPlayersCount} returning players`,
+      ...players.flatMap((player) => this.convertSheetsPlayer(player)),
+      sheetText(additionalComments),
+      ...(application
+        ? leagueApplicationSheetCells(
+            application.form.questions,
+            application.answers,
+          ).map((cell, i) =>
+            sheetAnswer(cell, application.form.questions[i].type),
+          )
+        : []),
+    ];
   }
 
   private convertSheetsPlayer(player: SheetsPlayer): (string | number)[] {

@@ -64,6 +64,7 @@ describe("LeagueSheetRepository", () => {
     sheetsClient = {
       appendRow: jest.fn(),
       getValues: jest.fn(),
+      updateRow: jest.fn(),
       getSheetTitles: jest.fn(),
       canEdit: jest.fn(),
     };

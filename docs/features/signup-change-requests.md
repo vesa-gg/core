@@ -1,0 +1,77 @@
+# Signup change requests
+
+_Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md)._
+
+## Problem
+
+League placements start when a season's priority signup window ends. A team can change its own signup on the website until then. After the deadline the only route is "ask in Discord", so late changes aren't tracked and admins have no single place to see them, approve them or turn them down. Admins need to control every change to a signup once placements start. Reviewers need to know when an application they already reviewed has changed, and what changed.
+
+## Users
+
+- **Team players:** any of the team's three players. They edit their own signup and send change requests.
+- **League admins (`manage_signups_league`, ADR 0004):** they approve or deny change requests.
+- **Application reviewers (`league_application_reviewer`):** they see changed applications come back for review, with what changed.
+
+## Requirements
+
+### Must have
+
+**Changing a signup**
+- **Before the priority deadline (inclusive):** any of the three players can change team details, the roster (including taking themselves off) and application answers. The change saves straight away.
+- **From the deadline until the season starts:** a change goes through the same checks, then is stored as a request for an admin.
+- **After the season starts:** a team can't start a new request. It can only edit or withdraw a request it already has. New changes go through sub requests and roster changes.
+- A team has at most one open request. Editing it, or sending a new one, replaces it. The old version is kept as "replaced".
+- Any of the team's players can withdraw the team's open request.
+- The team sees its open request, who sent it, when, and the outcome of its past requests, including any deny note.
+
+**Deciding requests**
+- Admins with `manage_signups_league` list a season's requests. Each one shows the signup before (as it was when the request was made), the requested signup, and the signup as it is now.
+- An admin approves or denies a request with an optional note. Both stay possible after the season starts.
+- **Sheet backup:** every saved change (a direct edit, or an approved request) rewrites the team's row in its season's signup sheet from column B. Column A, the submission time, is kept. This works even after signups close. The row is found by the team's name before the change. If several rows have that name, the three Discord IDs pick between them. This matching is brittle, since a team renamed in the sheet won't match, but it's kept as built. Pending requests don't touch the sheet.
+- Approval is refused if the signup changed after the request was made (ADR 0003). Approving re-checks the roster rules, including that no player is on another team. If applying fails, the request goes back to pending and the admin sees why.
+
+**Review status and history (ADR 0002)**
+- Every change to a signup, whether a direct edit or an approved request, records an entry in `league_team_signup_history`. The entry holds who made it, when, how (edit or approved request), the full signup before and after, which fields changed, and the application's review status before the change.
+- When a team changes an application that has already been reviewed, it goes back to **pending**.
+- Before the save, the team is clearly warned, for example: "Your application was Accepted. Saving these changes sends it back for review." The team must confirm. Core tells the website when to warn (`editResetsReview`).
+- A save or request that changes nothing is refused.
+- In the review queue, a changed application is flagged with its previous status and everything that changed since the last review, compared against the version that was last reviewed.
+- An application changed by an **approved request** keeps its review status, because an admin has already looked at the change. It is still flagged for reviewers with what changed.
+- Admins and reviewers see the full history. Teams see their own requests and their outcomes, but not reviewers' scores or notes.
+
+### Nice to have
+
+- A polished before/after diff view in the admin queue and the review queue. The underlying data is a must.
+
+## Non-goals
+
+- Notifications of any kind (Discord or DM): to admins on a new request, to the team on a decision, or to a player who is taken off a team. This is a later feature.
+- Change history or marking of changed rows in the sheet. History lives in Nhost only.
+- A way to drop a team in the app, for a team or an admin. Today `league_teams.status` is set to dropped by hand in the database. Once a team is dropped, its players can sign up again on a new team while signups are open.
+- An admin tool to edit a signup directly, and an undo button. Admins fix mistakes with a new change.
+- Teams that signed up without an application. They stay "ask an admin in Discord".
+
+## Rules and edge cases
+
+- Late signups (made after the deadline) can only ever change their signup through requests.
+- Concurrent edits are each guarded by the version as it was loaded. A stale save is refused with "reload and try again".
+- Dropped teams can't edit, request, or have a request approved. Their players can sign up on a new team; if that happens after the prio deadline, it's a late signup.
+- A player taken off a team (by a teammate's edit or an approved request) loses access to its signup right away.
+- If the sheet row can't be matched (see Sheet backup above), the Nhost change still lands. The failure goes to the Worker's alert sink, and an admin fixes the row by hand.
+- The public teams list only changes once a change is saved or approved. Pending requests don't show there.
+- A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
+
+## Rollout and testing
+
+
+- Core, the Nhost migration and the website (the team's edit page with its warning and request state, the admin request queue, and the review-queue flag) ship together. The bot needs no changes.
+- Testing: unit tests in core, plus one full run on local Nhost with a season whose deadlines are moved around the current time. The run covers edit, request, replace, withdraw, approve, deny, a stale request, and the review flag.
+
+## Future work
+
+- **Proposed: block an identical roster from signing up again after a rejection.** A rejected team should edit its signup, not sign up again. Today the signup check (`activeLeagueTeams` in `src/db/db.ts`) ignores rejected teams, so the same three players can sign up again, even under the same name. That leaves two sheet rows that match on name and Discord IDs, so sheet backups for the new team fail with an alert. Proposal: refuse a signup whose three players match a rejected team's roster this season. Players from a rejected team can still join different teams, as #15 intended. This is a separate bugfix branch.
+- **Proposed: read team ELO live.** ELO is copied onto the signup when it's saved, so it goes out of date. It would be better to query each player's current ELO when it's shown, rather than store it with the signup.
+
+## Open questions
+
+None.

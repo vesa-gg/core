@@ -172,6 +172,7 @@ describe("LeagueSeasonService", () => {
     sheets = {
       appendRow: jest.fn(),
       getValues: jest.fn(),
+      updateRow: jest.fn(),
       getSheetTitles: jest.fn(async (id: string) => {
         if (!TABS[id]) throw new Error("404 NOT_FOUND");
         return TABS[id];

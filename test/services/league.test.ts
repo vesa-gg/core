@@ -26,6 +26,8 @@ const mockRepository: jest.Mocked<LeagueDataRepository> = {
   writeSubRequest: jest.fn(),
   writeRosterChange: jest.fn(),
   getRosterDiscordIds: jest.fn(),
+  getTeamSignup: jest.fn(),
+  updateSignup: jest.fn(),
 };
 
 const signer: DiscordUserRef = { id: "player1id", displayName: "Player 1" };

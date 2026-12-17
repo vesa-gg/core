@@ -6,6 +6,11 @@ import {
   LeagueRosterChangeInsert,
   LeagueSubRequestInsert,
   LeagueTeamPlayerInsert,
+  LeagueSignupEditRequestRow,
+  LeagueSignupEditRequestStatus,
+  LeagueTeamSignupHistoryInsert,
+  LeagueTeamSignupHistoryRow,
+  LeagueTeamSignupRow,
   ScrimSignupsWithPlayers,
 } from "./table.interfaces";
 import {
@@ -1027,9 +1032,7 @@ export abstract class DB {
     },
   ): Promise<{ teamId: string; signupNumber: number }> {
     const submittedAt = new Date();
-    // Teams still in this season: not dropped, and not turned down in review,
-    // so a rejected team's players can sign up again on a new team.
-    const activeTeams = `{ season_id: { _eq: ${gqlString(seasonId)} }, status: { _neq: "dropped" }, _not: { application: { review_status: { _eq: "rejected" } } } }`;
+    const activeTeams = activeLeagueTeams(seasonId);
     const before = (await this.customQuery(`
       query LeagueSignupCheck {
         league_teams_aggregate(where: ${activeTeams}) {
@@ -1058,18 +1061,10 @@ export abstract class DB {
         league_team: { team_name: string };
       }[];
     };
-    const taken = before.league_team_players;
-    if (taken.length > 0) {
-      const who = taken
-        .map(
-          (row) =>
-            `${row.player.display_name ?? "A player"} is already on ${row.league_team.team_name}`,
-        )
-        .join("; ");
-      throw new Error(
-        `${who} this season. If that team is yours, it's already signed up.`,
-      );
-    }
+    throwIfPlayersTaken(
+      before.league_team_players,
+      " If that team is yours, it's already signed up.",
+    );
 
     // Nested inserts: Hasura inserts the team, then its players and
     // application with the team id Postgres generated.
@@ -1128,6 +1123,539 @@ export abstract class DB {
     const signupNumber = before.league_teams_aggregate.aggregate.count + 1;
 
     return { teamId, signupNumber };
+  }
+
+  /**
+   * A league team as signed up: its fields, its players in slot order and,
+   * when the season had a form, its application (without the review's score
+   * and notes). Null when there's no such team.
+   */
+  async getLeagueTeamSignup(
+    teamId: string,
+  ): Promise<LeagueTeamSignupRow | null> {
+    const result = (await this.customQuery(`
+      query GetLeagueTeamSignup {
+        league_teams_by_pk(id: ${gqlLiteral(teamId)}) {
+          id
+          season_id
+          team_name
+          days_unable_to_play
+          comp_knowledge
+          additional_comments
+          status
+          league_season { signup_end_date signup_prio_end_date start_date }
+          league_team_players(order_by: { slot: asc }) {
+            slot
+            apex_rank
+            platform
+            prev_season_division
+            prev_season_team_name
+            elo
+            player { id discord_id display_name overstat_id }
+          }
+          application { form_id answers updated_at review_status }
+        }
+      }
+    `)) as unknown as {
+      league_teams_by_pk: {
+        id: string;
+        season_id: string;
+        team_name: string;
+        days_unable_to_play: string;
+        comp_knowledge: string;
+        additional_comments: string | null;
+        status: string;
+        league_season: {
+          signup_end_date: string;
+          signup_prio_end_date: string;
+          start_date: string;
+        };
+        league_team_players: {
+          slot: number;
+          apex_rank: string;
+          platform: string;
+          prev_season_division: string;
+          prev_season_team_name: string | null;
+          elo: number | string | null;
+          player: {
+            id: string;
+            discord_id: string;
+            display_name: string | null;
+            overstat_id: string | null;
+          };
+        }[];
+        application: {
+          form_id: string;
+          answers: LeagueApplicationAnswers;
+          updated_at: string;
+          review_status: string;
+        } | null;
+      } | null;
+    };
+    const team = result.league_teams_by_pk;
+    if (!team) {
+      return null;
+    }
+    return {
+      teamId: team.id,
+      seasonId: team.season_id,
+      teamName: team.team_name,
+      daysUnableToPlay: team.days_unable_to_play,
+      compKnowledge: team.comp_knowledge,
+      additionalComments: team.additional_comments,
+      status: team.status,
+      signupEndDate: team.league_season.signup_end_date,
+      signupPrioEndDate: team.league_season.signup_prio_end_date,
+      startDate: team.league_season.start_date,
+      players: team.league_team_players.map((row) => ({
+        slot: row.slot,
+        apexRank: row.apex_rank,
+        platform: row.platform,
+        prevSeasonDivision: row.prev_season_division,
+        prevSeasonTeamName: row.prev_season_team_name,
+        elo: row.elo === null ? null : Number(row.elo),
+        playerId: row.player.id,
+        discordId: row.player.discord_id,
+        displayName: row.player.display_name,
+        overstatId: row.player.overstat_id,
+      })),
+      application: team.application
+        ? {
+            formId: team.application.form_id,
+            answers: team.application.answers,
+            updatedAt: team.application.updated_at,
+            reviewStatus: team.application.review_status,
+          }
+        : null,
+    };
+  }
+
+  /**
+   * Changes a signed-up team: its fields, its three players (by slot) and,
+   * when given, its application answers, in one GraphQL request (one
+   * transaction). Only a team with an application can be edited this way:
+   * the application's updated_at, as the editor loaded it, guards the edit.
+   *
+   * The first statement claims the application by moving its updated_at
+   * from `loadedUpdatedAt` to a new timestamp, and only while the team
+   * hasn't dropped. Every later statement applies only when the application
+   * carries that new timestamp, so if the claim matched nothing (a teammate
+   * saved first), nothing changes. Two edits at once queue on the
+   * application row; the second then finds the old updated_at gone.
+   *
+   * `history` is written in the same request, as a league_team_signup_history
+   * row stamped with the new updated_at; a last statement deletes it again if
+   * the claim matched nothing, so a refused edit leaves no history.
+   *
+   * With `resetReview`, the claim also sets review_status back to pending,
+   * so reviewers look at the changed signup again. Its review score and notes
+   * stay. A review records only against the updated_at it was loaded with
+   * (see LeagueApplicationRepository.setReview), so a review that was open
+   * during the edit is refused rather than landing on answers it didn't see.
+   *
+   * Like a signup, refuses players already on another team this season that
+   * hasn't dropped or been rejected in review.
+   *
+   * Returns the application's new updated_at, or null when nothing changed.
+   */
+  async updateLeagueSignup(
+    teamId: string,
+    seasonId: string,
+    team: {
+      teamName: string;
+      daysUnableToPlay: string;
+      compKnowledge: string;
+      additionalComments: string | null;
+    },
+    players: LeagueTeamPlayerInsert[],
+    loadedUpdatedAt: string,
+    answers?: LeagueApplicationAnswers,
+    options: {
+      resetReview?: boolean;
+      history?: LeagueTeamSignupHistoryInsert;
+      /** Marks this pending edit request approved, in the same transaction. */
+      approveRequest?: {
+        id: string;
+        decidedByPlayerId: string | null;
+        note: string | null;
+      };
+    } = {},
+  ): Promise<string | null> {
+    await this.refusePlayersOnOtherTeams(
+      seasonId,
+      players.map((p) => p.playerId),
+      teamId,
+    );
+    const stamp = new Date().toISOString();
+    const claimed = `league_team: { application: { updated_at: { _eq: ${gqlLiteral(stamp)} } } }`;
+    const playerUpdates = players
+      .map(
+        (p) => `
+        slot${p.slot}: update_league_team_players(
+          where: { team_id: { _eq: ${gqlLiteral(teamId)} }, slot: { _eq: ${gqlLiteral(p.slot)} }, ${claimed} }
+          _set: ${gqlLiteral({
+            player_id: p.playerId,
+            apex_rank: p.apexRank,
+            platform: p.platform,
+            prev_season_division: p.prevSeasonDivision,
+            prev_season_team_name: p.prevSeasonTeamName ?? null,
+            elo: p.elo ?? null,
+          })}
+        ) {
+          affected_rows
+        }`,
+      )
+      .join("");
+    const { approveRequest } = options;
+    // An approval goes first, under the same conditions as the claim, and the
+    // claim then needs it to have taken: the request is approved exactly when
+    // the change is applied, with no window where it shows approved but
+    // isn't, and nothing to roll back.
+    const approve = approveRequest
+      ? `
+        approve: update_league_signup_edit_requests(
+          where: {
+            id: { _eq: ${gqlLiteral(approveRequest.id)} }
+            team_id: { _eq: ${gqlLiteral(teamId)} }
+            status: { _eq: "pending" }
+            league_team: {
+              status: { _neq: "dropped" }
+              application: { updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} } }
+            }
+          }
+          _set: ${gqlLiteral({
+            status: "approved",
+            decided_by_player_id: approveRequest.decidedByPlayerId,
+            decided_at: stamp,
+            decision_note: approveRequest.note,
+          })}
+        ) {
+          affected_rows
+        }`
+      : "";
+    const approved = approveRequest
+      ? `league_signup_edit_requests: { id: { _eq: ${gqlLiteral(approveRequest.id)} }, status: { _eq: "approved" }, decided_at: { _eq: ${gqlLiteral(stamp)} } }`
+      : "";
+    const result = (await this.customQuery(`
+      mutation UpdateLeagueSignup {${approve}
+        claim: update_league_team_applications(
+          where: {
+            team_id: { _eq: ${gqlLiteral(teamId)} }
+            updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }
+            league_team: { status: { _neq: "dropped" } ${approved} }
+          }
+          _set: ${gqlLiteral({
+            updated_at: stamp,
+            ...(answers && { answers: answers as GqlInput }),
+            ...(options.resetReview && { review_status: "pending" }),
+          })}
+        ) {
+          affected_rows
+          returning {
+            updated_at
+          }
+        }
+        team: update_league_teams(
+          where: {
+            id: { _eq: ${gqlLiteral(teamId)} }
+            application: { updated_at: { _eq: ${gqlLiteral(stamp)} } }
+          }
+          _set: ${gqlLiteral({
+            team_name: team.teamName,
+            days_unable_to_play: team.daysUnableToPlay,
+            comp_knowledge: team.compKnowledge,
+            additional_comments: team.additionalComments,
+          })}
+        ) {
+          affected_rows
+        }${playerUpdates}${options.history ? historyStatements(teamId, stamp, options.history) : ""}
+      }
+    `)) as unknown as {
+      claim: { affected_rows: number; returning: { updated_at: string }[] };
+    };
+    // The stored value, as Hasura formats it ("...00.12+00:00"), so the
+    // caller can pass it back and match what a fresh read returns.
+    return result.claim.returning[0]?.updated_at ?? null;
+  }
+
+  /**
+   * Stores a team's request to change its signup, marking any request of
+   * the team's still pending as replaced, in one transaction: a team has at
+   * most one open request (league_signup_edit_requests_one_pending_idx).
+   */
+  async insertLeagueSignupEditRequest(request: {
+    teamId: string;
+    requestedByPlayerId: string;
+    previous: GqlInput;
+    proposed: GqlInput;
+    baseUpdatedAt: string;
+  }): Promise<string> {
+    const result = (await this.customQuery(`
+      mutation InsertLeagueSignupEditRequest {
+        replace: update_league_signup_edit_requests(
+          where: {
+            team_id: { _eq: ${gqlLiteral(request.teamId)} }
+            status: { _eq: "pending" }
+          }
+          _set: { status: "replaced", decided_at: "now" }
+        ) {
+          affected_rows
+        }
+        insert_league_signup_edit_requests_one(
+          object: ${gqlLiteral({
+            team_id: request.teamId,
+            requested_by_player_id: request.requestedByPlayerId,
+            previous: request.previous,
+            proposed: request.proposed,
+            base_updated_at: request.baseUpdatedAt,
+          })}
+        ) {
+          id
+        }
+      }
+    `)) as unknown as {
+      insert_league_signup_edit_requests_one: { id: string };
+    };
+    return result.insert_league_signup_edit_requests_one.id;
+  }
+
+  /** Signup edit requests, newest first, filtered by any of id, team, season and status. */
+  async getLeagueSignupEditRequests(filter: {
+    id?: string;
+    teamId?: string;
+    seasonId?: string;
+    status?: LeagueSignupEditRequestStatus;
+  }): Promise<LeagueSignupEditRequestRow[]> {
+    const where: string[] = [];
+    if (filter.id !== undefined) {
+      where.push(`id: { _eq: ${gqlLiteral(filter.id)} }`);
+    }
+    if (filter.teamId !== undefined) {
+      where.push(`team_id: { _eq: ${gqlLiteral(filter.teamId)} }`);
+    }
+    if (filter.seasonId !== undefined) {
+      where.push(
+        `league_team: { season_id: { _eq: ${gqlLiteral(filter.seasonId)} } }`,
+      );
+    }
+    if (filter.status !== undefined) {
+      where.push(`status: { _eq: ${gqlLiteral(filter.status)} }`);
+    }
+    const result = (await this.customQuery(`
+      query GetLeagueSignupEditRequests {
+        league_signup_edit_requests(
+          where: { ${where.join(", ")} }
+          order_by: { requested_at: desc }
+        ) {
+          id
+          team_id
+          league_team { team_name season_id }
+          requested_by_player_id
+          requested_by { discord_id display_name }
+          requested_at
+          previous
+          proposed
+          base_updated_at
+          status
+          decided_by_player_id
+          decided_by { display_name }
+          decided_at
+          decision_note
+        }
+      }
+    `)) as unknown as {
+      league_signup_edit_requests: {
+        id: string;
+        team_id: string;
+        league_team: { team_name: string; season_id: string };
+        requested_by_player_id: string;
+        requested_by: { discord_id: string; display_name: string | null };
+        requested_at: string;
+        previous: unknown;
+        proposed: unknown;
+        base_updated_at: string;
+        status: LeagueSignupEditRequestStatus;
+        decided_by_player_id: string | null;
+        decided_by: { display_name: string | null } | null;
+        decided_at: string | null;
+        decision_note: string | null;
+      }[];
+    };
+    return result.league_signup_edit_requests.map((row) => ({
+      id: row.id,
+      teamId: row.team_id,
+      teamName: row.league_team.team_name,
+      seasonId: row.league_team.season_id,
+      requestedByPlayerId: row.requested_by_player_id,
+      requestedByDiscordId: row.requested_by.discord_id,
+      requestedByName: row.requested_by.display_name,
+      requestedAt: row.requested_at,
+      previous: row.previous,
+      proposed: row.proposed,
+      baseUpdatedAt: row.base_updated_at,
+      status: row.status,
+      decidedByPlayerId: row.decided_by_player_id,
+      decidedByName: row.decided_by?.display_name ?? null,
+      decidedAt: row.decided_at,
+      decisionNote: row.decision_note,
+    }));
+  }
+
+  /**
+   * Moves a request from `from` to `to`, recording who and why. Returns
+   * false when the request wasn't in `from` (someone else decided it first).
+   */
+  async setLeagueSignupEditRequestStatus(
+    id: string,
+    from: LeagueSignupEditRequestStatus,
+    to: LeagueSignupEditRequestStatus,
+    decision: { decidedByPlayerId: string | null; note: string | null },
+  ): Promise<boolean> {
+    const result = (await this.customQuery(`
+      mutation SetLeagueSignupEditRequestStatus {
+        update_league_signup_edit_requests(
+          where: { id: { _eq: ${gqlLiteral(id)} }, status: { _eq: ${gqlLiteral(from)} } }
+          _set: ${gqlLiteral({
+            status: to,
+            decided_by_player_id: decision.decidedByPlayerId,
+            decided_at: to === "pending" ? null : new Date().toISOString(),
+            decision_note: decision.note,
+          })}
+        ) {
+          affected_rows
+        }
+      }
+    `)) as unknown as {
+      update_league_signup_edit_requests: { affected_rows: number };
+    };
+    return result.update_league_signup_edit_requests.affected_rows === 1;
+  }
+
+  /**
+   * League teams' signup change history, oldest first: for one team or
+   * several, and only changes after `after` when given.
+   */
+  async getLeagueTeamSignupHistory(
+    teamIds: string[],
+    after?: string,
+  ): Promise<LeagueTeamSignupHistoryRow[]> {
+    const where = [`team_id: { _in: ${gqlLiteral(teamIds)} }`];
+    if (after) {
+      where.push(`changed_at: { _gt: ${gqlLiteral(after)} }`);
+    }
+    const result = (await this.customQuery(`
+      query GetLeagueTeamSignupHistory {
+        league_team_signup_history(
+          where: { ${where.join(", ")} }
+          order_by: [{ changed_at: asc }, { id: asc }]
+        ) {
+          id
+          team_id
+          changed_at
+          changed_by { discord_id display_name }
+          source
+          request_id
+          approved_by { display_name }
+          before
+          after
+          changed_fields
+          review_status_before
+          review_status_after
+        }
+      }
+    `)) as unknown as {
+      league_team_signup_history: {
+        id: string;
+        team_id: string;
+        changed_at: string;
+        changed_by: { discord_id: string; display_name: string | null };
+        source: "team_edit" | "approved_request";
+        request_id: string | null;
+        approved_by: { display_name: string | null } | null;
+        before: unknown;
+        after: unknown;
+        changed_fields: string[];
+        review_status_before: string;
+        review_status_after: string;
+      }[];
+    };
+    return result.league_team_signup_history.map((row) => ({
+      id: row.id,
+      teamId: row.team_id,
+      changedAt: row.changed_at,
+      changedByDiscordId: row.changed_by.discord_id,
+      changedByName: row.changed_by.display_name,
+      source: row.source,
+      requestId: row.request_id,
+      approvedByName: row.approved_by?.display_name ?? null,
+      before: row.before,
+      after: row.after,
+      changedFields: row.changed_fields,
+      reviewStatusBefore: row.review_status_before,
+      reviewStatusAfter: row.review_status_after,
+    }));
+  }
+
+  /**
+   * Throws, naming them, when any of these players is on a team this season
+   * that hasn't dropped or been rejected in review (other than `exceptTeamId`).
+   */
+  private async refusePlayersOnOtherTeams(
+    seasonId: string,
+    playerIds: string[],
+    exceptTeamId: string,
+  ): Promise<void> {
+    await this.refuseOnOtherTeams(
+      seasonId,
+      `player_id: { _in: ${gqlLiteral(playerIds)} }`,
+      exceptTeamId,
+    );
+  }
+
+  /**
+   * As refusePlayersOnOtherTeams, by Discord ID: for players who may not
+   * have a players row yet, such as those named in a signup edit request.
+   */
+  async refuseDiscordIdsOnOtherTeams(
+    seasonId: string,
+    discordIds: string[],
+    exceptTeamId: string,
+  ): Promise<void> {
+    await this.refuseOnOtherTeams(
+      seasonId,
+      `player: { discord_id: { _in: ${gqlLiteral(discordIds)} } }`,
+      exceptTeamId,
+    );
+  }
+
+  private async refuseOnOtherTeams(
+    seasonId: string,
+    playerWhere: string,
+    exceptTeamId: string,
+  ): Promise<void> {
+    const result = (await this.customQuery(`
+      query LeagueSignupEditCheck {
+        league_team_players(
+          where: {
+            ${playerWhere}
+            league_team: { _and: [${activeLeagueTeams(seasonId)}, { id: { _neq: ${gqlLiteral(exceptTeamId)} } }] }
+          }
+        ) {
+          player {
+            display_name
+          }
+          league_team {
+            team_name
+          }
+        }
+      }
+    `)) as unknown as {
+      league_team_players: {
+        player: { display_name: string | null };
+        league_team: { team_name: string };
+      }[];
+    };
+    throwIfPlayersTaken(result.league_team_players, "");
   }
 
   async getLeagueTeamIdByName(
@@ -1241,4 +1769,72 @@ export abstract class DB {
         }
     `;
   }
+}
+
+/**
+ * Where-clause for teams still in this season: not dropped, and not turned
+ * down in review, so a rejected team's players can sign up again on a new team.
+ */
+function activeLeagueTeams(seasonId: string): string {
+  return `{ season_id: { _eq: ${gqlString(seasonId)} }, status: { _neq: "dropped" }, _not: { application: { review_status: { _eq: "rejected" } } } }`;
+}
+
+function throwIfPlayersTaken(
+  taken: {
+    player: { display_name: string | null };
+    league_team: { team_name: string };
+  }[],
+  hint: string,
+): void {
+  if (taken.length > 0) {
+    const who = taken
+      .map(
+        (row) =>
+          `${row.player.display_name ?? "A player"} is already on ${row.league_team.team_name}`,
+      )
+      .join("; ");
+    throw new Error(`${who} this season.${hint}`);
+  }
+}
+
+/**
+ * GraphQL mutation fields that record a signup change in
+ * league_team_signup_history, for a mutation whose first statement claims the
+ * team's application by setting its updated_at to `stamp`: the row is
+ * inserted, then deleted again unless the claim took. Hasura runs a
+ * mutation's fields in order, in one transaction.
+ */
+export function historyStatements(
+  teamId: string,
+  stamp: string,
+  history: LeagueTeamSignupHistoryInsert,
+): string {
+  const id = crypto.randomUUID();
+  return `
+        history: insert_league_team_signup_history_one(
+          object: ${gqlLiteral({
+            id,
+            team_id: teamId,
+            changed_by_player_id: history.changedByPlayerId,
+            source: history.source,
+            request_id: history.requestId,
+            approved_by_player_id: history.approvedByPlayerId,
+            before: history.before as GqlInput,
+            after: history.after as GqlInput,
+            changed_fields: history.changedFields,
+            review_status_before: history.reviewStatusBefore,
+            review_status_after: history.reviewStatusAfter,
+            application_updated_at: stamp,
+          })}
+        ) {
+          id
+        }
+        unclaimed: delete_league_team_signup_history(
+          where: {
+            id: { _eq: ${gqlLiteral(id)} }
+            _not: { league_team: { application: { updated_at: { _eq: ${gqlLiteral(stamp)} } } } }
+          }
+        ) {
+          affected_rows
+        }`;
 }

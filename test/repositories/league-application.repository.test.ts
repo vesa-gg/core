@@ -126,9 +126,9 @@ describe("LeagueApplicationRepository", () => {
     expect(updatedAt).toBe("2026-11-02T00:00:00+00:00");
   });
 
-  it("only updates answers of a pending application nobody changed since", async () => {
+  it("only updates answers nobody changed since, sending them back to pending", async () => {
     customQuerySpy.mockResolvedValue({
-      update_league_team_applications: { returning: [] },
+      claim: { affected_rows: 0, returning: [] },
     });
 
     expect(
@@ -138,22 +138,54 @@ describe("LeagueApplicationRepository", () => {
         "2026-12-02T00:00:00.123456+00:00",
       ),
     ).toBeNull();
-    expect(lastQuery()).toContain('review_status: { _eq: "pending" }');
+    expect(lastQuery()).not.toContain("review_status: { _eq");
+    expect(lastQuery()).toContain('review_status: "pending"');
     expect(lastQuery()).toContain(
       'updated_at: { _eq: "2026-12-02T00:00:00.123456+00:00" }',
     );
+    // A team that dropped since the service's read isn't edited.
+    expect(lastQuery()).toContain(
+      'league_team: { status: { _neq: "dropped" } }',
+    );
+    expect(lastQuery()).not.toContain("league_team_signup_history");
   });
 
-  it("returns the new updated_at after an edit", async () => {
+  it("returns the new updated_at after an edit, recording history under it", async () => {
     customQuerySpy.mockResolvedValue({
-      update_league_team_applications: {
-        returning: [{ updated_at: "2026-12-03T00:00:00+00:00" }],
+      claim: {
+        affected_rows: 1,
+        returning: [{ updated_at: "2026-12-16T05:00:00.12+00:00" }],
       },
     });
+    jest.spyOn(db, "insertPlayerIfNotExists").mockResolvedValue({
+      id: "p1",
+      discordId: "d1",
+      displayName: "Player 1",
+    } as never);
 
-    expect(
-      await repo.updateAnswers("team-uuid", { why: "fun" }, "2026-12-02"),
-    ).toBe("2026-12-03T00:00:00+00:00");
+    const updatedAt = await repo.updateAnswers(
+      "team-uuid",
+      { why: "fun" },
+      "2026-12-02",
+      {
+        source: "team_edit",
+        changedBy: { id: "d1", displayName: "Player 1" },
+        before: { answers: { why: "x" } },
+        after: { answers: { why: "fun" } },
+        changedFields: ["answers.why"],
+        reviewStatusBefore: "accepted",
+        reviewStatusAfter: "pending",
+      },
+    );
+    // The stored value, as Hasura writes it, not the stamp sent.
+    expect(updatedAt).toBe("2026-12-16T05:00:00.12+00:00");
+    const stamp = /updated_at: "([^"]+)", review_status/.exec(lastQuery())![1];
+    expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(lastQuery()).toContain(`application_updated_at: "${stamp}"`);
+    expect(lastQuery()).toContain(
+      "unclaimed: delete_league_team_signup_history",
+    );
+    expect(lastQuery()).toContain('changed_by_player_id: "p1"');
   });
 
   it("maps an application with its team and season", async () => {
@@ -173,7 +205,10 @@ describe("LeagueApplicationRepository", () => {
         league_team: {
           team_name: "Night Owls",
           season_id: "season-uuid",
-          league_season: { signup_end_date: "2026-12-20T00:00:00Z" },
+          league_season: {
+            signup_end_date: "2026-12-20T00:00:00Z",
+            signup_prio_end_date: "2026-12-15T00:00:00Z",
+          },
           league_team_players: [
             { player: { discord_id: "d1" } },
             { player: { discord_id: "d2" } },
@@ -190,6 +225,7 @@ describe("LeagueApplicationRepository", () => {
       vesaAffinityScore: 7.5,
       teamName: "Night Owls",
       signupEndDate: "2026-12-20T00:00:00Z",
+      signupPrioEndDate: "2026-12-15T00:00:00Z",
       playerDiscordIds: ["d1", "d2", "d3"],
     });
   });
@@ -204,11 +240,16 @@ describe("LeagueApplicationRepository", () => {
 
   it("writes a review only on the answers and review the reviewer loaded", async () => {
     customQuerySpy.mockResolvedValue({
-      update_league_team_applications: {
-        returning: [{ reviewed_at: "2026-12-05T00:00:00+00:00" }],
+      claim: {
+        returning: [
+          {
+            reviewed_at: "2026-12-05T00:00:00+00:00",
+            updated_at: "2026-12-05T00:00:00.12+00:00",
+          },
+        ],
       },
     });
-    const reviewedAt = await repo.setReview(
+    const saved = await repo.setReview(
       "team-uuid",
       { reviewStatus: "accepted", vesaAffinityScore: 8, reviewNotes: null },
       "reviewer-uuid",
@@ -216,19 +257,31 @@ describe("LeagueApplicationRepository", () => {
     );
 
     const query = lastQuery();
-    expect(reviewedAt).toBe("2026-12-05T00:00:00+00:00");
+    expect(saved).toEqual({
+      reviewedAt: "2026-12-05T00:00:00+00:00",
+      updatedAt: "2026-12-05T00:00:00.12+00:00",
+    });
     expect(query).toContain('review_status: "accepted"');
     expect(query).toContain("vesa_affinity_score: 8");
     expect(query).toContain("review_notes: null");
     expect(query).toContain('reviewed_by_player_id: "reviewer-uuid"');
     expect(query).toContain('updated_at: { _eq: "2026-12-02T00:00:00+00:00" }');
     expect(query).toContain("reviewed_at: { _is_null: true }");
+    // The review moves updated_at on, and a pending request with it.
+    const stamp = /updated_at: "([^"]+)"\s*}/.exec(query)![1];
+    expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(query.indexOf("claim:")).toBeLessThan(query.indexOf("requests:"));
+    expect(query).toContain(
+      'base_updated_at: { _eq: "2026-12-02T00:00:00+00:00" }',
+    );
+    expect(query).toContain(`base_updated_at: "${stamp}"`);
+    expect(query).toContain(
+      `league_team: { application: { updated_at: { _eq: "${stamp}" } } }`,
+    );
   });
 
   it("matches an earlier review's time when re-reviewing", async () => {
-    customQuerySpy.mockResolvedValue({
-      update_league_team_applications: { returning: [] },
-    });
+    customQuerySpy.mockResolvedValue({ claim: { returning: [] } });
     expect(
       await repo.setReview(
         "team-uuid",

@@ -3,7 +3,10 @@ import {
   LeagueDataRepository,
   RosterChangeData,
   SignupData,
+  SignupEditData,
+  SignupEditResult,
   SignupResult,
+  StoredTeamSignup,
   SubRequestData,
   WriteResult,
 } from "./league-data.repository";
@@ -15,7 +18,9 @@ import {
  *                      the primary refused (e.g. an invalid application) never reaches the shadow.
  * - Shadow failure   → the error is swallowed and reported via AlertSink; the command succeeds.
  *
- * Reads (getRosterDiscordIds) are served from the primary only.
+ * Reads (getRosterDiscordIds, getTeamSignup) are served from the primary only.
+ * An edit the primary didn't make (updatedAt null: someone else saved first)
+ * isn't mirrored.
  */
 export class MirrorLeagueRepository implements LeagueDataRepository {
   constructor(
@@ -48,6 +53,22 @@ export class MirrorLeagueRepository implements LeagueDataRepository {
     );
   }
 
+  async updateSignup(data: SignupEditData): Promise<SignupEditResult> {
+    const result = await this.primary.updateSignup(data);
+    if (result.updatedAt === null) {
+      return result;
+    }
+    return this.runMirrored(
+      "updateSignup",
+      async () => result,
+      () => this.shadow.updateSignup(data),
+    );
+  }
+
+  async getTeamSignup(teamId: string): Promise<StoredTeamSignup | null> {
+    return this.primary.getTeamSignup(teamId);
+  }
+
   async getRosterDiscordIds(): Promise<Map<string, string>> {
     return this.primary.getRosterDiscordIds();
   }
@@ -74,5 +95,43 @@ export class MirrorLeagueRepository implements LeagueDataRepository {
     }
 
     return result;
+  }
+}
+
+/** Brings a team's signup sheet row up to date with Nhost after a change. */
+export interface SignupSheetSync {
+  syncTeam(teamId: string): Promise<void>;
+}
+
+/**
+ * Copies a team's signup as Nhost stores it to its row in the signup sheet,
+ * for changes that don't go through MirrorLeagueRepository (answers edited on
+ * their own). Like the mirror, a sheet failure is reported via AlertSink and
+ * never fails the change, which Nhost has already made.
+ */
+export class SignupSheetMirror implements SignupSheetSync {
+  constructor(
+    private primary: LeagueDataRepository,
+    private sheet: { syncSignupRow(team: StoredTeamSignup): Promise<void> },
+    private alertService: AlertSink,
+  ) {}
+
+  async syncTeam(teamId: string): Promise<void> {
+    try {
+      const team = await this.primary.getTeamSignup(teamId);
+      if (team) {
+        await this.sheet.syncSignupRow(team);
+      }
+    } catch (error) {
+      const reason =
+        error instanceof Error ? (error.stack ?? error.message) : String(error);
+      try {
+        await this.alertService.error(
+          `SignupSheetMirror: sheet sync for team ${teamId} failed: ${reason}`,
+        );
+      } catch {
+        // Alert failure must not fail the change
+      }
+    }
   }
 }
