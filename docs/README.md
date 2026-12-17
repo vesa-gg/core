@@ -1,0 +1,29 @@
+# Core's docs: the rules every client follows
+
+Core holds VESA's business rules. The website (VESAWeb) and the Discord bot (scrim-bot) are clients: they call core, and they must follow these rules too, even where they enforce them themselves (for example, Discord checks, which core can't make).
+
+Core ships this folder in its package, so in a client repo it's at `node_modules/@vesa-gg/core/docs/`, at the core version that repo pins. Read it there. A client should never contradict a rule here; if one needs to, change the rule in core first.
+
+## Feature briefs
+
+What a feature must do, for whom, and its edge cases.
+
+- [Signup change requests](features/signup-change-requests.md): teams edit their signup until the priority deadline, then send requests that League admins approve or deny; change history and review status.
+
+## Architecture decision records
+
+One decision each, with why. Read the ones a change touches before making it.
+
+- [0001](adr/0001-signup-changes-after-deadline-are-requests.md): signup changes after the priority deadline are requests, not edits.
+- [0002](adr/0002-changed-applications-go-back-to-review-with-history.md): a changed application goes back to review, with a change history.
+- [0003](adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md): a request applies only to the signup version it was made against.
+- [0004](adr/0004-signup-permissions-are-split-into-scrims-and-league.md): signup permissions are split into `manage_signups_scrims` and `manage_signups_league`.
+- [0005](adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md): player details (name, Overstat, ELO) are saved even when a signup edit is refused.
+- [0006](adr/0006-only-new-players-must-be-in-the-league-discord.md): only players new to a team must be in the League Discord. The website follows it; the bot doesn't yet.
+
+## Adding a doc
+
+- A new feature gets a brief in `features/`, signed off before code.
+- A decision gets the next ADR number in `adr/`, linked from its brief and listed here.
+
+Other design notes (`auth-design.md`, `league-applications-plan.md`, `vesa-backend-migration-plan.md`, `REVIEWING.md`) are at core's repo root and aren't shipped in the package.
