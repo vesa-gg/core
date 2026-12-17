@@ -146,16 +146,21 @@ describe("LeagueApplicationRepository", () => {
 
   it("returns the new updated_at after an edit, recording history under it", async () => {
     customQuerySpy.mockResolvedValue({ claim: { affected_rows: 1 } });
+    jest
+      .spyOn(db, "insertPlayerIfNotExists")
+      .mockResolvedValue({
+        id: "p1",
+        discordId: "d1",
+        displayName: "Player 1",
+      } as never);
 
     const updatedAt = await repo.updateAnswers(
       "team-uuid",
       { why: "fun" },
       "2026-12-02",
       {
-        changedByPlayerId: "p1",
         source: "team_edit",
-        requestId: null,
-        approvedByPlayerId: null,
+        changedBy: { id: "d1", displayName: "Player 1" },
         before: { answers: { why: "x" } },
         after: { answers: { why: "fun" } },
         changedFields: ["answers.why"],
@@ -169,6 +174,7 @@ describe("LeagueApplicationRepository", () => {
     expect(lastQuery()).toContain(
       "unclaimed: delete_league_team_signup_history",
     );
+    expect(lastQuery()).toContain('changed_by_player_id: "p1"');
   });
 
   it("maps an application with its team and season", async () => {

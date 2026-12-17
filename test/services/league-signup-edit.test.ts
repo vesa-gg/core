@@ -98,6 +98,7 @@ describe("LeagueService signup edits", () => {
     overstat = provideMagickalMock(OverstatService);
     overstat.resolvePlayerOverstatLinks.mockImplementation(async (p) => p);
     requests = {
+      refusePlayersOnOtherTeams: jest.fn().mockResolvedValue(undefined),
       createSignupEditRequest: jest.fn().mockResolvedValue("req-1"),
       getSignupEditRequest: jest.fn(),
       listTeamSignupEditRequests: jest.fn().mockResolvedValue([]),
@@ -387,6 +388,27 @@ describe("LeagueService signup edits", () => {
         }),
       });
       expect(overstat.resolvePlayerOverstatLinks).toHaveBeenCalled();
+      expect(requests.refusePlayersOnOtherTeams).toHaveBeenCalledWith(
+        stored().seasonId,
+        ["player1id", "player2id", "player4id"],
+        "team-uuid",
+      );
+    });
+
+    it("refuses a request naming a player on another team, without storing it", async () => {
+      requests.refusePlayersOnOtherTeams.mockRejectedValueOnce(
+        new Error("Player 4 is already on Early Birds this season."),
+      );
+      await expect(
+        service.editSignup(
+          "team-uuid",
+          edit({ players: [player(1), player(2), player(4)] }),
+          editor,
+          LOADED,
+          AFTER_PRIO,
+        ),
+      ).rejects.toThrow(/already on Early Birds/);
+      expect(requests.createSignupEditRequest).not.toHaveBeenCalled();
     });
 
     it("refuses a request that breaks a signup rule", async () => {
@@ -457,7 +479,11 @@ describe("LeagueService signup edits", () => {
     it("approving claims the request, then applies it without touching the review", async () => {
       await expect(
         service.approveSignupEditRequest(admin, "req-1", "ok"),
-      ).resolves.toEqual({ updatedAt: "new-stamp" });
+      ).resolves.toEqual({
+        requestId: "req-1",
+        updatedAt: "new-stamp",
+        changedFields: ["teamNoDays", "player3"],
+      });
       expect(auth.can).toHaveBeenCalledWith(admin, "manage_signups_league");
       expect(requests.setSignupEditRequestStatus).toHaveBeenCalledWith(
         "req-1",
@@ -489,7 +515,7 @@ describe("LeagueService signup edits", () => {
     it("can still decide a request after the season starts", async () => {
       await expect(
         service.approveSignupEditRequest(admin, "req-1"),
-      ).resolves.toEqual({ updatedAt: "new-stamp" });
+      ).resolves.toMatchObject({ requestId: "req-1", updatedAt: "new-stamp" });
     });
 
     it("refuses anyone without manage_signups_league", async () => {
@@ -547,7 +573,9 @@ describe("LeagueService signup edits", () => {
     });
 
     it("denying records who and why, and changes nothing else", async () => {
-      await service.denySignupEditRequest(admin, "req-1", "Too late");
+      await expect(
+        service.denySignupEditRequest(admin, "req-1", "Too late"),
+      ).resolves.toEqual({ requestId: "req-1", status: "denied" });
       expect(requests.setSignupEditRequestStatus).toHaveBeenCalledWith(
         "req-1",
         "pending",
@@ -576,7 +604,9 @@ describe("LeagueService signup edits", () => {
 
     it("lets one of the team's players withdraw its open request", async () => {
       requests.getPendingSignupEditRequest.mockResolvedValueOnce(request());
-      await service.withdrawSignupEditRequest(editor, "team-uuid");
+      await expect(
+        service.withdrawSignupEditRequest(editor, "team-uuid"),
+      ).resolves.toEqual({ requestId: "req-1", status: "withdrawn" });
       expect(requests.setSignupEditRequestStatus).toHaveBeenCalledWith(
         "req-1",
         "pending",

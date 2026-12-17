@@ -255,8 +255,8 @@ export class LeagueService {
    * - Answers are checked against the team's form.
    * - Overstat links must be valid and match any stored link (see
    *   resolvePlayerOverstatLinks).
-   * - No player may be on another team this season (checked as it saves,
-   *   and again when a request is approved).
+   * - No player may be on another team this season (checked as it saves or
+   *   the request is made, and again when a request is approved).
    *
    * `loadedUpdatedAt` is the application's updatedAt as loaded: the change
    * is refused if a teammate saved since.
@@ -309,6 +309,9 @@ export class LeagueService {
 
     if (editMode.mode === "request") {
       const requests = this.requireEditRequests();
+      // Checked again when it's approved; refused now so the team hears
+      // straight away rather than when an admin gets to it.
+      await requests.refusePlayersOnOtherTeams(previous.seasonId, ids, teamId);
       const requestId = await requests.createSignupEditRequest({
         teamId,
         requestedBy: editedBy,
@@ -346,7 +349,7 @@ export class LeagueService {
   async withdrawSignupEditRequest(
     actor: DiscordUserRef,
     teamId: string,
-  ): Promise<void> {
+  ): Promise<{ requestId: string; status: "withdrawn" }> {
     await this.requireOwnTeam(actor, teamId);
     const requests = this.requireEditRequests();
     const request = await requests.getPendingSignupEditRequest(teamId);
@@ -361,6 +364,7 @@ export class LeagueService {
     ) {
       throw new LeagueApplicationStateError(NO_OPEN_REQUEST);
     }
+    return { requestId: request.id, status: "withdrawn" };
   }
 
   /**
@@ -407,7 +411,11 @@ export class LeagueService {
     actor: Actor,
     requestId: string,
     note: string | null = null,
-  ): Promise<{ updatedAt: string }> {
+  ): Promise<{
+    requestId: string;
+    updatedAt: string;
+    changedFields: string[];
+  }> {
     await this.requireSignupManager(actor);
     const requests = this.requireEditRequests();
     const request = await this.requirePendingRequest(requestId);
@@ -439,6 +447,7 @@ export class LeagueService {
       const proposed = { ...request.proposed, players };
       const before = storedSnapshot(team);
       const after = signupSnapshot(proposed);
+      const changedFields = changedSignupFields(before, after);
       const { updatedAt } = await this.repository.updateSignup({
         previous: team,
         ...this.editData(proposed),
@@ -454,7 +463,7 @@ export class LeagueService {
           approvedBy: actor,
           before,
           after,
-          changedFields: changedSignupFields(before, after),
+          changedFields,
           reviewStatusBefore: team.application.reviewStatus,
           reviewStatusAfter: team.application.reviewStatus,
         },
@@ -462,7 +471,7 @@ export class LeagueService {
       if (!updatedAt) {
         throw new LeagueApplicationStateError(STALE_REQUEST);
       }
-      return { updatedAt };
+      return { requestId, updatedAt, changedFields };
     } catch (error) {
       await requests.setSignupEditRequestStatus(
         requestId,
@@ -479,7 +488,7 @@ export class LeagueService {
     actor: Actor,
     requestId: string,
     note: string | null = null,
-  ): Promise<void> {
+  ): Promise<{ requestId: string; status: "denied" }> {
     await this.requireSignupManager(actor);
     await this.requirePendingRequest(requestId);
     if (
@@ -492,6 +501,7 @@ export class LeagueService {
     ) {
       throw new LeagueApplicationStateError(ALREADY_DECIDED);
     }
+    return { requestId, status: "denied" };
   }
 
   private editData(

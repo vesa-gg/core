@@ -195,6 +195,15 @@ export interface SignupEditRequest {
 
 /** Where signup edit requests are kept (Nhost; the sheet has no place for them). */
 export interface SignupEditRequestStore {
+  /**
+   * Throws, naming them, when any of these players (by Discord ID) is on
+   * another team this season that hasn't dropped or been rejected in review.
+   */
+  refusePlayersOnOtherTeams(
+    seasonId: string,
+    discordIds: string[],
+    exceptTeamId: string,
+  ): Promise<void>;
   /** Stores a request, marking the team's pending one, if any, replaced. Returns its ID. */
   createSignupEditRequest(request: {
     teamId: string;

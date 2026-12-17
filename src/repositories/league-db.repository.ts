@@ -8,17 +8,19 @@ import {
 import {
   LeagueSignupEditRequestRow,
   LeagueTeamPlayerInsert,
-  LeagueTeamSignupHistoryInsert,
-  LeagueTeamSignupHistoryRow,
 } from "../db/table.interfaces";
 import {
   SignupHistoryEntry,
   SignupSnapshot,
 } from "../models/league-signup-history";
-import { GqlInput } from "../db/graphql-literal";
 import { DiscordUserRef } from "../types/discord-ref";
 import { getPlayerOverstatUrl, OverstatService } from "../services/overstat";
 import { LeagueApplicationRepository } from "./league-application.repository";
+import {
+  asJson,
+  signupHistoryInsert,
+  toSignupHistoryEntry,
+} from "./signup-history";
 
 const FORM_CHANGED =
   "The application questions changed while you were filling them in. Reload the page and check your answers.";
@@ -32,7 +34,6 @@ import {
   SignupEditRequestStatus,
   SignupEditRequestStore,
   SignupEditResult,
-  SignupHistoryWrite,
   SignupResult,
   StoredTeamSignup,
   SubRequestData,
@@ -277,6 +278,18 @@ export class LeagueDbRepository
     return { updatedAt };
   }
 
+  async refusePlayersOnOtherTeams(
+    seasonId: string,
+    discordIds: string[],
+    exceptTeamId: string,
+  ): Promise<void> {
+    await this.db.refuseDiscordIdsOnOtherTeams(
+      seasonId,
+      discordIds,
+      exceptTeamId,
+    );
+  }
+
   async createSignupEditRequest(request: {
     teamId: string;
     requestedBy: DiscordUserRef;
@@ -292,7 +305,7 @@ export class LeagueDbRepository
       teamId: request.teamId,
       requestedByPlayerId: requester.id,
       previous: asJson(request.previous),
-      proposed: asJson(request.proposed),
+      proposed: asJson(storedProposal(request.proposed)),
       baseUpdatedAt: request.baseUpdatedAt,
     });
   }
@@ -506,6 +519,52 @@ function enumFromName<E extends Record<string, string | number>>(
   return value;
 }
 
+/**
+ * A proposal as stored in league_signup_edit_requests.proposed: rank,
+ * platform and division by name ("Gold", "pc", "Division2"), like
+ * league_team_players, so reordering an enum can't change what an old
+ * request says.
+ */
+function storedProposal(proposal: SignupEditProposal): unknown {
+  return {
+    ...proposal,
+    players: proposal.players.map((player) => ({
+      ...player,
+      rank: PlayerRank[player.rank],
+      platform: Platform[player.platform],
+      previous_season_vesa_division:
+        VesaDivision[player.previous_season_vesa_division],
+    })),
+  };
+}
+
+/** A stored proposal back as the service uses it (see storedProposal). */
+function proposalFromStored(stored: unknown): SignupEditProposal {
+  const proposal = stored as Omit<SignupEditProposal, "players"> & {
+    players: (Omit<
+      SheetsPlayer,
+      "rank" | "platform" | "previous_season_vesa_division"
+    > & {
+      rank: string;
+      platform: string;
+      previous_season_vesa_division: string;
+    })[];
+  };
+  return {
+    ...proposal,
+    players: proposal.players.map((player) => ({
+      ...player,
+      rank: enumFromName(PlayerRank, player.rank, "rank"),
+      platform: enumFromName(Platform, player.platform, "platform"),
+      previous_season_vesa_division: enumFromName(
+        VesaDivision,
+        player.previous_season_vesa_division,
+        "division",
+      ),
+    })) as SignupEditProposal["players"],
+  };
+}
+
 function toSignupEditRequest(
   row: LeagueSignupEditRequestRow,
 ): SignupEditRequest {
@@ -520,63 +579,11 @@ function toSignupEditRequest(
     },
     requestedAt: row.requestedAt,
     previous: row.previous as SignupSnapshot,
-    proposed: row.proposed as SignupEditProposal,
+    proposed: proposalFromStored(row.proposed),
     baseUpdatedAt: row.baseUpdatedAt,
     status: row.status,
     decidedBy: row.decidedByName,
     decidedAt: row.decidedAt,
     decisionNote: row.decisionNote,
   };
-}
-
-export function toSignupHistoryEntry(
-  row: LeagueTeamSignupHistoryRow,
-): SignupHistoryEntry {
-  return {
-    id: row.id,
-    teamId: row.teamId,
-    changedAt: row.changedAt,
-    changedBy: { discordId: row.changedByDiscordId, name: row.changedByName },
-    source: row.source,
-    requestId: row.requestId,
-    approvedBy: row.approvedByName,
-    before: row.before as SignupHistoryEntry["before"],
-    after: row.after as SignupHistoryEntry["after"],
-    changedFields: row.changedFields,
-    reviewStatusBefore: row.reviewStatusBefore,
-    reviewStatusAfter: row.reviewStatusAfter,
-  };
-}
-
-/** A change history row as stored: the people as player IDs, the snapshots as JSON. */
-export async function signupHistoryInsert(
-  db: DB,
-  history: SignupHistoryWrite,
-): Promise<LeagueTeamSignupHistoryInsert> {
-  const changedBy = await db.insertPlayerIfNotExists(
-    history.changedBy.id,
-    history.changedBy.displayName,
-  );
-  const approvedBy = history.approvedBy
-    ? await db.insertPlayerIfNotExists(
-        history.approvedBy.id,
-        history.approvedBy.displayName,
-      )
-    : null;
-  return {
-    changedByPlayerId: changedBy.id,
-    source: history.source,
-    requestId: history.requestId ?? null,
-    approvedByPlayerId: approvedBy?.id ?? null,
-    before: asJson(history.before),
-    after: asJson(history.after),
-    changedFields: history.changedFields,
-    reviewStatusBefore: history.reviewStatusBefore,
-    reviewStatusAfter: history.reviewStatusAfter,
-  };
-}
-
-/** Through JSON, so optional fields left undefined are dropped. */
-function asJson(value: unknown): GqlInput {
-  return JSON.parse(JSON.stringify(value)) as GqlInput;
 }

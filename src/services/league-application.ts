@@ -23,10 +23,6 @@ import {
   signupChangesSinceReview,
   SignupHistoryEntry,
 } from "../models/league-signup-history";
-import {
-  signupHistoryInsert,
-  toSignupHistoryEntry,
-} from "../repositories/league-db.repository";
 import { AuthService, PermissionSubject } from "./auth";
 
 /** The caller may not do this (not on the team, or not a reviewer). */
@@ -240,7 +236,7 @@ export class LeagueApplicationService {
       teamId,
       answers,
       loadedUpdatedAt,
-      await signupHistoryInsert(this.db, {
+      {
         source: "team_edit",
         changedBy: actor,
         before: { answers: application.answers },
@@ -248,7 +244,7 @@ export class LeagueApplicationService {
         changedFields,
         reviewStatusBefore: application.reviewStatus,
         reviewStatusAfter: "pending",
-      }),
+      },
     );
     if (!updatedAt) {
       // Changed between the read above and the write: a teammate's save or
@@ -295,8 +291,7 @@ export class LeagueApplicationService {
     teamId: string,
   ): Promise<SignupHistoryEntry[]> {
     await this.requireReviewer(actor);
-    const rows = await this.db.getLeagueTeamSignupHistory([teamId]);
-    return rows.map(toSignupHistoryEntry);
+    return this.repository.listSignupHistory([teamId]);
   }
 
   private async withChangesSinceReview(
@@ -305,11 +300,7 @@ export class LeagueApplicationService {
     const reviewed = applications.filter((a) => a.reviewedAt);
     const history =
       reviewed.length > 0
-        ? (
-            await this.db.getLeagueTeamSignupHistory(
-              reviewed.map((a) => a.teamId),
-            )
-          ).map(toSignupHistoryEntry)
+        ? await this.repository.listSignupHistory(reviewed.map((a) => a.teamId))
         : [];
     return applications.map((application) => ({
       ...application,

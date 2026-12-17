@@ -391,7 +391,7 @@ describe("LeagueApplicationService", () => {
         "season-uuid",
       );
 
-      expect(historySpy).toHaveBeenCalledWith(["team-uuid"]);
+      expect(historySpy).toHaveBeenCalledWith(["team-uuid"], undefined);
       expect(listed[0].changesSinceReview).toEqual({
         previousReviewStatus: "accepted",
         since: "2026-12-06T00:00:00Z",

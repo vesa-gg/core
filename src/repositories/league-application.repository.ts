@@ -1,5 +1,7 @@
 import { DB, historyStatements } from "../db/db";
-import { LeagueTeamSignupHistoryInsert } from "../db/table.interfaces";
+import { SignupHistoryEntry } from "../models/league-signup-history";
+import { SignupHistoryWrite } from "./league-data.repository";
+import { signupHistoryInsert, toSignupHistoryEntry } from "./signup-history";
 import { GqlInput, gqlLiteral } from "../db/graphql-literal";
 import {
   ApplicationQuestion,
@@ -274,6 +276,18 @@ export class LeagueApplicationRepository {
   }
 
   /**
+   * These teams' signup change histories, oldest first; only changes after
+   * `after` when given.
+   */
+  async listSignupHistory(
+    teamIds: string[],
+    after?: string,
+  ): Promise<SignupHistoryEntry[]> {
+    const rows = await this.db.getLeagueTeamSignupHistory(teamIds, after);
+    return rows.map(toSignupHistoryEntry);
+  }
+
+  /**
    * Replaces the answers if the application is still pending and unchanged
    * since `loadedUpdatedAt` (its updated_at as read, passed back exactly).
    * Returns the new updated_at, or null when nothing was changed.
@@ -282,8 +296,11 @@ export class LeagueApplicationRepository {
     teamId: string,
     answers: LeagueApplicationAnswers,
     loadedUpdatedAt: string,
-    history?: LeagueTeamSignupHistoryInsert,
+    history?: SignupHistoryWrite,
   ): Promise<string | null> {
+    const historyRow = history
+      ? await signupHistoryInsert(this.db, history)
+      : undefined;
     // Any review status: an edit sends a reviewed application back to
     // pending, so reviewers see the new answers. The history row is written
     // in the same request, and only kept if the update took.
@@ -302,7 +319,7 @@ export class LeagueApplicationRepository {
           })}
         ) {
           affected_rows
-        }${history ? historyStatements(teamId, stamp, history) : ""}
+        }${historyRow ? historyStatements(teamId, stamp, historyRow) : ""}
       }
     `)) as unknown as {
       claim: { affected_rows: number };

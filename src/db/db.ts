@@ -1562,11 +1562,39 @@ export abstract class DB {
     playerIds: string[],
     exceptTeamId: string,
   ): Promise<void> {
+    await this.refuseOnOtherTeams(
+      seasonId,
+      `player_id: { _in: ${gqlLiteral(playerIds)} }`,
+      exceptTeamId,
+    );
+  }
+
+  /**
+   * As refusePlayersOnOtherTeams, by Discord ID: for players who may not
+   * have a players row yet, such as those named in a signup edit request.
+   */
+  async refuseDiscordIdsOnOtherTeams(
+    seasonId: string,
+    discordIds: string[],
+    exceptTeamId: string,
+  ): Promise<void> {
+    await this.refuseOnOtherTeams(
+      seasonId,
+      `player: { discord_id: { _in: ${gqlLiteral(discordIds)} } }`,
+      exceptTeamId,
+    );
+  }
+
+  private async refuseOnOtherTeams(
+    seasonId: string,
+    playerWhere: string,
+    exceptTeamId: string,
+  ): Promise<void> {
     const result = (await this.customQuery(`
       query LeagueSignupEditCheck {
         league_team_players(
           where: {
-            player_id: { _in: ${gqlLiteral(playerIds)} }
+            ${playerWhere}
             league_team: { _and: [${activeLeagueTeams(seasonId)}, { id: { _neq: ${gqlLiteral(exceptTeamId)} } }] }
           }
         ) {

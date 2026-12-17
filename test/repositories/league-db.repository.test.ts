@@ -12,6 +12,7 @@ import {
 } from "../../src/models/league-models";
 import { DiscordUserRef } from "../../src/types/discord-ref";
 import { DbMock } from "../mocks/db.mock";
+import { signupSnapshot } from "../../src/models/league-signup-history";
 import { Player } from "../../src/models/Player";
 import { LeagueTeamPlayerInsert } from "../../src/db/table.interfaces";
 import { OverstatService } from "../../src/services/overstat";
@@ -585,6 +586,89 @@ describe("LeagueDbRepository", () => {
 
       expect(result.size).toBe(0);
       expect(getLeagueRosterMapSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("signup edit requests", () => {
+    it("stores a proposal's rank, platform and division by name, and reads them back", async () => {
+      jest
+        .spyOn(mockDb, "insertPlayerIfNotExists")
+        .mockResolvedValue(dbPlayer1);
+      const insertSpy = jest
+        .spyOn(mockDb, "insertLeagueSignupEditRequest")
+        .mockResolvedValue("req-1");
+      const proposed = {
+        teamName: "Team Alpha",
+        teamNoDays: "Mondays",
+        teamCompKnowledge: "Lots",
+        players: [player1, player2, player3] as [
+          SheetsPlayer,
+          SheetsPlayer,
+          SheetsPlayer,
+        ],
+        additionalComments: "",
+        answers: validAnswers(),
+      };
+      await repo.createSignupEditRequest({
+        teamId: "team-uuid",
+        requestedBy: { id: "player1id", displayName: "Player 1" },
+        previous: signupSnapshot(proposed),
+        proposed,
+        baseUpdatedAt: "loaded",
+      });
+      const stored = insertSpy.mock.calls[0][0].proposed as {
+        players: Record<string, unknown>[];
+      };
+      expect(
+        stored.players.map((p) => [
+          p.rank,
+          p.platform,
+          p.previous_season_vesa_division,
+        ]),
+      ).toEqual([
+        ["Bronze", "pc", "Division1"],
+        ["Silver", "playstation", "Division2"],
+        ["Gold", "xbox", "None"],
+      ]);
+
+      jest.spyOn(mockDb, "getLeagueSignupEditRequests").mockResolvedValue([
+        {
+          id: "req-1",
+          teamId: "team-uuid",
+          teamName: "Team Alpha",
+          seasonId: "season-uuid",
+          requestedByPlayerId: "p1-uuid",
+          requestedByDiscordId: "player1id",
+          requestedByName: "Player 1",
+          requestedAt: "2026-01-01T00:00:00Z",
+          previous: {},
+          proposed: JSON.parse(JSON.stringify(stored)),
+          baseUpdatedAt: "loaded",
+          status: "pending",
+          decidedByPlayerId: null,
+          decidedByName: null,
+          decidedAt: null,
+          decisionNote: null,
+        },
+      ]);
+      const request = await repo.getSignupEditRequest("req-1");
+      expect(request?.proposed).toEqual(proposed);
+    });
+
+    it("checks a request's players by Discord ID", async () => {
+      const refuseSpy = jest
+        .spyOn(mockDb, "refuseDiscordIdsOnOtherTeams")
+        .mockResolvedValue(undefined);
+      await repo.refusePlayersOnOtherTeams(
+        "season-uuid",
+        ["player1id", "player2id", "player3id"],
+        "team-uuid",
+      );
+      expect(refuseSpy).toHaveBeenCalledWith(
+        "season-uuid",
+        ["player1id", "player2id", "player3id"],
+        "team-uuid",
+      );
     });
   });
 });
