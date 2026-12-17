@@ -1,6 +1,6 @@
 # Signup change requests
 
-_Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)._
+_Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md)._
 
 ## Problem
 
@@ -9,7 +9,7 @@ League placements start when a season's priority signup window ends. A team can 
 ## Users
 
 - **Team players:** any of the team's three players. They edit their own signup and send change requests.
-- **League admins (`manage_signups_league`):** they approve or deny change requests.
+- **League admins (`manage_signups_league`, ADR 0004):** they approve or deny change requests.
 - **Application reviewers (`league_application_reviewer`):** they see changed applications come back for review, with what changed.
 
 ## Requirements
