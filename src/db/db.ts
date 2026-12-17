@@ -1315,6 +1315,9 @@ export abstract class DB {
           })}
         ) {
           affected_rows
+          returning {
+            updated_at
+          }
         }
         team: update_league_teams(
           where: {
@@ -1331,8 +1334,12 @@ export abstract class DB {
           affected_rows
         }${playerUpdates}${options.history ? historyStatements(teamId, stamp, options.history) : ""}
       }
-    `)) as unknown as { claim: { affected_rows: number } };
-    return result.claim.affected_rows === 1 ? stamp : null;
+    `)) as unknown as {
+      claim: { affected_rows: number; returning: { updated_at: string }[] };
+    };
+    // The stored value, as Hasura formats it ("...00.12+00:00"), so the
+    // caller can pass it back and match what a fresh read returns.
+    return result.claim.returning[0]?.updated_at ?? null;
   }
 
   /**

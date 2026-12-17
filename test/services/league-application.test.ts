@@ -282,6 +282,44 @@ describe("LeagueApplicationService", () => {
       });
     });
 
+    it("checks a rejected team's players before putting it back in the season", async () => {
+      jest
+        .spyOn(repo, "getApplication")
+        .mockResolvedValue(stored({ reviewStatus: "rejected" }));
+      const refuseSpy = jest
+        .spyOn(repo, "refusePlayersOnOtherTeams")
+        .mockRejectedValue(new Error("Ace is already on Hawks this season."));
+      const updateSpy = jest.spyOn(repo, "updateAnswers");
+      await expect(
+        service.editTeamApplication(
+          player,
+          "team-uuid",
+          { ...validAnswers(), howFoundVesa: "A friend" },
+          loadedAt,
+          now,
+        ),
+      ).rejects.toThrow("already on Hawks");
+      expect(refuseSpy).toHaveBeenCalledWith(
+        stored().seasonId,
+        stored().playerDiscordIds,
+        "team-uuid",
+      );
+      expect(updateSpy).not.toHaveBeenCalled();
+    });
+
+    it("doesn't check the roster again for a team that was never rejected", async () => {
+      const refuseSpy = jest.spyOn(repo, "refusePlayersOnOtherTeams");
+      jest.spyOn(repo, "updateAnswers").mockResolvedValue("2026-12-09T00:00:00Z");
+      await service.editTeamApplication(
+        player,
+        "team-uuid",
+        { ...validAnswers(), howFoundVesa: "A friend" },
+        loadedAt,
+        now,
+      );
+      expect(refuseSpy).not.toHaveBeenCalled();
+    });
+
     it("refuses an edit that changes nothing", async () => {
       await expect(
         service.editTeamApplication(
@@ -407,7 +445,10 @@ describe("LeagueApplicationService", () => {
       canSpy.mockResolvedValue(true);
       const setReviewSpy = jest
         .spyOn(repo, "setReview")
-        .mockResolvedValue("2026-12-10T00:00:00Z");
+        .mockResolvedValue({
+          reviewedAt: "2026-12-10T00:00:00Z",
+          updatedAt: "2026-12-10T00:00:00.5+00:00",
+        });
       const review = {
         reviewStatus: "accepted" as const,
         vesaAffinityScore: 9,
@@ -431,6 +472,8 @@ describe("LeagueApplicationService", () => {
         ...review,
         reviewedByPlayerId: "reviewer-player",
         reviewedAt: "2026-12-10T00:00:00Z",
+        // Passed back for the next review or edit.
+        updatedAt: "2026-12-10T00:00:00.5+00:00",
       });
     });
 

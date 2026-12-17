@@ -127,7 +127,9 @@ describe("LeagueApplicationRepository", () => {
   });
 
   it("only updates answers nobody changed since, sending them back to pending", async () => {
-    customQuerySpy.mockResolvedValue({ claim: { affected_rows: 0 } });
+    customQuerySpy.mockResolvedValue({
+      claim: { affected_rows: 0, returning: [] },
+    });
 
     expect(
       await repo.updateAnswers(
@@ -145,14 +147,17 @@ describe("LeagueApplicationRepository", () => {
   });
 
   it("returns the new updated_at after an edit, recording history under it", async () => {
-    customQuerySpy.mockResolvedValue({ claim: { affected_rows: 1 } });
-    jest
-      .spyOn(db, "insertPlayerIfNotExists")
-      .mockResolvedValue({
-        id: "p1",
-        discordId: "d1",
-        displayName: "Player 1",
-      } as never);
+    customQuerySpy.mockResolvedValue({
+      claim: {
+        affected_rows: 1,
+        returning: [{ updated_at: "2026-12-16T05:00:00.12+00:00" }],
+      },
+    });
+    jest.spyOn(db, "insertPlayerIfNotExists").mockResolvedValue({
+      id: "p1",
+      discordId: "d1",
+      displayName: "Player 1",
+    } as never);
 
     const updatedAt = await repo.updateAnswers(
       "team-uuid",
@@ -168,9 +173,11 @@ describe("LeagueApplicationRepository", () => {
         reviewStatusAfter: "pending",
       },
     );
-    expect(updatedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
-    expect(lastQuery()).toContain(`updated_at: "${updatedAt}"`);
-    expect(lastQuery()).toContain(`application_updated_at: "${updatedAt}"`);
+    // The stored value, as Hasura writes it, not the stamp sent.
+    expect(updatedAt).toBe("2026-12-16T05:00:00.12+00:00");
+    const stamp = /updated_at: "([^"]+)", review_status/.exec(lastQuery())![1];
+    expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(lastQuery()).toContain(`application_updated_at: "${stamp}"`);
     expect(lastQuery()).toContain(
       "unclaimed: delete_league_team_signup_history",
     );
@@ -229,11 +236,16 @@ describe("LeagueApplicationRepository", () => {
 
   it("writes a review only on the answers and review the reviewer loaded", async () => {
     customQuerySpy.mockResolvedValue({
-      update_league_team_applications: {
-        returning: [{ reviewed_at: "2026-12-05T00:00:00+00:00" }],
+      claim: {
+        returning: [
+          {
+            reviewed_at: "2026-12-05T00:00:00+00:00",
+            updated_at: "2026-12-05T00:00:00.12+00:00",
+          },
+        ],
       },
     });
-    const reviewedAt = await repo.setReview(
+    const saved = await repo.setReview(
       "team-uuid",
       { reviewStatus: "accepted", vesaAffinityScore: 8, reviewNotes: null },
       "reviewer-uuid",
@@ -241,19 +253,31 @@ describe("LeagueApplicationRepository", () => {
     );
 
     const query = lastQuery();
-    expect(reviewedAt).toBe("2026-12-05T00:00:00+00:00");
+    expect(saved).toEqual({
+      reviewedAt: "2026-12-05T00:00:00+00:00",
+      updatedAt: "2026-12-05T00:00:00.12+00:00",
+    });
     expect(query).toContain('review_status: "accepted"');
     expect(query).toContain("vesa_affinity_score: 8");
     expect(query).toContain("review_notes: null");
     expect(query).toContain('reviewed_by_player_id: "reviewer-uuid"');
     expect(query).toContain('updated_at: { _eq: "2026-12-02T00:00:00+00:00" }');
     expect(query).toContain("reviewed_at: { _is_null: true }");
+    // The review moves updated_at on, and a pending request with it.
+    const stamp = /updated_at: "([^"]+)"\s*}/.exec(query)![1];
+    expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(query.indexOf("claim:")).toBeLessThan(query.indexOf("requests:"));
+    expect(query).toContain(
+      'base_updated_at: { _eq: "2026-12-02T00:00:00+00:00" }',
+    );
+    expect(query).toContain(`base_updated_at: "${stamp}"`);
+    expect(query).toContain(
+      `league_team: { application: { updated_at: { _eq: "${stamp}" } } }`,
+    );
   });
 
   it("matches an earlier review's time when re-reviewing", async () => {
-    customQuerySpy.mockResolvedValue({
-      update_league_team_applications: { returning: [] },
-    });
+    customQuerySpy.mockResolvedValue({ claim: { returning: [] } });
     expect(
       await repo.setReview(
         "team-uuid",

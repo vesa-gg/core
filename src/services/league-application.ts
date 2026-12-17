@@ -1,3 +1,4 @@
+import { sameInstant } from "../utility/timestamps";
 import { DB } from "../db/db";
 import {
   ApplicationQuestionInput,
@@ -220,7 +221,7 @@ export class LeagueApplicationService {
     }
     const form = await this.requireForm(application.formId);
     const answers = validateLeagueApplication(form.questions, rawAnswers);
-    if (application.updatedAt !== loadedUpdatedAt) {
+    if (!sameInstant(application.updatedAt, loadedUpdatedAt)) {
       throw new LeagueApplicationStateError(STALE_EDIT);
     }
     const changedFields = changedSignupFields(
@@ -230,6 +231,15 @@ export class LeagueApplicationService {
     if (changedFields.length === 0) {
       throw new LeagueApplicationStateError(
         "Nothing changed, so there's nothing to save",
+      );
+    }
+    if (application.reviewStatus === "rejected") {
+      // The edit sends it back to pending, which puts the team back in the
+      // season: its players mustn't have joined another team since.
+      await this.repository.refusePlayersOnOtherTeams(
+        application.seasonId,
+        application.playerDiscordIds,
+        teamId,
       );
     }
     const updatedAt = await this.repository.updateAnswers(
@@ -340,7 +350,7 @@ export class LeagueApplicationService {
       );
     }
     if (
-      application.updatedAt !== loaded.updatedAt ||
+      !sameInstant(application.updatedAt, loaded.updatedAt) ||
       application.reviewedAt !== loaded.reviewedAt
     ) {
       throw new LeagueApplicationStateError(STALE_REVIEW);
@@ -349,20 +359,21 @@ export class LeagueApplicationService {
       actor.id,
       actor.displayName,
     );
-    const reviewedAt = await this.repository.setReview(
+    const saved = await this.repository.setReview(
       teamId,
       review,
       reviewer.id,
       loaded,
     );
-    if (!reviewedAt) {
+    if (!saved) {
       throw new LeagueApplicationStateError(STALE_REVIEW);
     }
     return {
       ...application,
       ...review,
       reviewedByPlayerId: reviewer.id,
-      reviewedAt,
+      reviewedAt: saved.reviewedAt,
+      updatedAt: saved.updatedAt,
     };
   }
 
@@ -411,7 +422,7 @@ export class LeagueApplicationService {
     if (form.lockedAt) {
       throw new LeagueApplicationStateError(LOCKED_FORM);
     }
-    if (form.updatedAt !== loadedUpdatedAt) {
+    if (!sameInstant(form.updatedAt, loadedUpdatedAt)) {
       throw new LeagueApplicationStateError(STALE_FORM);
     }
     const checked = checkForm(name, questions);
@@ -427,7 +438,10 @@ export class LeagueApplicationService {
       // The repository makes a stale or locked save fail rather than half
       // apply; tell that apart from other failures by reading the form again.
       const now = await this.repository.getForm(formId);
-      if (now && (now.lockedAt || now.updatedAt !== loadedUpdatedAt)) {
+      if (
+        now &&
+        (now.lockedAt || !sameInstant(now.updatedAt, loadedUpdatedAt))
+      ) {
         throw new LeagueApplicationStateError(
           now.lockedAt ? LOCKED_FORM : STALE_FORM,
         );

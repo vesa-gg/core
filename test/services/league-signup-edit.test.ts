@@ -602,6 +602,14 @@ describe("LeagueService signup edits", () => {
       expect(listed[0].current).toEqual(stored());
     });
 
+    it('lists requests of every status with "all"', async () => {
+      await service.listSignupEditRequests(admin, "season-uuid", "all");
+      expect(requests.listSignupEditRequests).toHaveBeenCalledWith(
+        "season-uuid",
+        undefined,
+      );
+    });
+
     it("lets one of the team's players withdraw its open request", async () => {
       requests.getPendingSignupEditRequest.mockResolvedValueOnce(request());
       await expect(

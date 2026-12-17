@@ -279,6 +279,22 @@ export class LeagueApplicationRepository {
    * These teams' signup change histories, oldest first; only changes after
    * `after` when given.
    */
+  /**
+   * Throws, naming them, when any of these players (by Discord ID) is on
+   * another team this season that hasn't dropped or been rejected in review.
+   */
+  async refusePlayersOnOtherTeams(
+    seasonId: string,
+    discordIds: string[],
+    exceptTeamId: string,
+  ): Promise<void> {
+    await this.db.refuseDiscordIdsOnOtherTeams(
+      seasonId,
+      discordIds,
+      exceptTeamId,
+    );
+  }
+
   async listSignupHistory(
     teamIds: string[],
     after?: string,
@@ -319,33 +335,45 @@ export class LeagueApplicationRepository {
           })}
         ) {
           affected_rows
+          returning {
+            updated_at
+          }
         }${historyRow ? historyStatements(teamId, stamp, historyRow) : ""}
       }
     `)) as unknown as {
-      claim: { affected_rows: number };
+      claim: { affected_rows: number; returning: { updated_at: string }[] };
     };
-    return result.claim.affected_rows === 1 ? stamp : null;
+    // The stored value, as Hasura formats it ("...00.12+00:00"), so the
+    // caller can pass it back and match what a fresh read returns.
+    return result.claim.returning[0]?.updated_at ?? null;
   }
 
   /**
    * Records a review if the application is unchanged since the reviewer
    * loaded it: same updated_at (answers) and reviewed_at (earlier review), as
-   * read and passed back exactly. Returns the new reviewed_at, or null when
-   * nothing was changed.
+   * read and passed back exactly. Returns the new reviewed_at and updated_at,
+   * or null when nothing was changed.
+   *
+   * The review moves updated_at on too, so a team that loaded the
+   * application before the review can't save over it unawares (their save
+   * would quietly undo it). A review doesn't change the signup, so the
+   * team's pending edit request, made against the old updated_at, is moved
+   * on with it in the same transaction and stays approvable.
    */
   async setReview(
     teamId: string,
     review: LeagueApplicationReview,
     reviewedByPlayerId: string,
     loaded: { updatedAt: string; reviewedAt: string | null },
-  ): Promise<string | null> {
+  ): Promise<{ reviewedAt: string; updatedAt: string } | null> {
     const reviewedAt =
       loaded.reviewedAt === null
         ? "{ _is_null: true }"
         : `{ _eq: ${gqlLiteral(loaded.reviewedAt)} }`;
+    const stamp = new Date().toISOString();
     const result = (await this.db.customQuery(`
       mutation SetLeagueApplicationReview {
-        update_league_team_applications(
+        claim: update_league_team_applications(
           where: {
             team_id: { _eq: ${gqlLiteral(teamId)} }
             updated_at: { _eq: ${gqlLiteral(loaded.updatedAt)} }
@@ -357,19 +385,33 @@ export class LeagueApplicationRepository {
             review_notes: ${gqlLiteral(review.reviewNotes)}
             reviewed_by_player_id: ${gqlLiteral(reviewedByPlayerId)}
             reviewed_at: "now"
+            updated_at: ${gqlLiteral(stamp)}
           }
         ) {
           returning {
             reviewed_at
+            updated_at
           }
+        }
+        requests: update_league_signup_edit_requests(
+          where: {
+            team_id: { _eq: ${gqlLiteral(teamId)} }
+            status: { _eq: "pending" }
+            base_updated_at: { _eq: ${gqlLiteral(loaded.updatedAt)} }
+            league_team: { application: { updated_at: { _eq: ${gqlLiteral(stamp)} } } }
+          }
+          _set: { base_updated_at: ${gqlLiteral(stamp)} }
+        ) {
+          affected_rows
         }
       }
     `)) as unknown as {
-      update_league_team_applications: { returning: { reviewed_at: string }[] };
+      claim: { returning: { reviewed_at: string; updated_at: string }[] };
     };
-    return (
-      result.update_league_team_applications.returning[0]?.reviewed_at ?? null
-    );
+    const row = result.claim.returning[0];
+    return row
+      ? { reviewedAt: row.reviewed_at, updatedAt: row.updated_at }
+      : null;
   }
 }
 

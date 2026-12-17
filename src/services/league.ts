@@ -1,3 +1,4 @@
+import { sameInstant } from "../utility/timestamps";
 import { Actor, DiscordUserRef } from "../types/discord-ref";
 import {
   LeaguePlayer,
@@ -285,7 +286,7 @@ export class LeagueService {
       edit.answers === undefined
         ? application.answers
         : validateLeagueApplication(application.form.questions, edit.answers);
-    if (application.updatedAt !== loadedUpdatedAt) {
+    if (!sameInstant(application.updatedAt, loadedUpdatedAt)) {
       throw new LeagueApplicationStateError(STALE_SIGNUP_EDIT);
     }
     const players = (await this.overstatService.resolvePlayerOverstatLinks(
@@ -369,18 +370,18 @@ export class LeagueService {
 
   /**
    * A season's signup edit requests, newest first (only pending ones by
-   * default), each with the team's signup as it is now to compare against.
+   * default; "all" for every status), each with the team's signup as it is now to compare against.
    * For manage_signups_league.
    */
   async listSignupEditRequests(
     actor: PermissionSubject,
     seasonId: string,
-    status: SignupEditRequestStatus | undefined = "pending",
+    status: SignupEditRequestStatus | "all" = "pending",
   ): Promise<SignupEditRequestForReview[]> {
     await this.requireSignupManager(actor);
     const requests = await this.requireEditRequests().listSignupEditRequests(
       seasonId,
-      status,
+      status === "all" ? undefined : status,
     );
     const current = new Map<string, StoredTeamSignup | null>();
     for (const teamId of new Set(requests.map((r) => r.teamId))) {
@@ -393,7 +394,7 @@ export class LeagueService {
         current: team,
         stale:
           request.status === "pending" &&
-          team?.application?.updatedAt !== request.baseUpdatedAt,
+          !sameInstant(team?.application?.updatedAt, request.baseUpdatedAt),
       };
     });
   }
@@ -425,7 +426,7 @@ export class LeagueService {
         "This team has dropped or no longer has an application, so the request can't be applied. Deny it instead.",
       );
     }
-    if (team.application.updatedAt !== request.baseUpdatedAt) {
+    if (!sameInstant(team.application.updatedAt, request.baseUpdatedAt)) {
       throw new LeagueApplicationStateError(STALE_REQUEST);
     }
     // Claim the request first, so a withdraw or another admin's decision

@@ -231,14 +231,22 @@ describe("DB.updateLeagueSignup", () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  const STORED = "2026-12-16T05:00:00.12+00:00";
+  /** The updated_at the claim sets, from a mutation's text. */
+  const claimStamp = (mutation: string): string =>
+    /_set: {updated_at: "([^"]+)"/.exec(mutation)![1];
+
   it("claims the application first, and changes the rest only under that claim", async () => {
     const db = new DbMock();
     const spy = jest
       .spyOn(db, "customQuery")
       .mockResolvedValueOnce({ league_team_players: [] })
-      .mockResolvedValueOnce({ claim: { affected_rows: 1 } });
+      .mockResolvedValueOnce({
+        claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
+      });
 
-    const stamp = await update(db, { why: "fun" });
+    const updatedAt = await update(db, { why: "fun" });
+    const stamp = claimStamp(spy.mock.calls[1][0] as string);
 
     const check = spy.mock.calls[0][0] as string;
     expect(check).toContain('id: { _neq: "team-uuid" }');
@@ -254,6 +262,9 @@ describe("DB.updateLeagueSignup", () => {
       expect(mutation).toContain(`slot${slot}: update_league_team_players`);
     }
     expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT/);
+    // The stored value comes back, as Hasura writes it, not the stamp sent.
+    expect(mutation).toMatch(/returning\s*{\s*updated_at\s*}/);
+    expect(updatedAt).toBe(STORED);
   });
 
   it("sets the review back to pending when asked", async () => {
@@ -261,7 +272,9 @@ describe("DB.updateLeagueSignup", () => {
     const spy = jest
       .spyOn(db, "customQuery")
       .mockResolvedValueOnce({ league_team_players: [] })
-      .mockResolvedValueOnce({ claim: { affected_rows: 1 } });
+      .mockResolvedValueOnce({
+        claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
+      });
     await update(db, undefined, { resetReview: true });
     expect(spy.mock.calls[1][0]).toContain('review_status: "pending"');
   });
@@ -271,8 +284,10 @@ describe("DB.updateLeagueSignup", () => {
     const spy = jest
       .spyOn(db, "customQuery")
       .mockResolvedValueOnce({ league_team_players: [] })
-      .mockResolvedValueOnce({ claim: { affected_rows: 1 } });
-    const stamp = await DB.prototype.updateLeagueSignup.apply(db, [
+      .mockResolvedValueOnce({
+        claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
+      });
+    await DB.prototype.updateLeagueSignup.apply(db, [
       "team-uuid",
       "season-uuid",
       team,
@@ -294,6 +309,7 @@ describe("DB.updateLeagueSignup", () => {
       },
     ]);
     const mutation = spy.mock.calls[1][0] as string;
+    const stamp = claimStamp(mutation);
     const claim = mutation.indexOf("claim:");
     const history = mutation.indexOf(
       "history: insert_league_team_signup_history_one",
@@ -315,7 +331,7 @@ describe("DB.updateLeagueSignup", () => {
     jest
       .spyOn(db, "customQuery")
       .mockResolvedValueOnce({ league_team_players: [] })
-      .mockResolvedValueOnce({ claim: { affected_rows: 0 } });
+      .mockResolvedValueOnce({ claim: { affected_rows: 0, returning: [] } });
     await expect(update(db)).resolves.toBeNull();
   });
 
