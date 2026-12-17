@@ -11,7 +11,7 @@ The name also reads as if it covered league signups, which invites the same mist
 ## Decision
 
 - **`manage_signups_league`:** a new permission for league signup work. It approves and denies signup change requests (`LeagueService.listSignupEditRequests`, `approveSignupEditRequest`, `denySignupEditRequest`). Migration `1797000000310_manage_signups_league` gives it to every role holding `league_admin`: League Admin, Head of League, and CEO, Head of Tech and Head of Operations, on both servers.
-- **`manage_signups` becomes `manage_signups_scrims`:** same roles, same checks, a name that says it's scrim work. Migration `1797000000500_manage_signups_scrims` moves every role's grant to the new name and removes the old one. Core's `PERMISSIONS`, its services and the bot's `/get-signups` use the new name.
+- **`manage_signups` becomes `manage_signups_scrims` (ongoing work, in its own PR):** same roles, same checks, a name that says it's scrim work. A migration moves every role's grant to the new name and removes the old one, and core's `PERMISSIONS`, its services and the bot's `/get-signups` switch to the new name.
 - **Separate PRs:** the league permission ships with signup change requests. The rename ships on its own, with the bot release that uses it.
 - **Deploy together:** the rename migration, the core release and the bot release go out at the same time. Until all three are out, code still checking `manage_signups` refuses scrim staff.
 
