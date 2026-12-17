@@ -143,6 +143,10 @@ describe("LeagueApplicationRepository", () => {
     expect(lastQuery()).toContain(
       'updated_at: { _eq: "2026-12-02T00:00:00.123456+00:00" }',
     );
+    // A team that dropped since the service's read isn't edited.
+    expect(lastQuery()).toContain(
+      'league_team: { status: { _neq: "dropped" } }',
+    );
     expect(lastQuery()).not.toContain("league_team_signup_history");
   });
 

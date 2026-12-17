@@ -327,6 +327,7 @@ export class LeagueApplicationRepository {
           where: {
             team_id: { _eq: ${gqlLiteral(teamId)} }
             updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }
+            league_team: { status: { _neq: "dropped" } }
           }
           _set: ${gqlLiteral({
             answers: answers as GqlInput,
