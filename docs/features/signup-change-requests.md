@@ -1,6 +1,6 @@
 # Signup change requests
 
-_Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md)._
+_Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md), [0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md)._
 
 ## Problem
 
@@ -59,6 +59,7 @@ League placements start when a season's priority signup window ends. A team can 
 - A player taken off a team (by a teammate's edit or an approved request) loses access to its signup right away.
 - If the sheet row can't be matched (see Sheet backup above), the Nhost change still lands. The failure goes to the Worker's alert sink, and an admin fixes the row by hand.
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
+- **League Discord membership (ADR 0006):** a new signup needs all three players in the League Discord. An edit or request only needs players new to the team. A player already on the team can stay after leaving the Discord, so the team can still change anything and replace them. Approving doesn't check, but admins see a request's new players who aren't in the Discord. This applies to every client: the website follows it; the bot still needs the fix.
 - A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
 
 ## Rollout and testing
