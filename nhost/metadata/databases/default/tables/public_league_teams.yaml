@@ -48,3 +48,10 @@ array_relationships:
         table:
           name: league_team_players
           schema: public
+  - name: league_team_signup_history
+    using:
+      foreign_key_constraint_on:
+        column: team_id
+        table:
+          name: league_team_signup_history
+          schema: public

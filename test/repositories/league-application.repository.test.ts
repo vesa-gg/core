@@ -126,10 +126,8 @@ describe("LeagueApplicationRepository", () => {
     expect(updatedAt).toBe("2026-11-02T00:00:00+00:00");
   });
 
-  it("only updates answers of a pending application nobody changed since", async () => {
-    customQuerySpy.mockResolvedValue({
-      update_league_team_applications: { returning: [] },
-    });
+  it("only updates answers nobody changed since, sending them back to pending", async () => {
+    customQuerySpy.mockResolvedValue({ claim: { affected_rows: 0 } });
 
     expect(
       await repo.updateAnswers(
@@ -143,18 +141,34 @@ describe("LeagueApplicationRepository", () => {
     expect(lastQuery()).toContain(
       'updated_at: { _eq: "2026-12-02T00:00:00.123456+00:00" }',
     );
+    expect(lastQuery()).not.toContain("league_team_signup_history");
   });
 
-  it("returns the new updated_at after an edit", async () => {
-    customQuerySpy.mockResolvedValue({
-      update_league_team_applications: {
-        returning: [{ updated_at: "2026-12-03T00:00:00+00:00" }],
-      },
-    });
+  it("returns the new updated_at after an edit, recording history under it", async () => {
+    customQuerySpy.mockResolvedValue({ claim: { affected_rows: 1 } });
 
-    expect(
-      await repo.updateAnswers("team-uuid", { why: "fun" }, "2026-12-02"),
-    ).toBe("2026-12-03T00:00:00+00:00");
+    const updatedAt = await repo.updateAnswers(
+      "team-uuid",
+      { why: "fun" },
+      "2026-12-02",
+      {
+        changedByPlayerId: "p1",
+        source: "team_edit",
+        requestId: null,
+        approvedByPlayerId: null,
+        before: { answers: { why: "x" } },
+        after: { answers: { why: "fun" } },
+        changedFields: ["answers.why"],
+        reviewStatusBefore: "accepted",
+        reviewStatusAfter: "pending",
+      },
+    );
+    expect(updatedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(lastQuery()).toContain(`updated_at: "${updatedAt}"`);
+    expect(lastQuery()).toContain(`application_updated_at: "${updatedAt}"`);
+    expect(lastQuery()).toContain(
+      "unclaimed: delete_league_team_signup_history",
+    );
   });
 
   it("maps an application with its team and season", async () => {

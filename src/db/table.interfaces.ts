@@ -82,7 +82,7 @@ export interface LeagueTeamSignupRow {
 }
 
 export type LeagueSignupEditRequestStatus =
-  "pending" | "approved" | "denied" | "withdrawn";
+  "pending" | "approved" | "denied" | "withdrawn" | "replaced";
 
 /** A row of league_signup_edit_requests, with the team's name and season. */
 export interface LeagueSignupEditRequestRow {
@@ -94,7 +94,8 @@ export interface LeagueSignupEditRequestRow {
   requestedByDiscordId: string;
   requestedByName: string | null;
   requestedAt: string;
-  /** As stored: the caller knows its shape. */
+  /** As stored: the caller knows the shapes. */
+  previous: unknown;
   proposed: unknown;
   baseUpdatedAt: string;
   status: LeagueSignupEditRequestStatus;
@@ -102,6 +103,36 @@ export interface LeagueSignupEditRequestRow {
   decidedByName: string | null;
   decidedAt: string | null;
   decisionNote: string | null;
+}
+
+/** A league_team_signup_history row to insert. */
+export interface LeagueTeamSignupHistoryInsert {
+  changedByPlayerId: string;
+  source: "team_edit" | "approved_request";
+  requestId: string | null;
+  approvedByPlayerId: string | null;
+  before: unknown;
+  after: unknown;
+  changedFields: string[];
+  reviewStatusBefore: string;
+  reviewStatusAfter: string;
+}
+
+/** A league_team_signup_history row, with names. */
+export interface LeagueTeamSignupHistoryRow {
+  id: string;
+  teamId: string;
+  changedAt: string;
+  changedByDiscordId: string;
+  changedByName: string | null;
+  source: "team_edit" | "approved_request";
+  requestId: string | null;
+  approvedByName: string | null;
+  before: unknown;
+  after: unknown;
+  changedFields: string[];
+  reviewStatusBefore: string;
+  reviewStatusAfter: string;
 }
 
 export interface LeagueSubRequestInsert {

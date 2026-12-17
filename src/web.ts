@@ -27,6 +27,7 @@ export * from "./models/Role";
 export * from "./models/Scrims";
 export * from "./models/league-models";
 export * from "./models/league-application";
+export * from "./models/league-signup-history";
 export * from "./models/overstatModels";
 
 // Services

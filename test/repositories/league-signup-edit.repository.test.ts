@@ -63,6 +63,15 @@ const editData: SignupEditData = {
   additionalComments: "",
   answers: validAnswers(),
   loadedUpdatedAt: "loaded",
+  history: {
+    source: "team_edit",
+    changedBy: { id: player(1).discordId, displayName: "Player 1" },
+    before: { teamNoDays: "Sundays" },
+    after: { teamNoDays: "Mondays" },
+    changedFields: ["teamNoDays"],
+    reviewStatusBefore: "pending",
+    reviewStatusAfter: "pending",
+  },
 };
 
 /** A signup row: A time, B name, then filler up to the three Discord ID cells. */
@@ -257,6 +266,50 @@ describe("DB.updateLeagueSignup", () => {
     expect(spy.mock.calls[1][0]).toContain('review_status: "pending"');
   });
 
+  it("records history under the claim, and deletes it again if the claim didn't take", async () => {
+    const db = new DbMock();
+    const spy = jest
+      .spyOn(db, "customQuery")
+      .mockResolvedValueOnce({ league_team_players: [] })
+      .mockResolvedValueOnce({ claim: { affected_rows: 1 } });
+    const stamp = await DB.prototype.updateLeagueSignup.apply(db, [
+      "team-uuid",
+      "season-uuid",
+      team,
+      players,
+      "loaded",
+      undefined,
+      {
+        history: {
+          changedByPlayerId: "p1",
+          source: "team_edit",
+          requestId: null,
+          approvedByPlayerId: null,
+          before: { teamNoDays: "Sundays" },
+          after: { teamNoDays: "Mondays" },
+          changedFields: ["teamNoDays"],
+          reviewStatusBefore: "accepted",
+          reviewStatusAfter: "pending",
+        },
+      },
+    ]);
+    const mutation = spy.mock.calls[1][0] as string;
+    const claim = mutation.indexOf("claim:");
+    const history = mutation.indexOf(
+      "history: insert_league_team_signup_history_one",
+    );
+    const unclaimed = mutation.indexOf(
+      "unclaimed: delete_league_team_signup_history",
+    );
+    expect(claim).toBeLessThan(history);
+    expect(history).toBeLessThan(unclaimed);
+    expect(mutation).toContain(`application_updated_at: "${stamp}"`);
+    expect(mutation).toContain('changed_fields: ["teamNoDays"]');
+    expect(mutation.slice(unclaimed)).toContain(
+      `_not: { league_team: { application: { updated_at: { _eq: "${stamp}" } } } }`,
+    );
+  });
+
   it("returns null when the claim matched nothing", async () => {
     const db = new DbMock();
     jest
@@ -286,7 +339,7 @@ describe("DB.updateLeagueSignup", () => {
 describe("DB signup edit requests", () => {
   afterEach(() => jest.restoreAllMocks());
 
-  it("withdraws the team's pending request and stores the new one in one mutation", async () => {
+  it("replaces the team's pending request with the new one in one mutation", async () => {
     const db = new DbMock();
     const spy = jest.spyOn(db, "customQuery").mockResolvedValueOnce({
       insert_league_signup_edit_requests_one: { id: "req-1" },
@@ -295,16 +348,18 @@ describe("DB signup edit requests", () => {
       {
         teamId: "team-uuid",
         requestedByPlayerId: "p1",
+        previous: { teamName: "Night Hawks" },
         proposed: { teamName: "Night Owls" },
         baseUpdatedAt: "loaded",
       },
     ]);
     expect(id).toBe("req-1");
     const mutation = spy.mock.calls[0][0] as string;
-    expect(mutation.indexOf("withdraw:")).toBeLessThan(
+    expect(mutation.indexOf("replace:")).toBeLessThan(
       mutation.indexOf("insert_league_signup_edit_requests_one"),
     );
-    expect(mutation).toContain('status: "withdrawn"');
+    expect(mutation).toContain('status: "replaced"');
+    expect(mutation).toContain('previous: {teamName: "Night Hawks"}');
     expect(mutation).toContain('proposed: {teamName: "Night Owls"}');
     expect(mutation).toContain('base_updated_at: "loaded"');
   });

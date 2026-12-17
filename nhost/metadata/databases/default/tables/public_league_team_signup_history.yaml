@@ -1,0 +1,16 @@
+table:
+  name: league_team_signup_history
+  schema: public
+object_relationships:
+  - name: approved_by
+    using:
+      foreign_key_constraint_on: approved_by_player_id
+  - name: changed_by
+    using:
+      foreign_key_constraint_on: changed_by_player_id
+  - name: league_team
+    using:
+      foreign_key_constraint_on: team_id
+  - name: request
+    using:
+      foreign_key_constraint_on: request_id

@@ -204,7 +204,19 @@ describe("LeagueApplicationService", () => {
         now,
       );
 
-      expect(updateSpy).toHaveBeenCalledWith("team-uuid", answers, loadedAt);
+      expect(updateSpy).toHaveBeenCalledWith(
+        "team-uuid",
+        answers,
+        loadedAt,
+        expect.objectContaining({
+          source: "team_edit",
+          before: { answers: validAnswers() },
+          after: { answers },
+          changedFields: ["answers.howFoundVesa"],
+          reviewStatusBefore: "pending",
+          reviewStatusAfter: "pending",
+        }),
+      );
       expect(view.answers).toEqual(answers);
       expect(view.updatedAt).toBe("2026-12-09T00:00:00Z");
     });
@@ -253,17 +265,33 @@ describe("LeagueApplicationService", () => {
       jest
         .spyOn(repo, "getApplication")
         .mockResolvedValue(stored({ reviewStatus: "accepted" }));
-      jest
+      const updateSpy = jest
         .spyOn(repo, "updateAnswers")
         .mockResolvedValue("2026-12-09T00:00:00Z");
       const view = await service.editTeamApplication(
         player,
         "team-uuid",
-        validAnswers(),
+        { ...validAnswers(), howFoundVesa: "A friend" },
         loadedAt,
         now,
       );
       expect(view.reviewStatus).toBe("pending");
+      expect(updateSpy.mock.calls[0][3]).toMatchObject({
+        reviewStatusBefore: "accepted",
+        reviewStatusAfter: "pending",
+      });
+    });
+
+    it("refuses an edit that changes nothing", async () => {
+      await expect(
+        service.editTeamApplication(
+          player,
+          "team-uuid",
+          validAnswers(),
+          loadedAt,
+          now,
+        ),
+      ).rejects.toThrow("Nothing changed");
     });
 
     it("refuses to overwrite a teammate's newer edit", async () => {
@@ -309,6 +337,70 @@ describe("LeagueApplicationService", () => {
         { roleIds: ["x"] },
         "league_application_reviewer",
       );
+    });
+
+    it("flags applications changed since their last review, against the reviewed version", async () => {
+      canSpy.mockResolvedValue(true);
+      jest
+        .spyOn(repo, "listSeasonApplications")
+        .mockResolvedValue([
+          stored({
+            reviewedAt: "2026-12-05T00:00:00Z",
+            reviewStatus: "pending",
+          }),
+          stored({ teamId: "never-reviewed" }),
+        ]);
+      const historySpy = jest
+        .spyOn(db, "getLeagueTeamSignupHistory")
+        .mockResolvedValue([
+          {
+            id: "h0",
+            teamId: "team-uuid",
+            // Before the review: already seen.
+            changedAt: "2026-12-04T00:00:00Z",
+            changedByDiscordId: "d1",
+            changedByName: "Player 1",
+            source: "team_edit",
+            requestId: null,
+            approvedByName: null,
+            before: { teamName: "Owls" },
+            after: { teamName: "Night Owls" },
+            changedFields: ["teamName"],
+            reviewStatusBefore: "pending",
+            reviewStatusAfter: "pending",
+          },
+          {
+            id: "h1",
+            teamId: "team-uuid",
+            changedAt: "2026-12-06T00:00:00Z",
+            changedByDiscordId: "d1",
+            changedByName: "Player 1",
+            source: "team_edit",
+            requestId: null,
+            approvedByName: null,
+            before: { teamNoDays: "Sundays" },
+            after: { teamNoDays: "Mondays" },
+            changedFields: ["teamNoDays"],
+            reviewStatusBefore: "accepted",
+            reviewStatusAfter: "pending",
+          },
+        ]);
+
+      const listed = await service.listApplicationsForReview(
+        { roleIds: ["r"] },
+        "season-uuid",
+      );
+
+      expect(historySpy).toHaveBeenCalledWith(["team-uuid"]);
+      expect(listed[0].changesSinceReview).toEqual({
+        previousReviewStatus: "accepted",
+        since: "2026-12-06T00:00:00Z",
+        changeCount: 1,
+        fields: [
+          { field: "teamNoDays", reviewed: "Sundays", current: "Mondays" },
+        ],
+      });
+      expect(listed[1].changesSinceReview).toBeNull();
     });
 
     it("records the reviewer and score", async () => {

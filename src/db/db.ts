@@ -8,6 +8,8 @@ import {
   LeagueTeamPlayerInsert,
   LeagueSignupEditRequestRow,
   LeagueSignupEditRequestStatus,
+  LeagueTeamSignupHistoryInsert,
+  LeagueTeamSignupHistoryRow,
   LeagueTeamSignupRow,
   ScrimSignupsWithPlayers,
 } from "./table.interfaces";
@@ -1241,6 +1243,10 @@ export abstract class DB {
    * saved first), nothing changes. Two edits at once queue on the
    * application row; the second then finds the old updated_at gone.
    *
+   * `history` is written in the same request, as a league_team_signup_history
+   * row stamped with the new updated_at; a last statement deletes it again if
+   * the claim matched nothing, so a refused edit leaves no history.
+   *
    * With `resetReview`, the claim also sets review_status back to pending,
    * so reviewers look at the changed signup again. Its review score and notes
    * stay. A review records only against the updated_at it was loaded with
@@ -1264,7 +1270,10 @@ export abstract class DB {
     players: LeagueTeamPlayerInsert[],
     loadedUpdatedAt: string,
     answers?: LeagueApplicationAnswers,
-    options: { resetReview?: boolean } = {},
+    options: {
+      resetReview?: boolean;
+      history?: LeagueTeamSignupHistoryInsert;
+    } = {},
   ): Promise<string | null> {
     await this.refusePlayersOnOtherTeams(
       seasonId,
@@ -1320,31 +1329,32 @@ export abstract class DB {
           })}
         ) {
           affected_rows
-        }${playerUpdates}
+        }${playerUpdates}${options.history ? historyStatements(teamId, stamp, options.history) : ""}
       }
     `)) as unknown as { claim: { affected_rows: number } };
     return result.claim.affected_rows === 1 ? stamp : null;
   }
 
   /**
-   * Stores a team's request to change its signup, withdrawing any request
-   * of the team's still pending, in one transaction: a team has at most one
-   * open request (league_signup_edit_requests_one_pending_idx).
+   * Stores a team's request to change its signup, marking any request of
+   * the team's still pending as replaced, in one transaction: a team has at
+   * most one open request (league_signup_edit_requests_one_pending_idx).
    */
   async insertLeagueSignupEditRequest(request: {
     teamId: string;
     requestedByPlayerId: string;
+    previous: GqlInput;
     proposed: GqlInput;
     baseUpdatedAt: string;
   }): Promise<string> {
     const result = (await this.customQuery(`
       mutation InsertLeagueSignupEditRequest {
-        withdraw: update_league_signup_edit_requests(
+        replace: update_league_signup_edit_requests(
           where: {
             team_id: { _eq: ${gqlLiteral(request.teamId)} }
             status: { _eq: "pending" }
           }
-          _set: { status: "withdrawn", decided_at: "now" }
+          _set: { status: "replaced", decided_at: "now" }
         ) {
           affected_rows
         }
@@ -1352,6 +1362,7 @@ export abstract class DB {
           object: ${gqlLiteral({
             team_id: request.teamId,
             requested_by_player_id: request.requestedByPlayerId,
+            previous: request.previous,
             proposed: request.proposed,
             base_updated_at: request.baseUpdatedAt,
           })}
@@ -1399,6 +1410,7 @@ export abstract class DB {
           requested_by_player_id
           requested_by { discord_id display_name }
           requested_at
+          previous
           proposed
           base_updated_at
           status
@@ -1416,6 +1428,7 @@ export abstract class DB {
         requested_by_player_id: string;
         requested_by: { discord_id: string; display_name: string | null };
         requested_at: string;
+        previous: unknown;
         proposed: unknown;
         base_updated_at: string;
         status: LeagueSignupEditRequestStatus;
@@ -1434,6 +1447,7 @@ export abstract class DB {
       requestedByDiscordId: row.requested_by.discord_id,
       requestedByName: row.requested_by.display_name,
       requestedAt: row.requested_at,
+      previous: row.previous,
       proposed: row.proposed,
       baseUpdatedAt: row.base_updated_at,
       status: row.status,
@@ -1472,6 +1486,71 @@ export abstract class DB {
       update_league_signup_edit_requests: { affected_rows: number };
     };
     return result.update_league_signup_edit_requests.affected_rows === 1;
+  }
+
+  /**
+   * League teams' signup change history, oldest first: for one team or
+   * several, and only changes after `after` when given.
+   */
+  async getLeagueTeamSignupHistory(
+    teamIds: string[],
+    after?: string,
+  ): Promise<LeagueTeamSignupHistoryRow[]> {
+    const where = [`team_id: { _in: ${gqlLiteral(teamIds)} }`];
+    if (after) {
+      where.push(`changed_at: { _gt: ${gqlLiteral(after)} }`);
+    }
+    const result = (await this.customQuery(`
+      query GetLeagueTeamSignupHistory {
+        league_team_signup_history(
+          where: { ${where.join(", ")} }
+          order_by: [{ changed_at: asc }, { id: asc }]
+        ) {
+          id
+          team_id
+          changed_at
+          changed_by { discord_id display_name }
+          source
+          request_id
+          approved_by { display_name }
+          before
+          after
+          changed_fields
+          review_status_before
+          review_status_after
+        }
+      }
+    `)) as unknown as {
+      league_team_signup_history: {
+        id: string;
+        team_id: string;
+        changed_at: string;
+        changed_by: { discord_id: string; display_name: string | null };
+        source: "team_edit" | "approved_request";
+        request_id: string | null;
+        approved_by: { display_name: string | null } | null;
+        before: unknown;
+        after: unknown;
+        changed_fields: string[];
+        review_status_before: string;
+        review_status_after: string;
+      }[];
+    };
+    return result.league_team_signup_history.map((row) => ({
+      id: row.id,
+      teamId: row.team_id,
+      changedAt: row.changed_at,
+      changedByDiscordId: row.changed_by.discord_id,
+      changedByName: row.changed_by.display_name,
+      source: row.source,
+      requestId: row.request_id,
+      approvedByName: row.approved_by?.display_name ?? null,
+      before: row.before,
+      after: row.after,
+      changedFields: row.changed_fields,
+      reviewStatusBefore: row.review_status_before,
+      reviewStatusAfter: row.review_status_after,
+    }));
   }
 
   /**
@@ -1645,4 +1724,46 @@ function throwIfPlayersTaken(
       .join("; ");
     throw new Error(`${who} this season.${hint}`);
   }
+}
+
+/**
+ * GraphQL mutation fields that record a signup change in
+ * league_team_signup_history, for a mutation whose first statement claims the
+ * team's application by setting its updated_at to `stamp`: the row is
+ * inserted, then deleted again unless the claim took. Hasura runs a
+ * mutation's fields in order, in one transaction.
+ */
+export function historyStatements(
+  teamId: string,
+  stamp: string,
+  history: LeagueTeamSignupHistoryInsert,
+): string {
+  const id = crypto.randomUUID();
+  return `
+        history: insert_league_team_signup_history_one(
+          object: ${gqlLiteral({
+            id,
+            team_id: teamId,
+            changed_by_player_id: history.changedByPlayerId,
+            source: history.source,
+            request_id: history.requestId,
+            approved_by_player_id: history.approvedByPlayerId,
+            before: history.before as GqlInput,
+            after: history.after as GqlInput,
+            changed_fields: history.changedFields,
+            review_status_before: history.reviewStatusBefore,
+            review_status_after: history.reviewStatusAfter,
+            application_updated_at: stamp,
+          })}
+        ) {
+          id
+        }
+        unclaimed: delete_league_team_signup_history(
+          where: {
+            id: { _eq: ${gqlLiteral(id)} }
+            _not: { league_team: { application: { updated_at: { _eq: ${gqlLiteral(stamp)} } } } }
+          }
+        ) {
+          affected_rows
+        }`;
 }

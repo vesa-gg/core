@@ -1,4 +1,5 @@
-import { DB } from "../db/db";
+import { DB, historyStatements } from "../db/db";
+import { LeagueTeamSignupHistoryInsert } from "../db/table.interfaces";
 import { GqlInput, gqlLiteral } from "../db/graphql-literal";
 import {
   ApplicationQuestion,
@@ -281,29 +282,32 @@ export class LeagueApplicationRepository {
     teamId: string,
     answers: LeagueApplicationAnswers,
     loadedUpdatedAt: string,
+    history?: LeagueTeamSignupHistoryInsert,
   ): Promise<string | null> {
     // Any review status: an edit sends a reviewed application back to
-    // pending, so reviewers see the new answers.
+    // pending, so reviewers see the new answers. The history row is written
+    // in the same request, and only kept if the update took.
+    const stamp = new Date().toISOString();
     const result = (await this.db.customQuery(`
       mutation UpdateLeagueApplicationAnswers {
-        update_league_team_applications(
+        claim: update_league_team_applications(
           where: {
             team_id: { _eq: ${gqlLiteral(teamId)} }
             updated_at: { _eq: ${gqlLiteral(loadedUpdatedAt)} }
           }
-          _set: { answers: ${gqlLiteral(answers as GqlInput)}, updated_at: "now", review_status: "pending" }
+          _set: ${gqlLiteral({
+            answers: answers as GqlInput,
+            updated_at: stamp,
+            review_status: "pending",
+          })}
         ) {
-          returning {
-            updated_at
-          }
-        }
+          affected_rows
+        }${history ? historyStatements(teamId, stamp, history) : ""}
       }
     `)) as unknown as {
-      update_league_team_applications: { returning: { updated_at: string }[] };
+      claim: { affected_rows: number };
     };
-    return (
-      result.update_league_team_applications.returning[0]?.updated_at ?? null
-    );
+    return result.claim.affected_rows === 1 ? stamp : null;
   }
 
   /**

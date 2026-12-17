@@ -17,6 +17,16 @@ import {
   StoredLeagueApplication,
 } from "../repositories/league-application.repository";
 import { Actor, DiscordUserRef } from "../types/discord-ref";
+import {
+  changedSignupFields,
+  SignupChangesSinceReview,
+  signupChangesSinceReview,
+  SignupHistoryEntry,
+} from "../models/league-signup-history";
+import {
+  signupHistoryInsert,
+  toSignupHistoryEntry,
+} from "../repositories/league-db.repository";
 import { AuthService, PermissionSubject } from "./auth";
 
 /** The caller may not do this (not on the team, or not a reviewer). */
@@ -36,6 +46,11 @@ export class LeagueApplicationStateError extends Error {
 }
 
 const MAX_NOTES_LENGTH = 5000;
+
+/** An application as reviewers see it, flagged when it changed since its last review. */
+export interface ApplicationForReview extends StoredLeagueApplication {
+  changesSinceReview: SignupChangesSinceReview | null;
+}
 
 /** A new team's application as the website sends it. */
 export interface SignupApplicationInput {
@@ -212,10 +227,28 @@ export class LeagueApplicationService {
     if (application.updatedAt !== loadedUpdatedAt) {
       throw new LeagueApplicationStateError(STALE_EDIT);
     }
+    const changedFields = changedSignupFields(
+      { answers: application.answers },
+      { answers },
+    );
+    if (changedFields.length === 0) {
+      throw new LeagueApplicationStateError(
+        "Nothing changed, so there's nothing to save",
+      );
+    }
     const updatedAt = await this.repository.updateAnswers(
       teamId,
       answers,
       loadedUpdatedAt,
+      await signupHistoryInsert(this.db, {
+        source: "team_edit",
+        changedBy: actor,
+        before: { answers: application.answers },
+        after: { answers },
+        changedFields,
+        reviewStatusBefore: application.reviewStatus,
+        reviewStatusAfter: "pending",
+      }),
     );
     if (!updatedAt) {
       // Changed between the read above and the write: a teammate's save or
@@ -230,24 +263,66 @@ export class LeagueApplicationService {
     };
   }
 
+  /**
+   * A season's applications, each flagged with what changed since it was
+   * last reviewed (null when nothing has, or it hasn't been reviewed).
+   */
   async listApplicationsForReview(
     actor: PermissionSubject,
     seasonId: string,
-  ): Promise<StoredLeagueApplication[]> {
+  ): Promise<ApplicationForReview[]> {
     await this.requireReviewer(actor);
-    return this.repository.listSeasonApplications(seasonId);
+    const applications = await this.repository.listSeasonApplications(seasonId);
+    return this.withChangesSinceReview(applications);
   }
 
   async getApplicationForReview(
     actor: PermissionSubject,
     teamId: string,
-  ): Promise<StoredLeagueApplication> {
+  ): Promise<ApplicationForReview> {
     await this.requireReviewer(actor);
     const application = await this.repository.getApplication(teamId);
     if (!application) {
       throw new LeagueApplicationStateError("No application for this team");
     }
-    return application;
+    const [flagged] = await this.withChangesSinceReview([application]);
+    return flagged;
+  }
+
+  /** A team's whole signup change history, oldest first. For reviewers. */
+  async getSignupHistory(
+    actor: PermissionSubject,
+    teamId: string,
+  ): Promise<SignupHistoryEntry[]> {
+    await this.requireReviewer(actor);
+    const rows = await this.db.getLeagueTeamSignupHistory([teamId]);
+    return rows.map(toSignupHistoryEntry);
+  }
+
+  private async withChangesSinceReview(
+    applications: StoredLeagueApplication[],
+  ): Promise<ApplicationForReview[]> {
+    const reviewed = applications.filter((a) => a.reviewedAt);
+    const history =
+      reviewed.length > 0
+        ? (
+            await this.db.getLeagueTeamSignupHistory(
+              reviewed.map((a) => a.teamId),
+            )
+          ).map(toSignupHistoryEntry)
+        : [];
+    return applications.map((application) => ({
+      ...application,
+      changesSinceReview: application.reviewedAt
+        ? signupChangesSinceReview(
+            history.filter(
+              (entry) =>
+                entry.teamId === application.teamId &&
+                new Date(entry.changedAt) > new Date(application.reviewedAt!),
+            ),
+          )
+        : null,
+    }));
   }
 
   /**

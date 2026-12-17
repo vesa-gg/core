@@ -20,6 +20,7 @@ import {
   VesaDivision,
 } from "../../src/models/league-models";
 import { Actor, DiscordUserRef } from "../../src/types/discord-ref";
+import { signupSnapshot } from "../../src/models/league-signup-history";
 import { AuthService } from "../../src/services/auth";
 import { OverstatService } from "../../src/services/overstat";
 import { provideMagickalMock } from "../mocks/magickal-mock";
@@ -99,7 +100,9 @@ describe("LeagueService signup edits", () => {
     requests = {
       createSignupEditRequest: jest.fn().mockResolvedValue("req-1"),
       getSignupEditRequest: jest.fn(),
+      listTeamSignupEditRequests: jest.fn().mockResolvedValue([]),
       getPendingSignupEditRequest: jest.fn().mockResolvedValue(null),
+      listSignupHistory: jest.fn().mockResolvedValue([]),
       listSignupEditRequests: jest.fn().mockResolvedValue([]),
       setSignupEditRequestStatus: jest.fn().mockResolvedValue(true),
     };
@@ -128,13 +131,48 @@ describe("LeagueService signup edits", () => {
       expect(view.editMode).toBe("edit");
     });
 
-    it("switches to requests after the priority deadline, with the team's open request", async () => {
-      const pending = { id: "req-1" } as SignupEditRequest;
-      requests.getPendingSignupEditRequest.mockResolvedValueOnce(pending);
+    it("switches to requests after the priority deadline, with the team's open and past requests", async () => {
+      const pending = { id: "req-2", status: "pending" } as SignupEditRequest;
+      const denied = { id: "req-1", status: "denied" } as SignupEditRequest;
+      const replaced = { id: "req-0", status: "replaced" } as SignupEditRequest;
+      requests.listTeamSignupEditRequests.mockResolvedValueOnce([
+        pending,
+        denied,
+        replaced,
+      ]);
       const view = await service.getTeamSignup(editor, "team-uuid", AFTER_PRIO);
       expect(view.editable).toBe(false);
       expect(view.editMode).toBe("request");
       expect(view.pendingEditRequest).toBe(pending);
+      expect(view.pastEditRequests).toEqual([denied]);
+    });
+
+    it("warns when an edit would send a reviewed application back to pending", async () => {
+      const accepted = stored({
+        application: { ...stored().application!, reviewStatus: "accepted" },
+      });
+      repository.getTeamSignup.mockResolvedValue(accepted);
+      expect(
+        (await service.getTeamSignup(editor, "team-uuid", NOW))
+          .editResetsReview,
+      ).toBe(true);
+      expect(
+        (await service.getTeamSignup(editor, "team-uuid", AFTER_PRIO))
+          .editResetsReview,
+      ).toBe(false);
+      repository.getTeamSignup.mockResolvedValue(stored());
+      expect(
+        (await service.getTeamSignup(editor, "team-uuid", NOW))
+          .editResetsReview,
+      ).toBe(false);
+    });
+
+    it("stays open for requests after the season starts while one is pending", async () => {
+      requests.listTeamSignupEditRequests.mockResolvedValueOnce([
+        { id: "req-1", status: "pending" } as SignupEditRequest,
+      ]);
+      const view = await service.getTeamSignup(editor, "team-uuid", STARTED);
+      expect(view.editMode).toBe("request");
     });
 
     it("is closed once the season starts, saying why", async () => {
@@ -177,9 +215,33 @@ describe("LeagueService signup edits", () => {
           answers: validAnswers(),
           loadedUpdatedAt: LOADED,
           resetReview: false,
+          history: {
+            source: "team_edit",
+            changedBy: editor,
+            before: signupSnapshot({ ...stored(), answers: validAnswers() }),
+            after: expect.objectContaining({
+              teamNoDays: "Sundays and Mondays",
+            }),
+            changedFields: ["teamNoDays"],
+            reviewStatusBefore: "pending",
+            reviewStatusAfter: "pending",
+          },
         }),
       );
       expect(requests.createSignupEditRequest).not.toHaveBeenCalled();
+    });
+
+    it("refuses a save that changes nothing", async () => {
+      await expect(
+        service.editSignup(
+          "team-uuid",
+          edit({ teamNoDays: "Sundays" }),
+          editor,
+          LOADED,
+          NOW,
+        ),
+      ).rejects.toThrow(/Nothing changed/);
+      expect(repository.updateSignup).not.toHaveBeenCalled();
     });
 
     it("lets an editor take themselves off the team", async () => {
@@ -203,7 +265,13 @@ describe("LeagueService signup edits", () => {
       );
       await service.editSignup("team-uuid", edit(), editor, LOADED, NOW);
       expect(repository.updateSignup).toHaveBeenCalledWith(
-        expect.objectContaining({ resetReview: true }),
+        expect.objectContaining({
+          resetReview: true,
+          history: expect.objectContaining({
+            reviewStatusBefore: "accepted",
+            reviewStatusAfter: "pending",
+          }),
+        }),
       );
     });
 
@@ -263,7 +331,13 @@ describe("LeagueService signup edits", () => {
     it.each([
       ["the team dropped", stored({ status: "dropped" })],
       ["the team has no application", stored({ application: null })],
-      ["the season has started", stored({ startDate: "2026-12-01T00:00:00Z" })],
+      [
+        "the season has started",
+        stored({
+          signupPrioEndDate: "2026-11-01T00:00:00Z",
+          startDate: "2026-12-01T00:00:00Z",
+        }),
+      ],
     ])("refuses when %s", async (_name, team) => {
       repository.getTeamSignup.mockResolvedValueOnce(team);
       await expect(
@@ -305,6 +379,7 @@ describe("LeagueService signup edits", () => {
         teamId: "team-uuid",
         requestedBy: editor,
         baseUpdatedAt: LOADED,
+        previous: signupSnapshot({ ...stored(), answers: validAnswers() }),
         proposed: expect.objectContaining({
           teamNoDays: "Sundays and Mondays",
           players: [player(1), player(2), player(4)],
@@ -327,6 +402,19 @@ describe("LeagueService signup edits", () => {
       expect(requests.createSignupEditRequest).not.toHaveBeenCalled();
     });
 
+    it("after the season starts, only replaces a pending request", async () => {
+      await expect(
+        service.editSignup("team-uuid", edit(), editor, LOADED, STARTED),
+      ).rejects.toThrow(/season has started/);
+      requests.getPendingSignupEditRequest.mockResolvedValueOnce({
+        id: "req-1",
+        status: "pending",
+      } as SignupEditRequest);
+      await expect(
+        service.editSignup("team-uuid", edit(), editor, LOADED, STARTED),
+      ).resolves.toMatchObject({ status: "requested" });
+    });
+
     it("needs a request store", async () => {
       const bare = new LeagueService(repository, overstat);
       await expect(
@@ -345,6 +433,7 @@ describe("LeagueService signup edits", () => {
       seasonId: "season-uuid",
       requestedBy: { discordId: "player1id", name: "Player 1" },
       requestedAt: "2027-01-04T00:00:00Z",
+      previous: signupSnapshot({ ...stored(), answers: validAnswers() }),
       proposed: {
         teamName: "Night Owls",
         teamNoDays: "Fridays",
@@ -386,6 +475,21 @@ describe("LeagueService signup edits", () => {
       );
       const data = repository.updateSignup.mock.calls[0][0];
       expect(data.resetReview).toBeUndefined();
+      expect(data.history).toMatchObject({
+        source: "approved_request",
+        changedBy: { id: "player1id", displayName: "Player 1" },
+        requestId: "req-1",
+        approvedBy: admin,
+        changedFields: ["teamNoDays", "player3"],
+        reviewStatusBefore: "pending",
+        reviewStatusAfter: "pending",
+      });
+    });
+
+    it("can still decide a request after the season starts", async () => {
+      await expect(
+        service.approveSignupEditRequest(admin, "req-1"),
+      ).resolves.toEqual({ updatedAt: "new-stamp" });
     });
 
     it("refuses anyone without manage_signups", async () => {

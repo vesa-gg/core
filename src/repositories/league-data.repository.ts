@@ -5,6 +5,11 @@ import {
   LeagueApplicationForm,
   PreparedLeagueApplication,
 } from "../models/league-application";
+import {
+  SignupChangeSource,
+  SignupHistoryEntry,
+  SignupSnapshot,
+} from "../models/league-signup-history";
 
 export interface SignupData {
   teamName: string;
@@ -116,6 +121,23 @@ export interface SignupEditData {
    * admin approves a requested change.
    */
   resetReview?: boolean;
+  /** The league_team_signup_history row, written with the change. */
+  history: SignupHistoryWrite;
+}
+
+/** A change history row as the service describes it, before it's stored. */
+export interface SignupHistoryWrite {
+  source: SignupChangeSource;
+  /** The team's player who made or asked for the change. */
+  changedBy: DiscordUserRef;
+  /** For an approved request: the request and the admin who approved it. */
+  requestId?: string;
+  approvedBy?: DiscordUserRef;
+  before: Partial<SignupSnapshot>;
+  after: Partial<SignupSnapshot>;
+  changedFields: string[];
+  reviewStatusBefore: string;
+  reviewStatusAfter: string;
 }
 
 export interface SignupEditResult {
@@ -145,7 +167,12 @@ export interface SignupEditProposal {
 }
 
 export type SignupEditRequestStatus =
-  "pending" | "approved" | "denied" | "withdrawn";
+  | "pending"
+  | "approved"
+  | "denied"
+  | "withdrawn"
+  /** The team changed the request: a newer one took its place. */
+  | "replaced";
 
 /** A change a team asked for after the priority deadline. */
 export interface SignupEditRequest {
@@ -155,6 +182,8 @@ export interface SignupEditRequest {
   seasonId: string;
   requestedBy: { discordId: string; name: string | null };
   requestedAt: string;
+  /** The signup as it was when the request was made. */
+  previous: SignupSnapshot;
   proposed: SignupEditProposal;
   /** The application's updatedAt the request was made against. */
   baseUpdatedAt: string;
@@ -166,14 +195,17 @@ export interface SignupEditRequest {
 
 /** Where signup edit requests are kept (Nhost; the sheet has no place for them). */
 export interface SignupEditRequestStore {
-  /** Stores a request, withdrawing the team's pending one if any. Returns its ID. */
+  /** Stores a request, marking the team's pending one, if any, replaced. Returns its ID. */
   createSignupEditRequest(request: {
     teamId: string;
     requestedBy: DiscordUserRef;
+    previous: SignupSnapshot;
     proposed: SignupEditProposal;
     baseUpdatedAt: string;
   }): Promise<string>;
   getSignupEditRequest(id: string): Promise<SignupEditRequest | null>;
+  /** The team's requests, newest first. */
+  listTeamSignupEditRequests(teamId: string): Promise<SignupEditRequest[]>;
   /** The team's open request, if any. */
   getPendingSignupEditRequest(
     teamId: string,
@@ -192,4 +224,9 @@ export interface SignupEditRequestStore {
     to: SignupEditRequestStatus,
     decision: { decidedBy: DiscordUserRef | null; note: string | null },
   ): Promise<boolean>;
+  /** The team's change history, oldest first; only changes after `after` when given. */
+  listSignupHistory(
+    teamId: string,
+    after?: string,
+  ): Promise<SignupHistoryEntry[]>;
 }
