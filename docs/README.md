@@ -25,6 +25,7 @@ One decision each, with why. Read the ones a change touches before making it.
 - [0006](adr/0006-only-new-players-must-be-in-the-league-discord.md): only players new to a team must be in the League Discord. The website follows it; the bot doesn't yet.
 - [0007](adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md) (proposed): seasons have an end date, a week schedule and rule settings.
 - [0008](adr/0008-league-rule-limits-are-flags-not-refusals.md) (proposed): league rule limits are flags for admins, not refusals.
+- [0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) (proposed): sub and roster change requests are checked in core and saved to Nhost first.
 
 ## Adding a doc
 
