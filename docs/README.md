@@ -11,6 +11,7 @@ Core ships this folder in its package, so in a client repo it's at `node_modules
 What a feature must do, for whom, and its edge cases.
 
 - [Signup change requests](features/signup-change-requests.md): teams edit their signup until the priority deadline, then send requests that League admins approve or deny; change history and review status.
+- [Sub and roster change approval](features/sub-and-roster-change-approval.md) (draft, not signed off): teams send in-season subs and roster changes from the bot or website, and League admins approve or deny them, with hard checks and rule flags.
 
 ## Architecture decision records
 
