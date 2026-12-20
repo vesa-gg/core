@@ -1,0 +1,62 @@
+# Business rules already in core
+
+_Written 2026-12-18 from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a brief or ADR covers an area in depth, it's linked; the code is the final word._
+
+## Who can do what (permissions)
+
+- Permissions belong to Discord roles (`role_permissions`). A player has a permission if any of their roles grants it. There are no per-season or per-lobby grants yet (`PermissionScope` is accepted but ignored).
+- CEO, Head of Tech and Head of Operations hold every permission on both servers.
+- `scrim_admin`: create scrims, scrim bans and prio. `scrim_staff`: compute and close scrims.
+- `manage_signups` (being renamed `manage_signups_scrims`, ADR 0004): see scrim signups with MMR, change any team's scrim signup, sign up a player missing Overstat, ignore roster lock.
+- `manage_player_links`: see and set other players' Overstat links.
+- `league_admin`: league admin commands. `manage_seasons`: create and edit seasons. `manage_signups_league`: approve or deny signup change requests. `league_application_reviewer`: edit forms, read and review applications.
+- `lobby_host` and `moderator` exist but no code checks them.
+- `manage_permissions`: grant and revoke. You can only grant or revoke a permission you hold yourself, and the last role holding `manage_permissions` can't lose it.
+
+## Players
+
+- `players` is a directory of each Discord ID's latest name, Overstat ID and ELO. Any signup, sub or ban refreshes it, even if the action is then refused (ADR 0005). Writing to it never puts anyone on a team.
+
+## Scrims
+
+- A scrim is tied to a Discord channel and has a type: regular, tournament or league.
+- **Signing up:** exactly three different players; team names unique within the scrim; a player can only be on one team in a scrim. Players must have Overstat linked unless the `require_overstat_for_signup` setting is off or the person signing up has `manage_signups`. Scrim-banned players are refused.
+- **Changing a team:** a player on the team, or someone with `manage_signups`, can replace a teammate, rename the team, or remove the signup. A sub must not be on another team, must have Overstat, and must not be banned. After roster lock (default 2 hours before the scrim, set in `lobby_event_times`) only `manage_signups` can sub.
+- **Ordering:** teams sort by prio (high first), then signup time. The main list is the largest multiple of the lobby size (at least one lobby); the rest is the waitlist.
+- **Lobby seeding:** with at least two full lobbies, main-list teams are seeded by average player MMR, strongest first; teams missing MMR go first so admins place them by hand.
+- **Compute and close:** `scrim_staff` computes a scrim from Overstat links (one per lobby), saves stats, and backs up each lobby's JSON to Hugging Face. A failed upload only raises an alert. Closing is `scrim_staff` too.
+
+## Prio and bans
+
+- **Prio:** `scrim_admin` gives players a prio amount and reason for a date range (through the whole last day, Eastern time), and can expunge it. A team's prio comes from its players; any negative entry makes the player negative. Players with the scrim pass role get +1 in regular scrims. Tournaments ignore prio.
+- **League scrims:** positive prio is ignored. Teams are tiered by how many players come from one league team: 3/3 from one team is tier 5, 2+1 from another team 4, 2+1 not in league 3, three different league teams 2, otherwise 1. Low prio still drops a team to -1.
+- **Bans:** `scrim_admin` bans players for a date range with a reason, and can expunge bans. Bans are checked at signup and sub time. Banning through `SignupService` also removes the signups banned players are already on (active scrims in the ban window).
+
+## League seasons
+
+- `manage_seasons` creates and edits seasons. Dates must be in order: signups open, prio window ends, signups close; the season starts after signups open. Names are unique, signup windows can't overlap (only one season has open signups at a time), and each season needs its own four spreadsheets (signup, sub, roster change, roster), with the expected tabs.
+- A season can point at an application form.
+
+## League signups and applications
+
+See [signup change requests](features/signup-change-requests.md) and ADRs 0001 to 0006 for the full rules.
+
+- **Signing up:** three players, and whoever signs up must be one of them. All three must be in the League Discord (clients check). If the season has a form, the signup must include answers to that form, and the form must not have changed since the page loaded. A player can't be on another active team this season (dropped teams and rejected applications don't count). Signups record timing: on time, after the prio window, or after the season started.
+- **Forms:** questions live in Nhost. A form locks at its first submission; to change questions, copy it.
+- **Review:** reviewers set status (pending, accepted, waitlisted, rejected), one affinity score and notes. A review is refused if the application changed since it was loaded. Dropped teams can't be reviewed. Teams never see scores or notes.
+- **Changing a signup:** before the prio deadline, players edit directly; from the deadline to season start, changes are requests for `manage_signups_league`; after the start, only existing requests can be edited or withdrawn. One open request per team. Every change goes in `league_team_signup_history`; a team's own edit to a reviewed application sends it back to pending. The sheet row is rewritten on each saved change.
+- **Dropping a team** is done by hand in the database (`league_teams.status = dropped`).
+
+## League subs and roster changes (during the season)
+
+- **Sub requests:** team division and the sub's division must be real division names; the team must be in a division; the sub can't come from a higher division than the team (a player with no division can sub anywhere). Overstat links must be valid and match stored links, and the player subbing out needs one. The request is written to Nhost (`league_sub_requests`, status `pending`) and the season's sub sheet.
+- **Roster changes:** same division and Overstat checks; written to `league_roster_changes` (status `pending`) and the roster change sheet.
+- **Not built:** nothing moves a sub request or roster change out of `pending`, and nothing checks that the requester is on the team, that the incoming player isn't on another team, or that the team exists (the team is matched by name; `team_id` can be empty). Admins handle them from the sheets.
+
+## Lobby board (branch `feature/lobby-sorting-board`, not merged)
+
+- Admins sort accepted teams into lobbies together on a live board, with short-lived holds while dragging, rounds, and waitlist as a status. Only Head of League sets the lobby count and publishes or reopens lobbies. See that branch's brief and ADRs.
+
+## Backups and alerts
+
+- Nhost is the source of truth. Google Sheets is a backup written after Nhost succeeds; a sheet failure raises an alert to the Worker's Discord alert sink but doesn't undo the change.

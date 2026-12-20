@@ -4,6 +4,8 @@ Core holds VESA's business rules. The website (VESAWeb) and the Discord bot (scr
 
 Core ships this folder in its package, so in a client repo it's at `node_modules/@vesa-gg/core/docs/`, at the core version that repo pins. Read it there. A client should never contradict a rule here; if one needs to, change the rule in core first.
 
+[Business rules already in core](business-rules.md) maps what's built today, area by area. Start there before writing a brief.
+
 ## Feature briefs
 
 What a feature must do, for whom, and its edge cases.
