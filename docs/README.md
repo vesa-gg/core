@@ -26,7 +26,7 @@ One decision each, with why. Read the ones a change touches before making it.
 - [0007](adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md) (proposed): seasons have an end date, a week schedule and rule settings.
 - [0008](adr/0008-league-rule-limits-are-flags-not-refusals.md) (proposed): league rule limits are flags for admins, not refusals.
 - [0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) (proposed): sub and roster change requests are checked in core and saved to Nhost first.
-- [0010](adr/0010-league-weeks-are-renamed-match-days.md) (proposed): league weeks are renamed match days, done while building sub and roster change approval.
+- [0010](adr/0010-league-weeks-are-renamed-match-days.md) (deferred): league weeks would be renamed match days. Not part of sub and roster change approval, which keeps "week" with one row per placement day.
 
 ## Adding a doc
 

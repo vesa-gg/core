@@ -60,6 +60,7 @@ League placements start when a season's priority signup window ends. A team can 
 - If the sheet row can't be matched (see Sheet backup above), the Nhost change still lands. The failure goes to the Worker's alert sink, and an admin fixes the row by hand.
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
 - **League Discord membership (ADR 0006):** a new signup needs all three players in the League Discord. An edit or request only needs players new to the team. A player already on the team can stay after leaving the Discord, so the team can still change anything and replace them. Approving doesn't check, but admins see a request's new players who aren't in the Discord. This applies to every client: the website follows it; the bot still needs the fix.
+- **Placement roster changes and the league's limit:** approved requests that changed a team's players count together as 1 of the season's regular season roster changes, as the league rules say for placements. Renames, answer fixes and direct edits before the deadline don't count. See [sub and roster change approval](sub-and-roster-change-approval.md) (draft).
 - A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
 
 ## Rollout and testing

@@ -8,8 +8,10 @@ Every sub and roster change needs admin approval anyway, and most league rules h
 
 ## Decision
 
-- **Hard checks refuse** a request, and only cover data that would be wrong: the requester isn't on the team or a League admin, the team is dropped, the player out isn't on the team, an incoming roster player is on another active team, the team already has the same sub request for that week, or the request is more than 12 hours after the week's games start.
-- **Rule flags** are saved with the request and shown in the admin queue, but don't block it: subbing down, subbing back into a division a player was moved down from, a sub from a higher-division team, the roster change limit reached, a late request, a team not yet placed, a scrim-banned sub or incoming player.
+- **Hard checks refuse** a request, and only cover data that would be wrong: for example, the requester isn't on the team or a League admin, the player out isn't on the team, or an incoming roster player is on another active team.
+- **Rule flags** are saved with the request and shown in the admin queue, but don't block it: for example, subbing down, the roster change limit reached, a late request, or a team not yet placed.
+- Approval re-checks only the hard checks about the team as it is now, so data can't go wrong, and nothing an admin means to allow is blocked.
+- The [brief](../features/sub-and-roster-change-approval.md) holds the full list of hard checks and flags. This ADR doesn't repeat it, so the two can't drift.
 
 ## Alternatives considered
 

@@ -1,6 +1,6 @@
 # Sub and roster change approval
 
-_Status: draft, documented for later (2026-12-20). Not signed off and not scheduled; no open questions. ADRs: [0007](../adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md), [0010](../adr/0010-league-weeks-are-renamed-match-days.md) (proposed: "week" becomes "match day")._
+_Status: draft, documented for later (2026-12-20). Not signed off and not scheduled; no open questions. ADRs: [0007](../adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md), [0010](../adr/0010-league-weeks-are-renamed-match-days.md) (deferred: not part of this build)._
 
 ## Problem
 
@@ -41,13 +41,12 @@ From the Discord rules (they can change each season, so limits are per-season se
 **Seasons and their weeks**
 - Seasons get a required end date (existing seasons are backfilled by hand).
 - A request belongs to the season of the team it's for. A team can send requests from the moment it signs up until its season's end date, so subs for placement days can be sent before the season starts. A sub request names a week in that season's schedule. (League scrim prio tiers look up the season by its signup window; that's a separate bugfix.)
-- Seasons get a week schedule, set in season setup: each week's number, type (placement, regular, match point), and when each division's games start that week. Each division plays one match day a week, so a sub request's week is the team's match day. The schedule keeps a start time per division in case divisions play on different nights. It drives the 12-hour cutoff, the 7 PM flag, and placement vs regular season counting, each from the team's own division's start time.
-- If divisions ever play more than one match day a week, sub requests will need to name the match day instead of the week. That would be a change to this brief.
-- Seasons get their rule settings, starting with the regular season roster change limit (2). The game limits join them when game data exists.
+- Seasons get a week schedule, set in season setup: one row per match day, with its number, type (placement, regular, match point), and when each division's games start. Each placement day is its own row (Placement Day 1 to 4, then Week 1 to 6 and Match Point, as the bot lists them today), so a "week" in the schedule always means one match day, even though placements play two in a calendar week. ADR 0010's rename to "match day" is deferred. The schedule keeps a start time per division in case divisions play on different nights. It drives the 12-hour cutoff, from the team's own division's start time.
+- Seasons get their rule settings: the regular season roster change limit (default 2) and the review cutoff, a time of day in Eastern time (default 7 PM) that the late flags use. The game limits join them when game data exists.
 
 **Sending a request (bot and website)**
 - Teams send requests from the bot or from the website (their team page). Both call the same core methods, so every check and flag is the same. The website picks incoming players from League Discord members, as the signup form does.
-- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. Only an admin types one in.
+- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. Only an admin types one in. If the name matches teams in more than one season (a new season's signups can open while the last one is played), the request is refused until the admin names the season.
 - Any team in the season that isn't dropped can send requests, placed or not, so a team moved in at the last minute can still get a sub.
 - The team's division comes from Nhost (its lobby in the latest published lobby board round), not from the requester. If the team isn't placed yet, the request is still saved and flagged (see below).
 - Checks run in core before anything is written. A request that fails a hard check writes nothing, to Nhost or the sheet.
@@ -56,19 +55,23 @@ From the Discord rules (they can change each season, so limits are per-season se
   - The team isn't dropped.
   - Each player out is on the team.
   - Roster change: each incoming player isn't on another active team this season.
-  - Roster change: each incoming player is in the League Discord (the bot checks this).
+  - Roster change: no incoming player is already on the team, or listed twice.
+  - Roster change: each incoming player is in the League Discord. The client (bot or website) checks this before calling core, as in ADR 0006; core doesn't look up the Discord.
   - Sub: the sub isn't already on the team.
   - Sub: the team doesn't already have the same request (same player out, same sub, same week) pending or approved.
   - Sub: the request is sent no later than 12 hours after the week's games start.
 - **Rule flags (shown to admins, don't refuse):**
   - Subbing down: the sub's division is higher than the team's. The rules only allow this into the lowest division, with approval. Today core refuses it; it becomes a flag.
   - Subbing into a division the player was moved down from by a roster change.
-  - The roster change limit is reached (all placement changes count as 1).
+  - The roster change limit is reached (see how changes are counted below).
   - A roster change replaces two players (admins confirm the team agrees, since the team can overrule it by majority).
-  - Sent after 7 PM Eastern on match day, with the sub not from a lower division.
+  - Late: sent after the season's review cutoff (default 7 PM Eastern) on the request's match day.
+  - Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division.
   - The team isn't placed yet, so division rules weren't checked.
   - The sub, or an incoming roster player, is scrim banned on the request's date (shown with the ban reason). It doesn't block the request.
-- A roster change can swap one, two or three players. The limit counts requests, not players, and all changes approved during placement weeks count as one together.
+  - Roster change: approving it would remove a player who is the player out on approved subs for future weeks (listed). Those subs stay approved either way.
+- A roster change can swap one, two or three players. The limit counts requests, not players.
+- **Placements use signup change requests, not roster changes.** From the priority deadline until the season starts, a team changes players through a signup change request ([signup change requests](signup-change-requests.md)); `/roster-change` and the website's roster change form are for after the season starts. The league's "placement changes count as 1" rule is applied by counting: the season's count is 1 if any of the team's approved signup change requests changed its players (from `league_team_signup_history`; renames and answer fixes don't count, nor direct edits before the deadline), plus its approved roster changes.
 - A sub request names one week. Teams can send requests for any week from now on, ahead of time.
 - A sub can be approved for several teams in the same week, and even the same night (for example, a couple of games for one team and the rest for another). A player out can have more than one sub in a week.
 - A saved request is written to Nhost as `pending`, then backed up to the season's sub or roster change sheet.
@@ -78,7 +81,8 @@ From the Discord rules (they can change each season, so limits are per-season se
 **Deciding requests (website)**
 - A queue lists pending sub requests and roster changes for seasons that haven't ended, with the team, its division, the players in and out, the week, who sent it, when, comments, and any rule flags.
 - An admin approves or denies each with an optional note. The decision records who and when.
-- Approval re-runs the hard checks against the team as it is now. If the team changed since the request (for example, a roster change already took the player out), approval is refused and the admin denies it.
+- Approval re-checks the team as it is now: the team isn't dropped, each player out is still on it, the sub isn't on it, and each incoming roster player isn't on it already or on another active team. If the team changed since the request (for example, a roster change already took the player out), approval is refused and the admin denies it.
+- Approval doesn't re-check the requester (they may have left the team since), the duplicate check, the 12-hour cutoff (an admin can record a late approval), or the League Discord (as in ADR 0006; the admin sees new players who aren't in it).
 - Approval claims the request first, so two admins can't decide it at once (as in ADR 0003).
 - **Approved roster change:** swaps the players on the team in Nhost and adds an entry to `league_team_signup_history` (source: roster change). It counts toward the season's limit. The roster sheet stays hand-maintained for now.
 - **Approved sub:** approved for that one week only. The team's roster doesn't change. A team can request the same sub for later weeks, each as its own request.
@@ -104,7 +108,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 - The public teams list shows a roster change once it's approved, not while pending.
 - If the sheet write fails, the Nhost change still lands, and the failure goes to the alert channel.
 - Two pending roster changes for the same team: the second one approved is refused if the first changed the players it swaps.
-- An approved sub for a future week whose player out is later removed by a roster change stays approved, and the queue flags it.
+- An approved sub for a future week whose player out is later removed by a roster change stays approved. The admin sees it as a flag on the roster change before approving it (see rule flags).
 - A player who leaves the League Discord mid-season can still send requests for their team (as in ADR 0006, only incoming players must be in it).
 
 ## Rollout and testing
