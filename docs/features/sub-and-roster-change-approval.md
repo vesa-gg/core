@@ -1,6 +1,6 @@
 # Sub and roster change approval
 
-_Status: draft, documented for later (2026-12-20). Not signed off and not scheduled; no open questions. ADRs: [0007](../adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)._
+_Status: draft, documented for later (2026-12-20). Not signed off and not scheduled; no open questions. ADRs: [0007](../adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md), [0010](../adr/0010-league-weeks-are-renamed-match-days.md) (proposed: "week" becomes "match day")._
 
 ## Problem
 
