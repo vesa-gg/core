@@ -8,11 +8,12 @@ Core finds "the active season" by its signup window. Signups stay open almost to
 
 ## Decision
 
-- `league_seasons` gets a required `end_date`. Existing seasons are backfilled by hand.
-- A sub request or roster change belongs to the season of the team it's for, not to a global "current season". A team can send sub requests from the moment it signs up until its season's `end_date`, so subs for placement days can be sent before `start_date`. Roster changes open at `start_date`; before that, players change through the signup. A sub request names a week in that season's schedule. Where no team is known yet (an admin typing a team name, the admin queue), core looks at seasons whose signups have opened and whose `end_date` hasn't passed. Two seasons can be in that window at once, and team names aren't unique even within a season, so if a typed name matches more than one team, the bot refuses the request and sends the admin to the website to pick the team.
-- A season gets a week schedule: one row per match day with its number and type (placement, regular, match_point), and each division's games start time. Placements play two match days in a calendar week, so each placement day is its own row (Placement Day 1 to 4, as the bot lists them). A "week" in the schedule always means one match day; renaming it is deferred ([ADR 0010](0010-league-weeks-are-renamed-match-days.md)). Admins set it in season setup.
-- A season gets its rule settings: the regular season roster change limit (default 2) and the review cutoff, a time of day in Eastern time (default 7 PM) used for late-request flags. Game limits are added when league game data exists.
-- The schedule says when placements end. `start_date` can't: it's day one of placements. For counting roster changes, the regular season begins when the first games start on the first regular match day, in any division, so a schedule needs at least one regular match day. An accepted team's player changes sent before then count as one change together, whether they're signup change requests or roster changes (see the brief).
+- A season gets a required `end_date`, a week schedule, and its rule settings (such as the roster change limit).
+- A sub request or roster change belongs to the season of the team it's for, not to a global "current season".
+- The schedule has one row per match day, with its type (placement, regular, Match Point) and each division's start time. A "week" in it always means one match day, so each placement day is its own row.
+- The schedule, not `start_date`, says when placements end and the regular season begins. `start_date` is day one of placements.
+
+The details are in the spec, under [Seasons and their weeks](../specs/sub-and-roster-change-approval.md#seasons-and-their-weeks).
 
 ## Alternatives considered
 
@@ -27,4 +28,4 @@ Core finds "the active season" by its signup window. Signups stay open almost to
 ## Consequences
 
 - Season setup gets more fields: end date, the week schedule and the rule settings.
-- League scrim prio tiers also find the season by its signup window, and should stop (separate bugfix).
+- Each schedule needs at least one regular match day.

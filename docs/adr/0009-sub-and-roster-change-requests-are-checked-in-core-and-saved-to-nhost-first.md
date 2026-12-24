@@ -8,7 +8,7 @@ The bot writes sub requests and roster changes through `MirrorLeagueRepository`,
 
 ## Decision
 
-- Every hard check core can make runs in `LeagueService` before any write. League Discord membership is the exception: core doesn't look up the Discord ([ADR 0006](0006-only-new-players-must-be-in-the-league-discord.md)), so the website checks it before calling core. The bot doesn't need to: its command is only available in the League Discord.
+- Every hard check core can make runs in `LeagueService` before any write. League Discord membership is the exception: core doesn't look up the Discord ([ADR 0006](0006-only-new-players-must-be-in-the-league-discord.md)), so clients make sure of it before calling core.
 - Nhost is the primary for sub requests and roster changes. The sheet row is written after Nhost succeeds, and updated on each decision. A sheet failure is alerted and doesn't undo the Nhost change, as for signups.
 
 ## Alternatives considered

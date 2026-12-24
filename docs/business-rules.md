@@ -1,6 +1,6 @@
 # Business rules already in core
 
-_Written 2026-12-18, last updated 2026-12-24, from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a brief or ADR covers an area in depth, it's linked; the code is the final word._
+_Written 2026-12-18, last updated 2026-12-24, from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a spec or ADR covers an area in depth, it's linked; the code is the final word._
 
 ## Who can do what (permissions)
 
@@ -40,7 +40,7 @@ _Written 2026-12-18, last updated 2026-12-24, from core's code on `main` (plus t
 
 ## League signups and applications
 
-See [signup change requests](features/signup-change-requests.md) and ADRs 0001 to 0006 for the full rules.
+See the [signup change requests spec](specs/signup-change-requests.md) for the full rules.
 
 - **Signing up:** three players, and whoever signs up must be one of them. All three must be in the League Discord (clients check). If the season has a form, the signup must include answers to that form, and the form must not have changed since the page loaded. A player can't be on another active team this season (dropped teams and rejected applications don't count). Signups record timing: on time, after the prio window, or after the season started.
 - **Forms:** questions live in Nhost. A form locks at its first submission; to change questions, copy it.
@@ -52,7 +52,7 @@ See [signup change requests](features/signup-change-requests.md) and ADRs 0001 t
 
 - **Sub requests:** team division and the sub's division must be real division names; the team must be in a division; the sub can't come from a higher division than the team (a player with no division can sub anywhere). Overstat links must be valid and match stored links, and the player subbing out needs one. The request is written to Nhost (`league_sub_requests`, status `pending`) and the season's sub sheet. Exception: the bot only posts placement day subs in Discord after checking Overstat links, without calling `LeagueService`, so the request is saved nowhere.
 - **Roster changes:** same division and Overstat checks; written to `league_roster_changes` (status `pending`) and the roster change sheet.
-- **Not built:** nothing moves a sub request or roster change out of `pending`, and nothing checks that the requester is on the team, that the incoming player isn't on another team, or that the team exists (the team is matched by name; `team_id` can be empty). Admins handle them from the sheets.
+- **Not built** (planned in the [sub and roster change spec](specs/sub-and-roster-change-approval.md), a draft): nothing moves a sub request or roster change out of `pending`, and nothing checks that the requester is on the team, that the incoming player isn't on another team, or that the team exists (the team is matched by name; `team_id` can be empty). Admins handle them from the sheets.
 
 ## Lobby board (branch `feature/lobby-sorting-board`, not merged)
 

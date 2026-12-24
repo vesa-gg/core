@@ -1,6 +1,6 @@
 # 0011. Signup edits after the season starts depend on the application's review status
 
-_Status: accepted (2026-12-24), not built yet. Supersedes [0001](0001-signup-changes-after-deadline-are-requests.md) once it's built; until then 0001 is how it works. Feature: [signup change requests](../features/signup-change-requests.md#approved-change-edits-after-the-season-starts)._
+_Status: accepted (2026-12-24), not built yet. Supersedes [0001](0001-signup-changes-after-deadline-are-requests.md) once it's built; until then 0001 is how it works. Feature: [signup change requests](../features/signup-change-requests.md)._
 
 ## Context
 
@@ -12,17 +12,16 @@ Admins need control over changes to teams that are, or could be, in a lobby. The
 
 ## Decision
 
-- **Before the priority deadline (inclusive):** teams save changes directly, as in 0001.
-- **From the deadline until the season starts:** changes are requests, whatever the review status, as in 0001.
-- **From the season start until signups close:** it depends on the review status.
-  - Pending: saved directly, with a history entry.
-  - Waitlisted or rejected: a request. Approving it doesn't change the review status; a reviewer decides that separately.
+- **Until the season starts,** nothing changes from 0001: teams save directly until the priority deadline, then send requests.
+- **From the season start until signups close,** it depends on the review status:
+  - Pending: saved directly.
+  - Waitlisted or rejected: a request. Approving it doesn't change the review status.
   - Accepted: closed. These teams use sub requests and roster changes.
-- **Roster change requests stay open to pending, waitlisted and rejected teams** too, once they're built. A player change sent while a team is pending, waitlisted or rejected doesn't use up its roster change limit, even if the team is accepted before it's approved. The full counting rules are in [sub and roster change approval](../features/sub-and-roster-change-approval.md), under "Counting roster changes".
-- **A request that's already open stays a request** when the season starts. Until signups close the team can change it, as in 0001.
-- **Once signups close:** no signup or open request can be changed, even if the season hasn't started. Open requests can still be withdrawn, approved or denied.
-- **One open request per team**, as in 0001. Changing it replaces it, and the old version is kept as `replaced`.
-- **The season can't start before the priority deadline.** Season setup refuses those dates, so the periods above never overlap. Core allows them today.
+- **Once signups close,** no signup or open request can be changed. Open requests can still be withdrawn, approved or denied.
+- **One open request per team,** as in 0001. A request that's open when the season starts stays a request.
+- **The season can't start before the priority deadline,** so these periods never overlap. Season setup refuses those dates.
+
+The details are in [the spec](../specs/signup-change-requests.md#approved-change-edits-after-the-season-starts), and what counts toward the roster change limit is in [Counting roster changes](../specs/sub-and-roster-change-approval.md#counting-roster-changes).
 
 ## Alternatives considered
 
