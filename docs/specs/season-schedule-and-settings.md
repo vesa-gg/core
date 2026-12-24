@@ -9,19 +9,21 @@ _Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [season sc
 ## Week schedule
 
 - Seasons get a week schedule, set in season setup: one row per match day, with its number, type (placement, regular, match point), and when each division's games start.
-- Each placement day is its own row (Placement Day 1 to 4, then Week 1 to 6 and Match Point, as the bot lists them today). A "week" in the schedule always means one match day, even though placements play two in a calendar week. Renaming it to "match day" is [deferred](#future-work).
+- **Each season sets its own number of match days of each type.** Season setup starts with the usual schedule (4 placement days, 6 regular weeks, 1 Match Point day), and an admin can add or remove days of any type. Nothing in core, the website or the bot may assume those numbers.
+- A schedule needs at least one regular match day. Placement and Match Point days are optional.
+- Match days go in order: placement days, then regular weeks, then Match Point days. Each type is numbered from 1 (Placement Day 1, Week 1, Match Point 1; just "Match Point" when there's only one).
+- Each placement day is its own row. A "week" in the schedule always means one match day, even though placements play two in a calendar week. Renaming it to "match day" is [deferred](#future-work).
 - The schedule keeps a start time per division, in case divisions play on different nights.
 
 ## When the regular season begins
 
-- The season start (`start_date`) is day one of placements, so it can't say when placements end. The schedule does.
+- The season start (`start_date`) is the first match day, which is day one of placements if the season has them, so it can't say when placements end. The schedule does.
 - The regular season begins when the first games start on the schedule's first regular match day, in any division, so it's the same moment for every team.
-- Every schedule needs at least one regular match day.
 
 ## Changing the schedule
 
 - The schedule can change after the season starts, for example when a match day is postponed. Anything core works out afterwards uses the new dates, including which roster changes count as placement changes. Flags already saved on a request stay as they are.
-- Season setup refuses an end date before the last match day, and a first placement day that isn't on the season start date (both in Eastern time). This applies to new seasons and to later changes.
+- Season setup refuses an end date before the last match day, a first match day that isn't on the season start date (both in Eastern time), and match days out of order. This applies to new seasons and to later changes.
 
 ## Rule settings
 
@@ -33,7 +35,7 @@ _Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [season sc
 
 - A sub request or roster change belongs to the season of the team it's for.
 - Where no team is known yet (an admin typing a team name, the admin queue), core looks at seasons whose signups have opened and whose end date hasn't passed. Two seasons can be in that window at once, because a new season's signups can open while the last one is played.
-- The bot's current `/sub-request` and `/roster-change` find the season by these dates as soon as this ships, instead of by the signup window. The rest of how they work stays the same until [sub requests](sub-requests.md) and [roster changes](roster-changes.md) ship.
+- The bot's current `/sub-request` and `/roster-change` find the season by these dates as soon as this ships, instead of by the signup window. The rest of how they work, including `/sub-request`'s fixed list of weeks (Placement Day 1 to 4, Week 1 to 6, Match Point), stays the same until [sub requests](sub-requests.md) and [roster changes](roster-changes.md) ship.
 - **If two seasons are open,** those commands only have a typed team name to go on, so they pick the season in this order:
   1. The only one with a team by that name.
   2. If both or neither has one, the only one that has started.
@@ -43,7 +45,7 @@ _Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [season sc
 
 - The migration adds the end date, week schedule and rule settings to seasons.
 - Ships together: the migration, core, season setup on the website, and a bot release with the new core version.
-- Testing: unit tests in core, including each case of two open seasons, plus a run on local Nhost with a season whose weeks are around the current time.
+- Testing: unit tests in core, including each case of two open seasons and schedules of different lengths, plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
 

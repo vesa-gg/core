@@ -30,7 +30,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 
 - Any team in the season that isn't dropped can ask, placed or not, so a team moved in at the last minute can still get a sub.
 - A team can send sub requests from the moment it signs up until its season's end date, so subs for placement days can be sent before the season starts.
-- A sub request names one week in the season's [schedule](season-schedule-and-settings.md#week-schedule). Teams can send requests for any week from now on, ahead of time.
+- A sub request names one week in the season's [schedule](season-schedule-and-settings.md#week-schedule). The bot and the website list the weeks from that schedule, not from a fixed list, since each season can have a different number. Teams can send requests for any week from now on, ahead of time.
 - A sub can be approved for several teams in the same week, and even the same night (for example, a couple of games for one team and the rest for another). A player out can have more than one sub in a week.
 - **The sub's division** is picked by the requester, as today, so the flags that use it are only as right as that answer. Once league data is in Nhost, core looks it up instead (future work).
 

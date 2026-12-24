@@ -19,7 +19,7 @@ Core knows when a season's signups open and close, and when it starts, but not w
 
 ## Goals
 
-- A season has an end date and a schedule of its match days.
+- A season has an end date and a schedule of its match days, with as many placement, regular and Match Point days as that season needs.
 - Core can say which season something belongs to without looking at the signup window.
 - Core can say when placements end and the regular season begins.
 - Limits that change between seasons are season settings, not code.
