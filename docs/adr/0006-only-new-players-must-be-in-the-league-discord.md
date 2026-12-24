@@ -18,6 +18,11 @@ The rule is the same for every client (website and Discord bot):
 
 Core doesn't look up the Discord. The clients do, before calling core, so each client applies this rule itself.
 
+## Alternatives considered
+
+- **Require all three players on every save:** this is how it worked before, and one player leaving blocked every change to the team.
+- **Check again when a request is approved:** it would refuse changes an admin has looked at and means to allow. Admins see who isn't in the Discord instead.
+
 ## Consequences
 
 - A team can always replace a player who left, or change anything else, without that player rejoining.

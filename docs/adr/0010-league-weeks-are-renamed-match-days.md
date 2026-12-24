@@ -1,6 +1,6 @@
 # 0010. League weeks are renamed match days
 
-_Status: deferred (2026-12-23): not part of sub and roster change approval. That build keeps "week", with each placement day as its own schedule row (ADR 0007). Revisit if VESA plays more than one regular season match day a week. Feature: [sub and roster change approval](../features/sub-and-roster-change-approval.md)._
+_Status: deferred (2026-12-23): not part of sub and roster change approval. That build keeps "week", with each placement day as its own schedule row ([ADR 0007](0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md)). Revisit if VESA plays more than one regular season match day a week. Feature: [sub and roster change approval](../features/sub-and-roster-change-approval.md)._
 
 ## Context
 

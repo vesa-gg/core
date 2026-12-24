@@ -33,5 +33,7 @@ One decision each, with why. Read the ones a change touches before making it.
 
 - A new feature gets a brief in `features/`, signed off before code.
 - A decision gets the next ADR number in `adr/`, linked from its brief and listed here.
+- An ADR is **proposed** until it's signed off, then **accepted**, even if it isn't built yet (its status line says so). **Deferred** means not now. **Superseded** means a newer ADR replaced it.
+- Once an accepted ADR is merged, only its status line changes. A changed decision gets a new ADR that supersedes the old one.
 
 Other design notes (`auth-design.md`, `league-applications-plan.md`, `vesa-backend-migration-plan.md`, `REVIEWING.md`) are at core's repo root and aren't shipped in the package.

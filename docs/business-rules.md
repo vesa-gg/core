@@ -1,13 +1,13 @@
 # Business rules already in core
 
-_Written 2026-12-18 from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a brief or ADR covers an area in depth, it's linked; the code is the final word._
+_Written 2026-12-18, last updated 2026-12-24, from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a brief or ADR covers an area in depth, it's linked; the code is the final word._
 
 ## Who can do what (permissions)
 
 - Permissions belong to Discord roles (`role_permissions`). A player has a permission if any of their roles grants it. There are no per-season or per-lobby grants yet (`PermissionScope` is accepted but ignored).
 - CEO, Head of Tech and Head of Operations hold every permission on both servers.
 - `scrim_admin`: create scrims, scrim bans and prio. `scrim_staff`: compute and close scrims.
-- `manage_signups` (being renamed `manage_signups_scrims`, ADR 0004): see scrim signups with MMR, change any team's scrim signup, sign up a player missing Overstat, ignore roster lock.
+- `manage_signups` (being renamed `manage_signups_scrims`, [ADR 0004](adr/0004-signup-permissions-are-split-into-scrims-and-league.md)): see scrim signups with MMR, change any team's scrim signup, sign up a player missing Overstat, ignore roster lock.
 - `manage_player_links`: see and set other players' Overstat links.
 - `league_admin`: league admin commands. `manage_seasons`: create and edit seasons. `manage_signups_league`: approve or deny signup change requests. `league_application_reviewer`: edit forms, read and review applications.
 - `lobby_host` and `moderator` exist but no code checks them.
@@ -15,7 +15,7 @@ _Written 2026-12-18 from core's code on `main` (plus the lobby board branch, whi
 
 ## Players
 
-- `players` is a directory of each Discord ID's latest name, Overstat ID and ELO. Any signup, sub or ban refreshes it, even if the action is then refused (ADR 0005). Writing to it never puts anyone on a team.
+- `players` is a directory of each Discord ID's latest name, Overstat ID and ELO. Any signup, sub or ban refreshes it, even if the action is then refused ([ADR 0005](adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md)). Writing to it never puts anyone on a team.
 
 ## Scrims
 
@@ -35,6 +35,7 @@ _Written 2026-12-18 from core's code on `main` (plus the lobby board branch, whi
 ## League seasons
 
 - `manage_seasons` creates and edits seasons. Dates must be in order: signups open, prio window ends, signups close; the season starts after signups open. Names are unique, signup windows can't overlap (only one season has open signups at a time), and each season needs its own three spreadsheets (signups, sub input log, rosters; roster changes are a tab in the sub input log), with the expected tabs.
+- A season starts (`start_date`) on day one of placements. Nothing stored says when the regular season begins; [ADR 0007](adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md) proposes a week schedule that would.
 - A season can point at an application form.
 
 ## League signups and applications
@@ -60,4 +61,4 @@ See [signup change requests](features/signup-change-requests.md) and ADRs 0001 t
 ## Backups and alerts
 
 - Nhost is the source of truth. Google Sheets is a backup written after Nhost succeeds; a sheet failure raises an alert to the Worker's Discord alert sink but doesn't undo the change.
-- **Exception today:** the bot's sub requests and roster changes go through `MirrorLeagueRepository` with the sheet as primary and Nhost as a shadow, so a Nhost failure there is only alerted. ADR 0009 proposes making Nhost primary for these too.
+- **Exception today:** the bot's sub requests and roster changes go through `MirrorLeagueRepository` with the sheet as primary and Nhost as a shadow, so a Nhost failure there is only alerted. [ADR 0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) proposes making Nhost primary for these too.

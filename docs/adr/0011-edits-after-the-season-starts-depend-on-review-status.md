@@ -4,7 +4,9 @@ _Status: accepted (2026-12-24), not built yet. Supersedes [0001](0001-signup-cha
 
 ## Context
 
-ADR 0001 closes signup changes when the season starts, because sub requests and roster changes take over. That fits accepted teams. But signups stay open well into the season, so pending, waitlisted and rejected teams exist after the start too. None of them can change their signup. Pending and waitlisted teams can't sign up again either, because their players are already on a team.
+[ADR 0001](0001-signup-changes-after-deadline-are-requests.md) closes signup changes when the season starts (`start_date`, day one of placements), because sub requests and roster changes take over. That fits accepted teams. But signups stay open well into the season, so pending, waitlisted and rejected teams exist after the start too. None of them can change their signup. Pending and waitlisted teams can't sign up again either, because their players are already on a team.
+
+(0001 says placements start at the priority deadline. That's when League admins start placing teams; the games start at `start_date`.)
 
 Admins need control over changes to teams that are, or could be, in a lobby. The planned lobby board can place accepted and waitlisted teams, but not pending ones.
 
@@ -16,7 +18,7 @@ Admins need control over changes to teams that are, or could be, in a lobby. The
   - Pending: saved directly, with a history entry.
   - Waitlisted or rejected: a request. Approving it doesn't change the review status; a reviewer decides that separately.
   - Accepted: closed. These teams use sub requests and roster changes.
-- **Roster change requests stay open to pending, waitlisted and rejected teams** too, once they're built. Only player changes made while a team is accepted count toward the roster change limit. A team without an application has no review status, so its roster changes count as if it were accepted. What matters is the team's review status, and the date, when the request was last sent; editing a request sends it again. So a request sent while waitlisted doesn't count, even if the team is accepted before it's approved. If the team edits it after being accepted, it counts: as part of the one placement change if that's before the regular season begins, or as a change of its own if it's after. The regular season begins later than `start_date`, which is day one of placements; the week schedule in [0007](0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md) says when.
+- **Roster change requests stay open to pending, waitlisted and rejected teams** too, once they're built. A player change sent while a team is pending, waitlisted or rejected doesn't use up its roster change limit, even if the team is accepted before it's approved. The full counting rules are in [sub and roster change approval](../features/sub-and-roster-change-approval.md), under "Counting roster changes".
 - **A request that's already open stays a request** when the season starts. Until signups close the team can change it, as in 0001.
 - **Once signups close:** no signup or open request can be changed, even if the season hasn't started. Open requests can still be withdrawn, approved or denied.
 - **One open request per team**, as in 0001. Changing it replaces it, and the old version is kept as `replaced`.

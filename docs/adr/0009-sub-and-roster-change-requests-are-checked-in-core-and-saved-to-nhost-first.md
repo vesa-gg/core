@@ -4,11 +4,11 @@ _Status: proposed (2026-12-18). Feature: [sub and roster change approval](../fea
 
 ## Context
 
-The bot writes sub requests and roster changes through `MirrorLeagueRepository`, with the sheet as primary and Nhost as a shadow. A Nhost failure is only alerted, so the sheet can hold requests Nhost doesn't. Once core refuses requests (ADR 0008's hard checks) and admins decide them from Nhost, a request that reached the sheet but was refused, or never reached Nhost, would confuse both.
+The bot writes sub requests and roster changes through `MirrorLeagueRepository`, with the sheet as primary and Nhost as a shadow. A Nhost failure is only alerted, so the sheet can hold requests Nhost doesn't. Once core refuses requests ([ADR 0008](0008-league-rule-limits-are-flags-not-refusals.md)'s hard checks) and admins decide them from Nhost, a request that reached the sheet but was refused, or never reached Nhost, would confuse both.
 
 ## Decision
 
-- Every hard check core can make runs in `LeagueService` before any write. League Discord membership is the exception: core doesn't look up the Discord (ADR 0006), so the website checks it before calling core. The bot doesn't need to: its command is only available in the League Discord.
+- Every hard check core can make runs in `LeagueService` before any write. League Discord membership is the exception: core doesn't look up the Discord ([ADR 0006](0006-only-new-players-must-be-in-the-league-discord.md)), so the website checks it before calling core. The bot doesn't need to: its command is only available in the League Discord.
 - Nhost is the primary for sub requests and roster changes. The sheet row is written after Nhost succeeds, and updated on each decision. A sheet failure is alerted and doesn't undo the Nhost change, as for signups.
 
 ## Alternatives considered
@@ -19,4 +19,5 @@ The bot writes sub requests and roster changes through `MirrorLeagueRepository`,
 ## Consequences
 
 - The bot's league service needs the Nhost repository as primary for these two writes, and a core bump.
+- This replaces scrim-bot's own ADR 0011 (sheet primary, Nhost shadow) for these writes. That repo needs an ADR superseding it when this is built.
 - If Nhost is down, the bot can't take requests. Teams fall back to pinging admins in Discord.
