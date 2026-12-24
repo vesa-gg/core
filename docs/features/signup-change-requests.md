@@ -4,9 +4,13 @@ _Status: approved (2026-12-16) and built, with an approved change that isn't bui
 
 ## Problem
 
-League admins start placing teams when a season's priority signup window ends. The season itself (`start_date`, day one of placements) starts later. A team can change its own signup on the website until the priority window ends. After that the only route is "ask in Discord", so late changes aren't tracked and admins have no single place to see them, approve them or turn them down. Admins need to control every change to a signup from then on. Reviewers need to know when an application they already reviewed has changed, and what changed.
+**After the priority deadline (solved).** League admins start placing teams when a season's priority signup window ends, so from then on they need to control every change to a signup. Teams could only ask in Discord. Late changes weren't tracked, and admins had no single place to see them, approve them or turn them down. Reviewers couldn't tell when an application they had already reviewed had changed, or what had changed.
 
-Signups also stay open long after a season starts. Teams still waiting for a decision then can't change their signup at all, or sign up again, because their players are already on a team.
+**After the season starts (approved, not built yet).** Signups stay open long after a season starts (`start_date`, day one of placements), but a signup can't be changed once it has:
+
+- A pending or waitlisted team can't fix its answers or roster. It can't sign up again either, because its players are already on a team.
+- A rejected team can only sign up again from scratch.
+- A team that signs up after the start is locked as soon as it submits.
 
 ## Users
 
