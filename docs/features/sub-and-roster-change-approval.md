@@ -102,7 +102,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 - Notifications (to the team on a decision, to admins on a new request). Planned for later.
 - Undoing a decision. A wrong roster change is fixed with another roster change.
 - Writing approved roster changes to the roster sheet.
-- Enforcing the team name lock after Placement Day 1. Admins apply it when deciding signup change requests; pending teams are exempt.
+- Enforcing the team name lock after Placement Day 1 (accepted and waitlisted teams). Admins apply it when deciding signup change requests; pending teams are exempt.
 - Voluntary player departures that leave a team with two, no-show penalties and point forfeits. Admins keep handling these.
 - A league ban table. Proposed as its own feature.
 
