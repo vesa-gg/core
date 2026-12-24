@@ -32,6 +32,7 @@ These refuse the request, on top of the [shared ones](sub-requests.md#hard-check
 These are shown to admins and don't refuse the request, on top of the [shared ones](sub-requests.md#rule-flags).
 
 - The roster change limit is reached (see [counting roster changes](#counting-roster-changes)).
+- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on a day the team's division plays, so admins notice it before that night's games.
 - It replaces two or more players (admins confirm the team agrees, since the team can overrule it by majority).
 - Approving it would remove a player who is the player out on approved subs for future weeks (listed). Those subs stay approved either way.
 
@@ -78,4 +79,4 @@ These are shown to admins and don't refuse the request, on top of the [shared on
 
 ## Open questions
 
-1. **Should a roster change be flagged as late,** like a sub, when it's sent after the review cutoff on a match day? The old spec didn't say, since a roster change doesn't name a week. Suggested: yes, so admins notice it before that night's games.
+None.

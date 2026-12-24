@@ -36,4 +36,4 @@ League admins need to decide roster changes in the same queue as subs, with the 
 
 ## Open questions
 
-None for the brief. The [spec](../specs/roster-changes.md#open-questions) has one.
+None.

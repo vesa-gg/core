@@ -15,7 +15,7 @@ Core knows when a season's signups open and close, and when it starts, but not w
 ## Users
 
 - **Season admins (`manage_seasons`):** they set the end date, week schedule and rule settings in season setup.
-- **Teams and League admins:** they don't use this directly. Sub requests and roster changes rely on it.
+- **Teams and League admins:** they don't use this directly. Sub requests and roster changes rely on it. The bot's current commands stop refusing requests made outside the signup window.
 
 ## Goals
 
@@ -32,4 +32,4 @@ Core knows when a season's signups open and close, and when it starts, but not w
 
 ## Open questions
 
-None for the brief. The [spec](../specs/season-schedule-and-settings.md#open-questions) has three.
+None for the brief. The [spec](../specs/season-schedule-and-settings.md#open-questions) has one.
