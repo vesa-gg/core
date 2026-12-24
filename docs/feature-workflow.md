@@ -1,6 +1,6 @@
 # Feature workflow
 
-How a feature goes from an idea to code, for anyone building one, with or without Claude. "The requester" is whoever asked for the feature. "The author" is whoever writes the docs, a person or Claude.
+How a feature goes from an idea to code, for anyone building one, with or without an AI agent. "The requester" is whoever asked for the feature. "The author" is whoever writes the docs, a person or an agent.
 
 ## Which docs a piece of work needs
 
