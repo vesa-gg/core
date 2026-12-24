@@ -1,0 +1,105 @@
+# Spec: sub requests
+
+_Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [sub requests](../features/sub-requests.md). ADRs: [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)._
+
+Sections marked **(shared)** also apply to [roster changes](roster-changes.md), which link here instead of repeating them. In those sections, "a request" means either kind.
+
+## The league's rules on subs
+
+From the Discord rules (they can change each season, so limits are per-season settings, not code):
+
+- **Subbing up:** a player from a lower division may sub into a higher one. A player with no league team (Division 8 / none) can sub anywhere. Some players may be denied for skill (admin judgment).
+- **No subbing down,** except into the lowest division, with approval. A player moved down by a roster change may not sub back up into their original division.
+- **Game limits:** a rostered player may not play more than 12 regular season games for a team that isn't their own. A sub may not exceed the games played by a rostered member of the team.
+- **Approval timing:** subs can be approved any time in advance. The review cutoff is 7 PM Eastern on match day, but late requests are sometimes still processed. After 7 PM, an emergency sub can only come from a lower division.
+- **One match day at a time:** a sub is approved for one match day (one set of matches). A player approved for one day needs a new approval for another day. The same player can be requested again for later weeks, and admins may deny a sub for future weeks (for example, one who plays better than expected).
+- **Placements:** subs follow the same rules as the regular season, including admin approval for each match day. For a while, placements had no hard limits on who could sub where (admins still rejected some). Placements may get their own sub rules again in a future season, so each request keeps its week type and the checks can be split by week type later.
+- **Match Point:** every sub needs approval, and must have played at least 6 games in the team's division or a weaker one.
+
+## Sending a request (shared)
+
+- Teams send requests from the bot or from the website (their team page). Both call the same core methods, so every check and flag is the same. The website picks incoming players from League Discord members, as the signup form does.
+- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. Only an admin types one in. If the name matches more than one team, in the same season (names aren't unique) or in two, the bot refuses the request and sends the admin to the website, where they pick the team itself.
+- The team's division comes from Nhost (its lobby in the latest published lobby board round), not from the requester. If the team isn't placed yet, the request is still saved and flagged (see [rule flags](#rule-flags)).
+- Checks run in core before anything is written. A request that fails a hard check writes nothing, to Nhost or the sheet.
+- A saved request is written to Nhost as `pending`, then backed up to its sheet.
+- Any of the team's players can withdraw a pending request. To change one, withdraw it and send a new one.
+- A request an admin sends is still pending, and the admin can approve it right away.
+
+## Asking for a sub
+
+- Any team in the season that isn't dropped can ask, placed or not, so a team moved in at the last minute can still get a sub.
+- A team can send sub requests from the moment it signs up until its season's end date, so subs for placement days can be sent before the season starts.
+- A sub request names one week in the season's [schedule](season-schedule-and-settings.md#week-schedule). Teams can send requests for any week from now on, ahead of time.
+- A sub can be approved for several teams in the same week, and even the same night (for example, a couple of games for one team and the rest for another). A player out can have more than one sub in a week.
+- **The sub's division** is picked by the requester, as today, so the flags that use it are only as right as that answer. Once league data is in Nhost, core looks it up instead (future work).
+
+## Hard checks
+
+These refuse the request.
+
+**Every request (shared)**
+
+- The requester is on the team, or is a League admin.
+- The team isn't dropped.
+- Each player out is on the team.
+
+**Subs**
+
+- The sub isn't already on the team.
+- The team doesn't already have the same request (same player out, same sub, same week) pending or approved.
+- The request is sent no later than 12 hours after the week's games start for the team's division. A team that isn't placed yet has no cutoff; admins see the "not placed" flag instead.
+
+## Rule flags
+
+These are shown to admins and don't refuse the request.
+
+**Every request (shared)**
+
+- The team isn't placed yet, so division rules weren't checked.
+- The incoming player is scrim banned on the request's date (shown with the ban reason). It doesn't block the request.
+
+**Subs**
+
+- Subbing down: the sub's division is higher than the team's. The rules only allow this into the lowest division, with approval. Today core refuses it; it becomes a flag.
+- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on the request's match day.
+- Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division.
+
+Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-sub-requests), for players moved down by a roster change.
+
+## Deciding requests (shared)
+
+- A queue on the website lists pending requests for seasons that haven't ended, with the team, its division, the players in and out, the week (for subs), who sent it, when, comments, and any rule flags.
+- An admin approves or denies each with an optional note. The decision records who and when.
+- Approval re-checks the team as it is now: the team isn't dropped, each player out is still on it, and each incoming player isn't on it already. If the team changed since the request, approval is refused and the admin denies it.
+- Approval doesn't re-check the requester (they may have left the team since), the duplicate check, or the 12-hour cutoff (an admin can record a late approval).
+- Approval claims the request first, so two admins can't decide it at once (as in [ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)).
+- Every decision updates the request's row in its sheet: a Status column (pending, approved, denied, withdrawn), plus who decided and the note. The sheet templates get these columns, and season setup checks they're there. The website queue and the sheet replace Discord reactions as the record of decisions.
+- If the sheet write fails, the Nhost change still lands, and the failure goes to the alert channel.
+
+## Approving a sub
+
+- A sub is approved for that one week only. The team's roster doesn't change. A team can request the same sub for later weeks, each as its own request.
+
+## Edge cases
+
+- Dropped teams can't send requests, and their pending requests can't be approved (shared).
+- A player who leaves the League Discord mid-season can still send requests for their team (shared).
+
+## Rollout and testing
+
+- The migration adds the decision fields to sub requests.
+- Ships together: the migration, core, the bot (requester checks, no typed team division, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
+- `/roster-change` keeps working as it does today until [roster changes](roster-changes.md) ship.
+- Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
+- Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
+
+## Future work
+
+- **League bans:** a league ban table separate from scrim bans, checked on league signups, subs and roster changes.
+- **Notifications** for requests and decisions.
+- **League game data** in Nhost, for the game limits and to look up a sub's division.
+
+## Open questions
+
+None.

@@ -1,6 +1,6 @@
 # 0007. Seasons have an end date, a week schedule and rule settings
 
-_Status: proposed (2026-12-18). Feature: [sub and roster change approval](../features/sub-and-roster-change-approval.md)._
+_Status: proposed (2026-12-18). Feature: [season schedule and settings](../features/season-schedule-and-settings.md)._
 
 ## Context
 
@@ -13,7 +13,7 @@ Core finds "the active season" by its signup window. Signups stay open almost to
 - The schedule has one row per match day, with its type (placement, regular, Match Point) and each division's start time. A "week" in it always means one match day, so each placement day is its own row.
 - The schedule, not `start_date`, says when placements end and the regular season begins. `start_date` is day one of placements.
 
-The details are in the spec, under [Seasons and their weeks](../specs/sub-and-roster-change-approval.md#seasons-and-their-weeks).
+The details are in [the spec](../specs/season-schedule-and-settings.md).
 
 ## Alternatives considered
 

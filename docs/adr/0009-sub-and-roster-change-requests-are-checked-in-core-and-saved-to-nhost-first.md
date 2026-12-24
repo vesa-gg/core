@@ -1,6 +1,6 @@
 # 0009. Sub and roster change requests are checked in core and saved to Nhost first
 
-_Status: proposed (2026-12-18). Feature: [sub and roster change approval](../features/sub-and-roster-change-approval.md)._
+_Status: proposed (2026-12-18). Features: [sub requests](../features/sub-requests.md) and [roster changes](../features/roster-changes.md)._
 
 ## Context
 

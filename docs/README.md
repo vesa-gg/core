@@ -11,7 +11,12 @@ Core ships this folder in its package, so in a client repo it's at `node_modules
 Each feature has a one-page brief (the problem, who it's for, goals and non-goals) and, if it has many rules, a spec (every rule and edge case, data changes, rollout). **The spec is what to follow when changing code.**
 
 - **Signup change requests** ([brief](features/signup-change-requests.md), [spec](specs/signup-change-requests.md)): teams edit their signup until the priority deadline, then send requests that League admins approve or deny; change history and review status. Has an approved change that isn't built yet: edits after the season starts.
-- **Sub and roster change approval** ([brief](features/sub-and-roster-change-approval.md), [spec](specs/sub-and-roster-change-approval.md); draft, not signed off): teams send in-season subs and roster changes from the bot or website, and League admins approve or deny them, with hard checks and rule flags.
+
+These three are drafts, not signed off. They were one feature and build on each other in this order:
+
+1. **Season schedule and settings** ([brief](features/season-schedule-and-settings.md), [spec](specs/season-schedule-and-settings.md)): seasons get an end date, a schedule of match days, and settings for limits that change each season.
+2. **Sub requests** ([brief](features/sub-requests.md), [spec](specs/sub-requests.md)): teams ask for subs from the bot or website, and League admins approve or deny them in a queue, with hard checks and rule flags.
+3. **Roster changes** ([brief](features/roster-changes.md), [spec](specs/roster-changes.md)): permanent swaps go through the same queue, count toward the team's limit, and update the team when approved.
 
 ## Architecture decision records
 

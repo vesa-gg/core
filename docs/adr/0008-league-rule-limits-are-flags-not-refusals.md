@@ -1,6 +1,6 @@
 # 0008. League rule limits are flags for admins, not refusals
 
-_Status: proposed (2026-12-18). Feature: [sub and roster change approval](../features/sub-and-roster-change-approval.md)._
+_Status: proposed (2026-12-18). Features: [sub requests](../features/sub-requests.md) and [roster changes](../features/roster-changes.md)._
 
 ## Context
 
@@ -12,7 +12,7 @@ Every sub and roster change needs admin approval anyway, and most league rules h
 - **Two more refusals protect the process,** not the data: a roster change before the season starts (the signup is the route then), and a sub request sent more than 12 hours after the games start.
 - **Rule flags** are saved with the request and shown in the admin queue, but don't block it: for example, subbing down, the roster change limit reached, a late request, or a team not yet placed.
 - Approval re-checks only the hard checks about the team as it is now, and that no signup change request is open when approving a roster change, so data can't go wrong, and nothing an admin means to allow is blocked.
-- The spec holds the full lists of [hard checks](../specs/sub-and-roster-change-approval.md#hard-checks) and [rule flags](../specs/sub-and-roster-change-approval.md#rule-flags). This ADR doesn't repeat them, so the two can't drift.
+- The specs for [sub requests](../specs/sub-requests.md#hard-checks) and [roster changes](../specs/roster-changes.md#hard-checks) hold the full lists of hard checks and rule flags. This ADR doesn't repeat them, so the two can't drift.
 
 ## Alternatives considered
 

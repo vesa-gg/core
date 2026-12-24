@@ -52,7 +52,7 @@ See the [signup change requests spec](specs/signup-change-requests.md) for the f
 
 - **Sub requests:** team division and the sub's division must be real division names; the team must be in a division; the sub can't come from a higher division than the team (a player with no division can sub anywhere). Overstat links must be valid and match stored links, and the player subbing out needs one. The request is written to Nhost (`league_sub_requests`, status `pending`) and the season's sub sheet. Exception: the bot only posts placement day subs in Discord after checking Overstat links, without calling `LeagueService`, so the request is saved nowhere.
 - **Roster changes:** same division and Overstat checks; written to `league_roster_changes` (status `pending`) and the roster change sheet.
-- **Not built** (planned in the [sub and roster change spec](specs/sub-and-roster-change-approval.md), a draft): nothing moves a sub request or roster change out of `pending`, and nothing checks that the requester is on the team, that the incoming player isn't on another team, or that the team exists (the team is matched by name; `team_id` can be empty). Admins handle them from the sheets.
+- **Not built** (planned in the [sub requests](specs/sub-requests.md) and [roster changes](specs/roster-changes.md) specs, both drafts): nothing moves a sub request or roster change out of `pending`, and nothing checks that the requester is on the team, that the incoming player isn't on another team, or that the team exists (the team is matched by name; `team_id` can be empty). Admins handle them from the sheets.
 
 ## Lobby board (branch `feature/lobby-sorting-board`, not merged)
 

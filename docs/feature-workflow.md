@@ -16,12 +16,31 @@ Rules core covers are documented here, in core. A decision that's only about one
 
 `features/<feature-name>.md`, one page. The author drafts it by interviewing the requester with a few focused questions.
 
-- **Sections:** Problem, Users, Goals (must have and nice to have), Non-goals, Open questions.
+- **Sections:** Depends on (other features it needs first), Problem, Users, Goals (must have and nice to have), Non-goals, Open questions.
+- **Size:** check it's one feature (below) before sign-off.
 - **Sign-off:** get the requester's explicit OK on the written brief before writing the spec, or before writing code if there's no spec.
+
+### Is it one feature?
+
+Small features are easier to review, sign off and ship. Before the brief is signed off, check:
+
+- **Does it do one thing?** If you can't describe it in one sentence without joining two separate things, split it.
+- **Could one part ship, or be delayed, without the other?** If so, they're separate features.
+- **Is each part useful on its own?** If not, it's split too far. Don't split by core, website and bot, since a feature usually needs all three.
+
+When you split a feature:
+
+- Each part gets its own brief, and its own spec if it needs one, and is signed off on its own.
+- "Depends on" gives the build order.
+- If the parts share rules, the one that ships first owns them, and the others link to it.
+
+A change to rules an existing feature already has goes in that feature's spec, even if it ships later. Otherwise people have to read two specs to know what's allowed.
 
 ## 2. Spec: is this how it should work?
 
 `specs/<feature-name>.md`, with the same file name as the brief. It holds every rule and edge case, permissions, data changes, rollout and testing, and future work.
+
+**If it passes about 1,500 words,** stop and check again that it's [one feature](#is-it-one-feature). That's a prompt to check, not a limit.
 
 **Gap check.** The requester won't think of every question, so the author hunts for what's missing instead of only asking about what they raise. Before finishing the spec (or the brief, if there's no spec), walk the feature through:
 

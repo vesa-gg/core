@@ -21,7 +21,7 @@ Admins need control over changes to teams that are, or could be, in a lobby. The
 - **One open request per team,** as in 0001. A request that's open when the season starts stays a request.
 - **The season can't start before the priority deadline,** so these periods never overlap. Season setup refuses those dates.
 
-The details are in [the spec](../specs/signup-change-requests.md#approved-change-edits-after-the-season-starts), and what counts toward the roster change limit is in [Counting roster changes](../specs/sub-and-roster-change-approval.md#counting-roster-changes).
+The details are in [the spec](../specs/signup-change-requests.md#approved-change-edits-after-the-season-starts), and what counts toward the roster change limit is in [Counting roster changes](../specs/roster-changes.md#counting-roster-changes).
 
 ## Alternatives considered
 
