@@ -19,7 +19,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 ## Sending a request (shared)
 
 - Teams send requests from the bot or from the website (their team page). Both call the same core methods, so every check and flag is the same. The website picks incoming players from League Discord members, as the signup form does.
-- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. Only an admin types one in. If the name matches more than one team, in the same season (names aren't unique) or in two, the bot refuses the request and sends the admin to the website, where they pick the team itself.
+- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. If they're on a team in two open seasons, it uses the season that has started; if both or neither has, the bot refuses the request and sends them to the website, where they pick the team. Only an admin types a team name in. If the name matches more than one team, in the same season (names aren't unique) or in two, the bot refuses the request and sends the admin to the website, where they pick the team itself.
 - The team's division comes from Nhost (its lobby in the latest published lobby board round), not from the requester. If the team isn't placed yet, the request is still saved and flagged (see [rule flags](#rule-flags)).
 - Checks run in core before anything is written. A request that fails a hard check writes nothing, to Nhost or the sheet.
 - A saved request is written to Nhost as `pending`, then backed up to its sheet.

@@ -34,12 +34,16 @@ _Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [season sc
 - A sub request or roster change belongs to the season of the team it's for.
 - Where no team is known yet (an admin typing a team name, the admin queue), core looks at seasons whose signups have opened and whose end date hasn't passed. Two seasons can be in that window at once, because a new season's signups can open while the last one is played.
 - The bot's current `/sub-request` and `/roster-change` find the season by these dates as soon as this ships, instead of by the signup window. The rest of how they work stays the same until [sub requests](sub-requests.md) and [roster changes](roster-changes.md) ship.
+- **If two seasons are open,** those commands only have a typed team name to go on, so they pick the season in this order:
+  1. The only one with a team by that name.
+  2. If both or neither has one, the only one that has started.
+  3. Otherwise (for example, both have started), the command fails, saves nothing, and tells the user to use the website. Until the website has a form for it, the message says to ask a League admin instead.
 
 ## Rollout and testing
 
 - The migration adds the end date, week schedule and rule settings to seasons.
 - Ships together: the migration, core, season setup on the website, and a bot release with the new core version.
-- Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
+- Testing: unit tests in core, including each case of two open seasons, plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
 
@@ -48,4 +52,4 @@ _Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [season sc
 
 ## Open questions
 
-1. **Which season do today's bot commands use when two are open at once** (a new season's signups are open while the last one is played)? They only have a typed team name, and don't check that the team exists. Suggested: the season with a team by that name; if both or neither has one, the season that has already started.
+None.

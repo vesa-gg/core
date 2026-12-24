@@ -32,4 +32,4 @@ Core knows when a season's signups open and close, and when it starts, but not w
 
 ## Open questions
 
-None for the brief. The [spec](../specs/season-schedule-and-settings.md#open-questions) has one.
+None.
