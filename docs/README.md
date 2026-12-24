@@ -30,21 +30,8 @@ One decision each, with why. The detailed rules are in the specs. Read the ones 
 
 There's no 0010: it was dropped before it was merged.
 
-## Adding a doc
+## Adding a feature or a doc
 
-| Work | Brief | Spec | ADRs |
-|---|---|---|---|
-| Bug fix | No | No | Only for a real choice |
-| Small feature | Yes | No, the brief lists its few rules | Only for a real choice |
-| Big feature | Yes | Yes, once the brief passes about a page and a half or needs a table of rules | Only for a real choice |
-
-1. **Brief** (`features/`): signed off first. Is this worth doing?
-2. **Spec** (`specs/`, same file name): signed off before any code. Is this how it should work?
-3. **ADRs** (`adr/`, next number): for a choice that's hard to undo, or that someone will later ask about. Say what was decided, why, and what was turned down. Link it from the spec and list it here.
-
-**Each rule has one home,** usually the spec. Everywhere else links to it.
-
-- An ADR is **proposed** until it's signed off, then **accepted**, even if it isn't built yet (its status line says so). **Superseded** means a newer ADR replaced it.
-- Once an accepted ADR is merged, only its status line changes. A changed decision gets a new ADR that supersedes the old one.
+Follow the [feature workflow](feature-workflow.md). It says which docs a piece of work needs, what goes in each, and who signs them off before code.
 
 Other design notes (`auth-design.md`, `league-applications-plan.md`, `vesa-backend-migration-plan.md`, `REVIEWING.md`) are at core's repo root and aren't shipped in the package.
