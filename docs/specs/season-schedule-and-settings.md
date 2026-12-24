@@ -23,6 +23,7 @@ _Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [season sc
 ## Changing the schedule
 
 - The schedule can change after the season starts, for example when a match day is postponed. Anything core works out afterwards uses the new dates, including which roster changes count as placement changes. Flags already saved on a request stay as they are.
+- Removing a match day shows a general warning first: the day goes away for every division, and any sub requests for it no longer apply. The admin confirms, and doesn't have to clean anything up (see [removed match days](sub-requests.md#removed-match-days)). Later days of that type are renumbered.
 - Season setup refuses an end date before the last match day, a first match day that isn't on the season start date (both in Eastern time), and match days out of order. This applies to new seasons and to later changes.
 
 ## Rule settings

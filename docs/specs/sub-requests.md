@@ -81,6 +81,11 @@ Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-s
 
 - A sub is approved for that one week only. The team's roster doesn't change. A team can request the same sub for later weeks, each as its own request.
 
+## Removed match days
+
+- When an admin [removes a match day](season-schedule-and-settings.md#changing-the-schedule), its sub requests are kept as a record, with the day's name and date as they were. Pending ones leave the queue and can't be approved. Nobody has to deny or withdraw them.
+- A request belongs to its match day, not to a week number. If later weeks are renumbered, or a day moves to a new date, its requests go with it.
+
 ## Edge cases
 
 - Dropped teams can't send requests, and their pending requests can't be approved (shared).
