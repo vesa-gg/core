@@ -2,7 +2,7 @@
 
 _Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md), [0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md)._
 
-_Approved change, not built yet (signed off 2026-12-24): [edits after the season starts](#approved-change-edits-after-the-season-starts), [ADR 0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md). Everything outside that section describes what's built today._
+_Approved change, not built yet (signed off 2026-12-24): [edits after the season starts](#approved-change-edits-after-the-season-starts), [ADR 0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md). Everything outside that section describes what's built today, except the roster change limit (part of the [sub and roster change draft](sub-and-roster-change-approval.md)) and Future work._
 
 ## Problem
 
@@ -55,14 +55,14 @@ League placements start when a season's priority signup window ends. A team can 
 
 ## Rules and edge cases
 
-- Late signups (made after the deadline) can only ever change their signup through requests.
+- Late signups (made after the deadline) can only change their signup through requests, and one made after the season starts can't be changed at all. The approved change below replaces this for teams that aren't accepted.
 - Concurrent edits are each guarded by the version as it was loaded. A stale save is refused with "reload and try again".
 - Dropped teams can't edit, request, or have a request approved. Their players can sign up on a new team; if that happens after the prio deadline, it's a late signup.
 - A player taken off a team (by a teammate's edit or an approved request) loses access to its signup right away.
 - If the sheet row can't be matched (see Sheet backup above), the Nhost change still lands. The failure goes to the Worker's alert sink, and an admin fixes the row by hand.
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
 - **League Discord membership (ADR 0006):** a new signup needs all three players in the League Discord. An edit or request only needs players new to the team. A player already on the team can stay after leaving the Discord, so the team can still change anything and replace them. Approving doesn't check, but admins see a request's new players who aren't in the Discord. This applies to every client: the website follows it, and the bot no longer takes signups.
-- **Placement roster changes and the league's limit:** approved requests that changed a team's players count together as 1 of the season's regular season roster changes, as the league rules say for placements. Renames, answer fixes and direct edits before the deadline don't count. See [sub and roster change approval](sub-and-roster-change-approval.md) (draft).
+- **Placement roster changes and the league's limit:** (not built yet) approved requests that changed an accepted team's players, sent before the season starts, count together as 1 of the season's regular season roster changes, as the league rules say for placements. Changes made while a team is pending, waitlisted or rejected don't count. Renames, answer fixes and direct edits before the deadline don't count. See [sub and roster change approval](sub-and-roster-change-approval.md) (draft).
 - A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
 
 ## Rollout and testing
@@ -95,14 +95,16 @@ Before the priority deadline nothing changes: every team saves directly.
 - **Approving a request doesn't change the review status,** as today: a waitlisted team stays waitlisted and a rejected team stays rejected. The application is flagged as changed in the review queue, and a reviewer decides whether to change its status.
 - **Repeated requests from a rejected team:** a team can only have one open request, so it never takes up more than one place in the queue. If a team keeps sending changes that will never be accepted, admins can leave its request open instead of denying it: anything more it sends replaces that request.
 - **Sub and roster change requests stay open to pending, waitlisted and rejected teams** once they're built ([draft](sub-and-roster-change-approval.md)). Editing the signup is the preferred route, but a roster change request gets to the same result. If a signup change has already moved the players a roster change swaps, approving that roster change is refused.
-- **Changes made while waitlisted or rejected don't count toward the season's roster change limit,** whether they're approved signup requests or roster changes. Once the team is accepted, the usual counting applies.
+- **Only player changes made while accepted count toward the season's roster change limit,** before or after the season starts. Changes made while pending, waitlisted or rejected don't, whether they're direct saves, approved signup requests or roster changes. A team without an application has no review status, so its roster changes count as if it were accepted. An approved signup request counts by the date it was sent, so one sent before the start is part of the placement change even if it's approved later.
+- **The season can't start before the priority deadline.** Season setup refuses those dates, so a team is never under two rules at once.
+- **Renames:** team names lock after Placement Day 1 for accepted teams. Core doesn't check it: admins apply it when deciding requests. Pending teams are exempt, since they can't be placed in a lobby.
 - **The team is told what a change will do before making it:** saved right away, sent to League admins as a request, or closed and why. My Application and the edit page both say so.
 - **If a reviewer decides while the team is editing,** the save is refused with "reload and try again", as today. After reloading, the page shows what a change does under the new status. For example, a team that was just waitlisted sees that its change will be a request.
 
 **Out of scope:** what happens before the season starts (except when signups close first), admins editing a signup directly, and notifications.
 
 **What it touches when built**
-- Core: `LeagueService.editMode` takes the review status and the signup end date, and its "closed" reasons cover the new cases. No migration.
+- Core: `LeagueService.editMode` takes the review status and the signup end date, and its "closed" reasons cover the new cases. `LeagueApplicationService.editTeamApplication` (answers only) refuses every edit after the priority deadline, so it needs the same rules or should be removed if nothing uses it. Season setup (`LeagueSeasonService`) refuses a start before the priority deadline. No migration, but any existing season with those dates must be fixed.
 - Website: My Application decides "edit" from the priority deadline alone, so it needs core's edit mode after the season starts. The edit page's text says "until the priority deadline" and "placements have started", which won't fit direct saves or requests after the start.
 - Bot: nothing.
 - Tests: each cell of the table, an open request across the season start and across signups closing, and a review decided mid-edit.

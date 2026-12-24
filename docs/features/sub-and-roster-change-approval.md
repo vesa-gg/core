@@ -6,7 +6,8 @@ _Status: draft, documented for later (2026-12-20). Not signed off and not schedu
 
 During a league season, teams ask for subs (a player temporarily replacing a rostered player) and roster changes (a permanent swap) with the bot's `/sub-request` and `/roster-change`. Today:
 
-- The request goes to the season's Google Sheet first, then Nhost. Core finds the season by its signup window, so a request made outside that window fails to reach Nhost, and the sheet alone has it.
+- The request goes to the season's Google Sheet first, then Nhost. Core finds the season by its signup window, so a request made outside that window is refused and saved nowhere.
+- Subs for placement days are only posted in Discord. They aren't written to the sheet or Nhost.
 - Nobody checks who sent it. Anyone can request a sub or a roster change for any team.
 - The team is matched by the name typed in, and the team's division is whatever the requester picks.
 - Requests sit at `pending` forever. Admins decide them from the sheet and Discord, so there's no record of who decided, when, or why. An approved roster change never updates the team in Nhost.
@@ -40,38 +41,40 @@ From the Discord rules (they can change each season, so limits are per-season se
 
 **Seasons and their weeks**
 - Seasons get a required end date (existing seasons are backfilled by hand).
-- A request belongs to the season of the team it's for. A team can send requests from the moment it signs up until its season's end date, so subs for placement days can be sent before the season starts. A sub request names a week in that season's schedule. (League scrim prio tiers look up the season by its signup window; that's a separate bugfix.)
+- A request belongs to the season of the team it's for. A team can send sub requests from the moment it signs up until its season's end date, so subs for placement days can be sent before the season starts. Roster changes open when the season starts. A sub request names a week in that season's schedule. (League scrim prio tiers look up the season by its signup window; that's a separate bugfix.)
 - Seasons get a week schedule, set in season setup: one row per match day, with its number, type (placement, regular, match point), and when each division's games start. Each placement day is its own row (Placement Day 1 to 4, then Week 1 to 6 and Match Point, as the bot lists them today), so a "week" in the schedule always means one match day, even though placements play two in a calendar week. ADR 0010's rename to "match day" is deferred. The schedule keeps a start time per division in case divisions play on different nights. It drives the 12-hour cutoff, from the team's own division's start time.
 - Seasons get their rule settings: the regular season roster change limit (default 2) and the review cutoff, a time of day in Eastern time (default 7 PM) that the late flags use. The game limits join them when game data exists.
 
 **Sending a request (bot and website)**
 - Teams send requests from the bot or from the website (their team page). Both call the same core methods, so every check and flag is the same. The website picks incoming players from League Discord members, as the signup form does.
-- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. Only an admin types one in. If the name matches teams in more than one season (a new season's signups can open while the last one is played), the request is refused until the admin names the season.
-- Any team in the season that isn't dropped can send requests, placed or not, so a team moved in at the last minute can still get a sub.
+- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. Only an admin types one in. If the name matches more than one team, in the same season (names aren't unique) or in two (a new season's signups can open while the last one is played), the bot refuses the request and sends the admin to the website, where they pick the team itself.
+- Any team in the season that isn't dropped can send sub requests, and roster changes once the season has started, placed or not, so a team moved in at the last minute can still get a sub.
 - The team's division comes from Nhost (its lobby in the latest published lobby board round), not from the requester. If the team isn't placed yet, the request is still saved and flagged (see below).
 - Checks run in core before anything is written. A request that fails a hard check writes nothing, to Nhost or the sheet.
 - **Hard checks (refuse the request):**
   - The requester is on the team, or is a League admin.
   - The team isn't dropped.
   - Each player out is on the team.
+  - Roster change: the season has started. Before that, the refusal links to the signup edit page.
   - Roster change: each incoming player isn't on another active team this season.
   - Roster change: no incoming player is already on the team, or listed twice.
   - Roster change: each incoming player is in the League Discord. The website checks this before calling core, as in ADR 0006; core doesn't look up the Discord. The bot doesn't need a check: `/roster-change` is only available in the League Discord, so its players are picked from there.
   - Sub: the sub isn't already on the team.
   - Sub: the team doesn't already have the same request (same player out, same sub, same week) pending or approved.
-  - Sub: the request is sent no later than 12 hours after the week's games start.
+  - Sub: the request is sent no later than 12 hours after the week's games start for the team's division. A team that isn't placed yet has no cutoff; admins see the "not placed" flag instead.
 - **Rule flags (shown to admins, don't refuse):**
   - Subbing down: the sub's division is higher than the team's. The rules only allow this into the lowest division, with approval. Today core refuses it; it becomes a flag.
   - Subbing into a division the player was moved down from by a roster change.
   - The roster change limit is reached (see how changes are counted below).
-  - A roster change replaces two players (admins confirm the team agrees, since the team can overrule it by majority).
+  - A roster change replaces two or more players (admins confirm the team agrees, since the team can overrule it by majority).
   - Late: sent after the season's review cutoff (default 7 PM Eastern) on the request's match day.
   - Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division.
   - The team isn't placed yet, so division rules weren't checked.
   - The sub, or an incoming roster player, is scrim banned on the request's date (shown with the ban reason). It doesn't block the request.
   - Roster change: approving it would remove a player who is the player out on approved subs for future weeks (listed). Those subs stay approved either way.
+- **The sub's division** is picked by the requester, as today, so the flags that use it are only as right as that answer. Once league data is in Nhost, core looks it up instead (future work).
 - A roster change can swap one, two or three players. The limit counts requests, not players.
-- **Placements use signup change requests, not roster changes.** From the priority deadline until the season starts, a team changes players through a signup change request ([signup change requests](signup-change-requests.md)); `/roster-change` and the website's roster change form are for after the season starts. The league's "placement changes count as 1" rule is applied by counting: the season's count is 1 if any of the team's approved signup change requests changed its players (from `league_team_signup_history`; renames and answer fixes don't count, nor direct edits before the deadline), plus its approved roster changes. Changes made while a team is waitlisted or rejected after the season starts don't count (approved, not built yet: [signup change requests](signup-change-requests.md#approved-change-edits-after-the-season-starts)).
+- **Placements use signup change requests, not roster changes.** From the priority deadline until the season starts, a team changes players through a signup change request ([signup change requests](signup-change-requests.md)); `/roster-change` and the website's roster change form are for after the season starts. The league's "placement changes count as 1" rule is applied by counting: the season's count is 1 if any approved signup change request sent before the season starts changed the team's players, plus its approved roster changes. Only changes made while the team was accepted count, using the review status in `league_team_signup_history`; a team without an application has none, so its roster changes count as if it were accepted. The date sent comes from the request itself, since history only has the approval time. Renames, answer fixes and direct saves don't count. See [signup change requests](signup-change-requests.md#approved-change-edits-after-the-season-starts).
 - A sub request names one week. Teams can send requests for any week from now on, ahead of time.
 - A sub can be approved for several teams in the same week, and even the same night (for example, a couple of games for one team and the rest for another). A player out can have more than one sub in a week.
 - A saved request is written to Nhost as `pending`, then backed up to the season's sub or roster change sheet.
@@ -82,9 +85,10 @@ From the Discord rules (they can change each season, so limits are per-season se
 - A queue lists pending sub requests and roster changes for seasons that haven't ended, with the team, its division, the players in and out, the week, who sent it, when, comments, and any rule flags.
 - An admin approves or denies each with an optional note. The decision records who and when.
 - Approval re-checks the team as it is now: the team isn't dropped, each player out is still on it, the sub isn't on it, and each incoming roster player isn't on it already or on another active team. If the team changed since the request (for example, a roster change already took the player out), approval is refused and the admin denies it.
+- A roster change can't be approved while the team has an open signup change request, because approving that request later could undo it. The admin sees why, and decides the signup request first (or the team withdraws it).
 - Approval doesn't re-check the requester (they may have left the team since), the duplicate check, the 12-hour cutoff (an admin can record a late approval), or the League Discord (as in ADR 0006; the admin sees new players who aren't in it).
 - Approval claims the request first, so two admins can't decide it at once (as in ADR 0003).
-- **Approved roster change:** swaps the players on the team in Nhost and adds an entry to `league_team_signup_history` (source: roster change). It counts toward the season's limit. The roster sheet stays hand-maintained for now.
+- **Approved roster change:** swaps the players on the team in Nhost and adds an entry to `league_team_signup_history` (source: roster change). It also moves the application's `updated_at`, so a signup edit loaded before the swap is refused as stale rather than undoing it (as in ADR 0003). It counts toward the season's limit if the team is accepted. The roster sheet stays hand-maintained for now.
 - **Approved sub:** approved for that one week only. The team's roster doesn't change. A team can request the same sub for later weeks, each as its own request.
 - Every decision updates the request's row in its sheet: a Status column (pending, approved, denied, withdrawn), plus who decided and the note. The sub and roster change sheet template gets these columns, and season setup checks they're there. The website queue and the sheet replace Discord reactions as the record of decisions.
 
@@ -97,7 +101,8 @@ From the Discord rules (they can change each season, so limits are per-season se
 - Notifications (to the team on a decision, to admins on a new request). Planned for later.
 - Undoing a decision. A wrong roster change is fixed with another roster change.
 - Writing approved roster changes to the roster sheet.
-- Team renames (locked after Placement Day 1), voluntary player departures that leave a team with two, no-show penalties and point forfeits. Admins keep handling these.
+- Enforcing the team name lock after Placement Day 1. Admins apply it when deciding signup change requests; pending teams are exempt.
+- Voluntary player departures that leave a team with two, no-show penalties and point forfeits. Admins keep handling these.
 - A league ban table. Proposed as its own feature.
 
 ## Rules and edge cases
@@ -111,9 +116,11 @@ From the Discord rules (they can change each season, so limits are per-season se
 - An approved sub for a future week whose player out is later removed by a roster change stays approved. The admin sees it as a flag on the roster change before approving it (see rule flags).
 - A player who leaves the League Discord mid-season can still send requests for their team (as in ADR 0006, only incoming players must be in it).
 
+- Known limitation: if a season's signups close before it starts, teams can't change players in between. Signup changes are closed and roster changes haven't opened. Subs can still be requested.
+
 ## Rollout and testing
 
-- Ships together: the migration (season end date, week schedule, rule settings, request decision fields), core, the bot (requester checks, no typed division, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
+- Ships together: the migration (season end date, week schedule, rule settings, request decision fields, a child table with one row per swap in a roster change, with existing rows moved into it, and a roster change source in `league_team_signup_history`), core, the bot (requester checks, no typed team division, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
 - Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
 - Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
 
@@ -121,7 +128,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 
 - **League bans:** a league ban table separate from scrim bans, checked on league signups, subs and roster changes.
 - **Notifications** for requests and decisions.
-- **League game data** in Nhost, for the game limits.
+- **League game data** in Nhost, for the game limits and to look up a sub's division.
 
 ## Open questions
 

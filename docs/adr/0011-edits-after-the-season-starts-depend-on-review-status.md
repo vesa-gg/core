@@ -16,10 +16,12 @@ Admins need control over changes to teams that are, or could be, in a lobby. The
   - Pending: saved directly, with a history entry.
   - Waitlisted or rejected: a request. Approving it doesn't change the review status; a reviewer decides that separately.
   - Accepted: closed. These teams use sub requests and roster changes.
-- **Roster change requests stay open to pending, waitlisted and rejected teams** too, once they're built. Changes made while waitlisted or rejected don't count toward the roster change limit.
+- **Roster change requests stay open to pending, waitlisted and rejected teams** too, once they're built. Only player changes made while a team is accepted count toward the roster change limit, before or after the season starts. A team without an application has no review status, so its roster changes count as if it were accepted. An approved signup request counts by the date it was sent, so one sent before the start is part of the placement change even if it's approved later.
 - **A request that's already open stays a request** when the season starts. Until signups close the team can change it, as in 0001.
 - **Once signups close:** no signup or open request can be changed, even if the season hasn't started. Open requests can still be withdrawn, approved or denied.
 - **One open request per team**, as in 0001. Changing it replaces it, and the old version is kept as `replaced`.
+
+- **The season can't start before the priority deadline.** Season setup refuses those dates, so the periods above never overlap. Core allows them today.
 
 ## Alternatives considered
 
@@ -36,4 +38,7 @@ Admins need control over changes to teams that are, or could be, in a lobby. The
 - A pending team goes from requests to direct saves when the season starts.
 - Reviewers may see a pending application change until they decide it. A review of an out-of-date version is already refused.
 - A rejected team can keep sending requests that will never be approved. One open request per team keeps that to one place in the queue. If it becomes a problem, admins will need a way to stop a team's requests.
+- An existing season that starts before its priority deadline must have its dates fixed before it can be edited.
+- A waitlisted team that's placed in a lobby can swap players without using its roster change limit.
+- If signups close before the season starts, teams can't change players in between: signup changes are closed and roster changes haven't opened. This is a known limitation.
 - Changing an open request stops when signups close. Under 0001 it had no end.

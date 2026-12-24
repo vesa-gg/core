@@ -34,7 +34,7 @@ _Written 2026-12-18 from core's code on `main` (plus the lobby board branch, whi
 
 ## League seasons
 
-- `manage_seasons` creates and edits seasons. Dates must be in order: signups open, prio window ends, signups close; the season starts after signups open. Names are unique, signup windows can't overlap (only one season has open signups at a time), and each season needs its own four spreadsheets (signup, sub, roster change, roster), with the expected tabs.
+- `manage_seasons` creates and edits seasons. Dates must be in order: signups open, prio window ends, signups close; the season starts after signups open. Names are unique, signup windows can't overlap (only one season has open signups at a time), and each season needs its own three spreadsheets (signups, sub input log, rosters; roster changes are a tab in the sub input log), with the expected tabs.
 - A season can point at an application form.
 
 ## League signups and applications
@@ -49,13 +49,13 @@ See [signup change requests](features/signup-change-requests.md) and ADRs 0001 t
 
 ## League subs and roster changes (during the season)
 
-- **Sub requests:** team division and the sub's division must be real division names; the team must be in a division; the sub can't come from a higher division than the team (a player with no division can sub anywhere). Overstat links must be valid and match stored links, and the player subbing out needs one. The request is written to Nhost (`league_sub_requests`, status `pending`) and the season's sub sheet.
+- **Sub requests:** team division and the sub's division must be real division names; the team must be in a division; the sub can't come from a higher division than the team (a player with no division can sub anywhere). Overstat links must be valid and match stored links, and the player subbing out needs one. The request is written to Nhost (`league_sub_requests`, status `pending`) and the season's sub sheet. Exception: the bot only posts placement day subs in Discord after checking Overstat links, without calling `LeagueService`, so the request is saved nowhere.
 - **Roster changes:** same division and Overstat checks; written to `league_roster_changes` (status `pending`) and the roster change sheet.
 - **Not built:** nothing moves a sub request or roster change out of `pending`, and nothing checks that the requester is on the team, that the incoming player isn't on another team, or that the team exists (the team is matched by name; `team_id` can be empty). Admins handle them from the sheets.
 
 ## Lobby board (branch `feature/lobby-sorting-board`, not merged)
 
-- Admins sort accepted teams into lobbies together on a live board, with short-lived holds while dragging, rounds, and waitlist as a status. Only Head of League sets the lobby count and publishes or reopens lobbies. See that branch's brief and ADRs.
+- Admins sort accepted and waitlisted teams into lobbies together on a live board, with short-lived holds while dragging, rounds, and waitlist as a status. Only Head of League sets the lobby count and publishes or reopens lobbies. The branch has no brief or ADRs yet.
 
 ## Backups and alerts
 
