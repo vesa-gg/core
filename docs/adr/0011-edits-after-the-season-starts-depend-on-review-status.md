@@ -1,6 +1,6 @@
 # 0011. Signup edits after the season starts depend on the application's review status
 
-_Status: proposed (2026-12-23), not built. Would supersede [0001](0001-signup-changes-after-deadline-are-requests.md). Feature: [signup change requests](../features/signup-change-requests.md#proposed-change-edits-after-the-season-starts)._
+_Status: accepted (2026-12-24), not built yet. Supersedes [0001](0001-signup-changes-after-deadline-are-requests.md) once it's built; until then 0001 is how it works. Feature: [signup change requests](../features/signup-change-requests.md#approved-change-edits-after-the-season-starts)._
 
 ## Context
 

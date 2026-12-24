@@ -1,6 +1,6 @@
 # 0001. Signup changes after the priority deadline are requests
 
-_Status: accepted (2026-12-16). [0011](0011-edits-after-the-season-starts-depend-on-review-status.md) (proposed, not built) would supersede it. Feature: [signup change requests](../features/signup-change-requests.md)._
+_Status: accepted (2026-12-16). [0011](0011-edits-after-the-season-starts-depend-on-review-status.md) (accepted, not built yet) supersedes it once it's built. Feature: [signup change requests](../features/signup-change-requests.md)._
 
 ## Context
 

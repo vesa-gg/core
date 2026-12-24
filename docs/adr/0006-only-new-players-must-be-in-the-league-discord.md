@@ -22,4 +22,4 @@ Core doesn't look up the Discord. The clients do, before calling core, so each c
 
 - A team can always replace a player who left, or change anything else, without that player rejoining.
 - A team can keep a player who left on its roster indefinitely. Admins see it only through the marks and their own checks.
-- **Status:** the website follows this rule (VESAWeb `fillNames` and the signup edit routes). The Discord bot still checks all three players on every change. It needs the same fix.
+- **Status:** the website follows this rule (VESAWeb `fillNames` and the signup edit routes). The Discord bot no longer takes signups (`/league-signup` links to the website), and `/roster-change` is only available in the League Discord, so its players are picked from there. It has nothing to check.

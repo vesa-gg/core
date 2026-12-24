@@ -2,7 +2,7 @@
 
 _Status: approved (2026-12-16). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md), [0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md)._
 
-_Proposed change (2026-12-23, not signed off, not built): [edits after the season starts](#proposed-change-edits-after-the-season-starts), [ADR 0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md). Everything outside that section describes what's built today._
+_Approved change, not built yet (signed off 2026-12-24): [edits after the season starts](#approved-change-edits-after-the-season-starts), [ADR 0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md). Everything outside that section describes what's built today._
 
 ## Problem
 
@@ -61,7 +61,7 @@ League placements start when a season's priority signup window ends. A team can 
 - A player taken off a team (by a teammate's edit or an approved request) loses access to its signup right away.
 - If the sheet row can't be matched (see Sheet backup above), the Nhost change still lands. The failure goes to the Worker's alert sink, and an admin fixes the row by hand.
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
-- **League Discord membership (ADR 0006):** a new signup needs all three players in the League Discord. An edit or request only needs players new to the team. A player already on the team can stay after leaving the Discord, so the team can still change anything and replace them. Approving doesn't check, but admins see a request's new players who aren't in the Discord. This applies to every client: the website follows it; the bot still needs the fix.
+- **League Discord membership (ADR 0006):** a new signup needs all three players in the League Discord. An edit or request only needs players new to the team. A player already on the team can stay after leaving the Discord, so the team can still change anything and replace them. Approving doesn't check, but admins see a request's new players who aren't in the Discord. This applies to every client: the website follows it, and the bot no longer takes signups.
 - **Placement roster changes and the league's limit:** approved requests that changed a team's players count together as 1 of the season's regular season roster changes, as the league rules say for placements. Renames, answer fixes and direct edits before the deadline don't count. See [sub and roster change approval](sub-and-roster-change-approval.md) (draft).
 - A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
 
@@ -71,9 +71,9 @@ League placements start when a season's priority signup window ends. A team can 
 - Core, the Nhost migration and the website (the team's edit page with its warning and request state, the admin request queue, and the review-queue flag) ship together. The bot needs no changes.
 - Testing: unit tests in core, plus one full run on local Nhost with a season whose deadlines are moved around the current time. The run covers edit, request, replace, withdraw, approve, deny, a stale request, and the review flag.
 
-## Proposed change: edits after the season starts
+## Approved change: edits after the season starts
 
-_Not signed off, not built. [ADR 0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md) would replace ADR 0001._
+_Signed off (2026-12-24), not built yet. [ADR 0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md) replaces ADR 0001 once this is built._
 
 **Problem.** Signups stay open long after a season starts, but a signup can't be changed once it has. A team that is still pending or waitlisted then can't fix its answers or roster, and it can't sign up again either, because its players are already on a team. A rejected team can't fix its application, only sign up again from scratch. A team that signs up after the start is locked as soon as it submits. Editing the signup is the better route for them, though the planned sub and roster change requests stay open to them too.
 
@@ -111,9 +111,9 @@ Before the priority deadline nothing changes: every team saves directly.
 
 ## Future work
 
-- **Proposed: block an identical roster from signing up again after a rejection.** A rejected team should edit its signup, not sign up again. Today the signup check (`activeLeagueTeams` in `src/db/db.ts`) ignores rejected teams, so the same three players can sign up again, even under the same name. That leaves two sheet rows that match on name and Discord IDs, so sheet backups for the new team fail with an alert. Proposal: refuse a signup whose three players match a rejected team's roster this season. Players from a rejected team can still join different teams, as #15 intended. This is a separate bugfix branch. Build it with or after the proposed change above: until then, a rejected team can't edit its signup once the season starts, and the block would lock it out.
+- **Proposed: block an identical roster from signing up again after a rejection.** A rejected team should edit its signup, not sign up again. Today the signup check (`activeLeagueTeams` in `src/db/db.ts`) ignores rejected teams, so the same three players can sign up again, even under the same name. That leaves two sheet rows that match on name and Discord IDs, so sheet backups for the new team fail with an alert. Proposal: refuse a signup whose three players match a rejected team's roster this season. Players from a rejected team can still join different teams, as #15 intended. This is a separate bugfix branch. Build it with or after the approved change above: until then, a rejected team can't edit its signup once the season starts, and the block would lock it out.
 - **Proposed: read team ELO live.** ELO is copied onto the signup when it's saved, so it goes out of date. It would be better to query each player's current ELO when it's shown, rather than store it with the signup.
 
 ## Open questions
 
-None for what's built. The proposed change above has none either.
+None.

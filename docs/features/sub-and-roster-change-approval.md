@@ -56,7 +56,7 @@ From the Discord rules (they can change each season, so limits are per-season se
   - Each player out is on the team.
   - Roster change: each incoming player isn't on another active team this season.
   - Roster change: no incoming player is already on the team, or listed twice.
-  - Roster change: each incoming player is in the League Discord. The client (bot or website) checks this before calling core, as in ADR 0006; core doesn't look up the Discord.
+  - Roster change: each incoming player is in the League Discord. The website checks this before calling core, as in ADR 0006; core doesn't look up the Discord. The bot doesn't need a check: `/roster-change` is only available in the League Discord, so its players are picked from there.
   - Sub: the sub isn't already on the team.
   - Sub: the team doesn't already have the same request (same player out, same sub, same week) pending or approved.
   - Sub: the request is sent no later than 12 hours after the week's games start.
@@ -71,7 +71,7 @@ From the Discord rules (they can change each season, so limits are per-season se
   - The sub, or an incoming roster player, is scrim banned on the request's date (shown with the ban reason). It doesn't block the request.
   - Roster change: approving it would remove a player who is the player out on approved subs for future weeks (listed). Those subs stay approved either way.
 - A roster change can swap one, two or three players. The limit counts requests, not players.
-- **Placements use signup change requests, not roster changes.** From the priority deadline until the season starts, a team changes players through a signup change request ([signup change requests](signup-change-requests.md)); `/roster-change` and the website's roster change form are for after the season starts. The league's "placement changes count as 1" rule is applied by counting: the season's count is 1 if any of the team's approved signup change requests changed its players (from `league_team_signup_history`; renames and answer fixes don't count, nor direct edits before the deadline), plus its approved roster changes. Changes made while a team is waitlisted or rejected after the season starts don't count (proposed in [signup change requests](signup-change-requests.md#proposed-change-edits-after-the-season-starts)).
+- **Placements use signup change requests, not roster changes.** From the priority deadline until the season starts, a team changes players through a signup change request ([signup change requests](signup-change-requests.md)); `/roster-change` and the website's roster change form are for after the season starts. The league's "placement changes count as 1" rule is applied by counting: the season's count is 1 if any of the team's approved signup change requests changed its players (from `league_team_signup_history`; renames and answer fixes don't count, nor direct edits before the deadline), plus its approved roster changes. Changes made while a team is waitlisted or rejected after the season starts don't count (approved, not built yet: [signup change requests](signup-change-requests.md#approved-change-edits-after-the-season-starts)).
 - A sub request names one week. Teams can send requests for any week from now on, ahead of time.
 - A sub can be approved for several teams in the same week, and even the same night (for example, a couple of games for one team and the rest for another). A player out can have more than one sub in a week.
 - A saved request is written to Nhost as `pending`, then backed up to the season's sub or roster change sheet.
