@@ -16,11 +16,10 @@ Admins need control over changes to teams that are, or could be, in a lobby. The
   - Pending: saved directly, with a history entry.
   - Waitlisted or rejected: a request. Approving it doesn't change the review status; a reviewer decides that separately.
   - Accepted: closed. These teams use sub requests and roster changes.
-- **Roster change requests stay open to pending, waitlisted and rejected teams** too, once they're built. Only player changes made while a team is accepted count toward the roster change limit, before or after the season starts. A team without an application has no review status, so its roster changes count as if it were accepted. An approved signup request counts by the date it was sent, so one sent before the start is part of the placement change even if it's approved later.
+- **Roster change requests stay open to pending, waitlisted and rejected teams** too, once they're built. Only player changes made while a team is accepted count toward the roster change limit, before or after the season starts. A team without an application has no review status, so its roster changes count as if it were accepted. What matters is the team's review status, and the date, when the request was last sent; editing a request sends it again. So a request sent while waitlisted doesn't count, even if the team is accepted before it's approved. If the team edits it after being accepted, it counts: as part of the placement change if that's before the start, or as a regular season change of its own if it's after.
 - **A request that's already open stays a request** when the season starts. Until signups close the team can change it, as in 0001.
 - **Once signups close:** no signup or open request can be changed, even if the season hasn't started. Open requests can still be withdrawn, approved or denied.
 - **One open request per team**, as in 0001. Changing it replaces it, and the old version is kept as `replaced`.
-
 - **The season can't start before the priority deadline.** Season setup refuses those dates, so the periods above never overlap. Core allows them today.
 
 ## Alternatives considered
