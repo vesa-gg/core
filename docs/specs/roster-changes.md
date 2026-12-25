@@ -38,6 +38,8 @@ These are shown to admins and don't refuse the request, on top of the [shared on
 
 ## Counting roster changes
 
+_Not settled for teams that aren't accepted yet: see [open questions](#open-questions)._
+
 What a player change counts as depends on when it was sent:
 
 | When | How the team changes players | Counts as |
@@ -87,4 +89,7 @@ What a player change counts as depends on when it was sent:
 
 ## Open questions
 
-None.
+1. **Which changes count for teams that aren't accepted yet?** Parked on 2026-12-25, to settle before this spec is signed off. The rules above only count requests sent while a team is accepted, and that isn't right: some teams play placements before they're accepted, so League admins can see how they fit.
+   - **What we want:** a team that plays placements before it's accepted doesn't get free changes. A team that signed up early and was waitlisted isn't treated worse than one that signed up later and is still pending.
+   - **Count until accepted:** changes after the priority deadline count as 1 together until the regular season begins or the team is first accepted, whichever is later. Doesn't need the lobby board, but a waitlisted team that never played uses up 1, while a pending team's direct saves are free.
+   - **Count from when a team first plays:** fair to both, but core only knows who played from the lobby board, and roster changes shouldn't depend on it for this.

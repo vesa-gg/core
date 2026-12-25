@@ -93,6 +93,10 @@ Before the priority deadline nothing changes: every team saves directly.
 - **The team is told what a change will do before making it:** saved right away, sent to League admins as a request, or closed and why. My Application and the edit page both say so.
 - **If a reviewer decides while the team is editing,** the save is refused with "reload and try again", as today. After reloading, the page shows what a change does under the new status. For example, a team that was just waitlisted sees that its change will be a request.
 
+### To settle before building
+
+- **Pending teams can play placements.** Some teams won't be accepted until after placements, so League admins can see how they fit. The rules above assume a pending team can't be in a lobby, which is why its changes save right away once the season starts and why its name isn't locked. As written, a pending team that's playing could swap players without an admin seeing it first. Noted 2026-12-25.
+
 ### Out of scope
 
 What happens before the season starts (except when signups close first), admins editing a signup directly, and notifications.
