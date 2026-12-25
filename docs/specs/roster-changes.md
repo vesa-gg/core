@@ -75,7 +75,7 @@ What a player change counts as depends on when it was sent:
 - A player removed by an approved roster change loses the right to send requests for that team right away.
 - The public teams list shows a roster change once it's approved, not while pending.
 - Two pending roster changes for the same team: the second one approved is refused if the first changed the players it swaps.
-- Known limitation: if a season's signups close before it starts, teams can't change players in between. Signup changes are closed and roster changes haven't opened. Subs can still be requested.
+- Known limitation, once [edits after the season starts](signup-change-requests.md#approved-change-edits-after-the-season-starts) are built: if a season's signups close before it starts, teams can't change players in between. Signup changes are closed and roster changes haven't opened. Subs can still be requested.
 
 ## Rollout and testing
 

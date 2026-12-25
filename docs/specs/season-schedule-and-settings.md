@@ -9,7 +9,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 ## Week schedule
 
 - Seasons get a week schedule, set in season setup: one row per match day, with its number, type (placement, regular, match point), and when each division's games start.
-- **Each season sets its own number of match days of each type.** Season setup starts with the usual schedule (4 placement days, 6 regular weeks, 1 Match Point day), and an admin can add or remove days of any type. Nothing in core, the website or the bot may assume those numbers.
+- **Each season sets its own number of match days of each type.** Season setup starts with the usual schedule (4 placement days, 6 regular weeks, 1 Match Point day), and an admin can add or remove days of any type. Nothing in core, the website or the bot may assume those numbers. The one exception is the bot's fixed list of weeks, until [sub requests](sub-requests.md) replace it.
 - A schedule needs at least one regular match day. Placement and Match Point days are optional.
 - Match days go in order: placement days, then regular weeks, then Match Point days. Each type is numbered from 1 (Placement Day 1, Week 1, Match Point 1; just "Match Point" when there's only one).
 - Each placement day is its own row. A "week" in the schedule always means one match day, even though placements play two in a calendar week. Renaming it to "match day" is [deferred](#future-work).

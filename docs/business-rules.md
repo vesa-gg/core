@@ -1,6 +1,6 @@
 # Business rules already in core
 
-_Written 2026-12-18, last updated 2026-12-24, from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a spec or ADR covers an area in depth, it's linked; the code is the final word._
+_Written 2026-12-18, last updated 2026-12-25, from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a spec or ADR covers an area in depth, it's linked; the code is the final word._
 
 ## Who can do what (permissions)
 

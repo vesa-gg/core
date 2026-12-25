@@ -2,6 +2,8 @@
 
 _Status: approved (2026-12-16) and built, with an approved change that isn't built yet (2026-12-24): edits after the season starts, which waits for the lobby board. Rules and details: [the spec](../specs/signup-change-requests.md)._
 
+_Depends on: nothing for what's built. Edits after the season starts need the lobby board first._
+
 ## Problem
 
 **After the priority deadline (solved).** League admins start placing teams when a season's priority signup window ends, so from then on they need to control every change to a signup. Teams could only ask in Discord. Late changes weren't tracked, and admins had no single place to see them, approve them or turn them down. Reviewers couldn't tell when an application they had already reviewed had changed, or what had changed.

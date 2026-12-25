@@ -54,7 +54,7 @@ Core doesn't look up the League Discord, so each client applies these rules befo
 - Dropped teams can't edit, request, or have a request approved. Their players can sign up on a new team; if that happens after the prio deadline, it's a late signup.
 - A player taken off a team (by a teammate's edit or an approved request) loses access to its signup right away.
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
-- **The league's roster change limit:** (not built yet) approved requests that change an accepted team's players count toward it. Those sent from the priority deadline until the regular season begins count as one together; direct edits before the deadline don't count. The full rules are in [Counting roster changes](roster-changes.md#counting-roster-changes).
+- **The league's roster change limit:** (not built yet) approved requests that change an accepted team's players count toward it, and direct edits before the priority deadline don't. The full rules, and what's still open for teams that aren't accepted yet, are in [Counting roster changes](roster-changes.md#counting-roster-changes).
 - A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
 
 ## Rollout and testing
@@ -87,9 +87,9 @@ Before the priority deadline nothing changes: every team saves directly.
 - **Approving a request doesn't change the review status,** as today: a waitlisted team stays waitlisted and a rejected team stays rejected. The application is flagged as changed in the review queue, and a reviewer decides whether to change its status.
 - **Repeated requests from a rejected team:** a team can only have one open request, so it never takes up more than one place in the queue. If a team keeps sending changes that will never be accepted, admins can leave its request open instead of denying it: anything more it sends replaces that request.
 - **[Sub requests](sub-requests.md) and [roster changes](roster-changes.md) stay open to pending, waitlisted and rejected teams** once they're built. Editing the signup is the preferred route, but a roster change request gets to the same result. If a signup change has already moved the players a roster change swaps, approving that roster change is refused.
-- **Player changes sent while a team is pending, waitlisted or rejected don't count toward the season's roster change limit,** even if the team is accepted before they're approved. If the team edits the request after being accepted, it counts. The full rules are in [Counting roster changes](roster-changes.md#counting-roster-changes).
+- **Whether player changes made before a team is accepted count toward the roster change limit isn't settled.** See the roster changes spec's [open question](roster-changes.md#open-questions).
 - **The season can't start before the priority deadline.** Season setup refuses those dates, so a team is never under two rules at once.
-- **Renames:** team names lock after Placement Day 1 for accepted and waitlisted teams, since both can be placed in a lobby. Core doesn't check it: admins apply it when deciding requests. Pending teams are exempt, since they can't be placed in a lobby.
+- **Renames:** team names lock after Placement Day 1 for accepted and waitlisted teams, since both can be placed in a lobby. Core doesn't check it: admins apply it when deciding requests. Pending teams are exempt for now, which needs another look because they can play placements too (see [Waiting for the lobby board](#waiting-for-the-lobby-board)).
 - **The team is told what a change will do before making it:** saved right away, sent to League admins as a request, or closed and why. My Application and the edit page both say so.
 - **If a reviewer decides while the team is editing,** the save is refused with "reload and try again", as today. After reloading, the page shows what a change does under the new status. For example, a team that was just waitlisted sees that its change will be a request.
 

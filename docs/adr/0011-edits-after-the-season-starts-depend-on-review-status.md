@@ -8,7 +8,7 @@ _Status: accepted (2026-12-24), not built yet: waiting for the lobby board. Supe
 
 (0001 says placements start at the priority deadline. That's when League admins start placing teams; the games start at `start_date`.)
 
-Admins need control over changes to teams that are, or could be, in a lobby. The planned lobby board can place accepted and waitlisted teams, but not pending ones.
+Admins need control over changes to teams that are, or could be, in a lobby. The planned lobby board can place accepted and waitlisted teams, but not pending ones, so this decision treats pending teams as not playing. That isn't always true: some teams will play placements before they're accepted. What that changes is settled before this is built (see [Waiting for the lobby board](../specs/signup-change-requests.md#waiting-for-the-lobby-board)).
 
 ## Decision
 
@@ -39,6 +39,6 @@ The details are in [the spec](../specs/signup-change-requests.md#approved-change
 - Reviewers may see a pending application change until they decide it. A review of an out-of-date version is already refused.
 - A rejected team can keep sending requests that will never be approved. One open request per team keeps that to one place in the queue. If it becomes a problem, admins will need a way to stop a team's requests.
 - An existing season that starts before its priority deadline must have its dates fixed before it can be edited.
-- A waitlisted team that's placed in a lobby can swap players without using its roster change limit.
+- A team that plays before it's accepted could swap players without using its roster change limit. How those changes count is an [open question](../specs/roster-changes.md#open-questions) in the roster changes spec.
 - If signups close before the season starts, teams can't change players in between: signup changes are closed and roster changes haven't opened. This is a known limitation.
 - Changing an open request stops when signups close. Under 0001 it had no end.
