@@ -1,6 +1,6 @@
 # Spec: season schedule and settings
 
-_Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [season schedule and settings](../features/season-schedule-and-settings.md). ADR: [0007](../adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md)._
+_Status: approved (2026-12-25), not built yet. Brief: [season schedule and settings](../features/season-schedule-and-settings.md). ADR: [0007](../adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md)._
 
 ## End date
 

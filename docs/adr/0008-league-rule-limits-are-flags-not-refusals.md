@@ -1,6 +1,6 @@
 # 0008. League rule limits are flags for admins, not refusals
 
-_Status: proposed (2026-12-18). Features: [sub requests](../features/sub-requests.md) and [roster changes](../features/roster-changes.md)._
+_Status: accepted (proposed 2026-12-18, accepted 2026-12-25), not built yet. Features: [sub requests](../features/sub-requests.md) and [roster changes](../features/roster-changes.md)._
 
 ## Context
 

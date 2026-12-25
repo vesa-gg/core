@@ -1,6 +1,6 @@
 # Season schedule and settings
 
-_Status: draft (2026-12-24, split out of sub and roster change approval). Not signed off and not scheduled. Rules and details: [the spec](../specs/season-schedule-and-settings.md)._
+_Status: approved (2026-12-25), not built yet. Rules and details: [the spec](../specs/season-schedule-and-settings.md)._
 
 _Depends on: nothing. [Sub requests](sub-requests.md) and [roster changes](roster-changes.md) need this first._
 

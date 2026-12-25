@@ -1,6 +1,6 @@
 # 0007. Seasons have an end date, a week schedule and rule settings
 
-_Status: proposed (2026-12-18). Feature: [season schedule and settings](../features/season-schedule-and-settings.md)._
+_Status: accepted (proposed 2026-12-18, accepted 2026-12-25), not built yet. Feature: [season schedule and settings](../features/season-schedule-and-settings.md)._
 
 ## Context
 

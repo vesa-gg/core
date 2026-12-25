@@ -1,6 +1,6 @@
 # Spec: roster changes
 
-_Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [roster changes](../features/roster-changes.md). ADRs: [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)._
+_Status: approved (2026-12-25), not built yet. [One open question](#open-questions) to settle before building. Brief: [roster changes](../features/roster-changes.md). ADRs: [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)._
 
 Roster changes are sent, checked and decided the same way as sub requests. The shared rules are in the sub requests spec: [sending](sub-requests.md#sending-a-request-shared), [hard checks](sub-requests.md#hard-checks), [rule flags](sub-requests.md#rule-flags) and [deciding](sub-requests.md#deciding-requests-shared). This spec covers what's different.
 
@@ -89,7 +89,7 @@ What a player change counts as depends on when it was sent:
 
 ## Open questions
 
-1. **Which changes count for teams that aren't accepted yet?** Parked on 2026-12-25, to settle before this spec is signed off. The rules above only count requests sent while a team is accepted, and that isn't right: some teams play placements before they're accepted, so League admins can see how they fit.
+1. **Which changes count for teams that aren't accepted yet?** The spec was approved with this open (2026-12-25). Settle it before building. The rules above only count requests sent while a team is accepted, and that isn't right: some teams play placements before they're accepted, so League admins can see how they fit.
    - **What we want:** a team that plays placements before it's accepted doesn't get free changes. A team that signed up early and was waitlisted isn't treated worse than one that signed up later and is still pending.
    - **Count until accepted:** changes after the priority deadline count as 1 together until the regular season begins or the team is first accepted, whichever is later. Doesn't need the lobby board, but a waitlisted team that never played uses up 1, while a pending team's direct saves are free.
    - **Count from when a team first plays:** fair to both, but core only knows who played from the lobby board, and roster changes shouldn't depend on it for this.

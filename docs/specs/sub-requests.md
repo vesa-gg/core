@@ -1,6 +1,6 @@
 # Spec: sub requests
 
-_Status: draft (2026-12-24). Not signed off and not scheduled. Brief: [sub requests](../features/sub-requests.md). ADRs: [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)._
+_Status: approved (2026-12-25), not built yet. Brief: [sub requests](../features/sub-requests.md). ADRs: [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)._
 
 Sections marked **(shared)** also apply to [roster changes](roster-changes.md), which link here instead of repeating them. In those sections, "a request" means either kind.
 

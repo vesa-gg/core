@@ -1,6 +1,6 @@
 # Signup change requests
 
-_Status: approved (2026-12-16) and built, with an approved change that isn't built yet (2026-12-24): edits after the season starts. Rules and details: [the spec](../specs/signup-change-requests.md)._
+_Status: approved (2026-12-16) and built, with an approved change that isn't built yet (2026-12-24): edits after the season starts, which waits for the lobby board. Rules and details: [the spec](../specs/signup-change-requests.md)._
 
 ## Problem
 

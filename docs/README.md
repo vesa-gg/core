@@ -10,9 +10,9 @@ Core ships this folder in its package, so in a client repo it's at `node_modules
 
 Each feature has a one-page brief (the problem, who it's for, goals and non-goals) and, if it has many rules, a spec (every rule and edge case, data changes, rollout). **The spec is what to follow when changing code.**
 
-- **Signup change requests** ([brief](features/signup-change-requests.md), [spec](specs/signup-change-requests.md)): teams edit their signup until the priority deadline, then send requests that League admins approve or deny; change history and review status. Has an approved change that isn't built yet: edits after the season starts.
+- **Signup change requests** ([brief](features/signup-change-requests.md), [spec](specs/signup-change-requests.md)): teams edit their signup until the priority deadline, then send requests that League admins approve or deny; change history and review status. Has an approved change that isn't built yet: edits after the season starts, which waits for the lobby board.
 
-These three are drafts, not signed off. They were one feature and build on each other in this order:
+These three are approved, not built yet. They build on each other in this order:
 
 1. **Season schedule and settings** ([brief](features/season-schedule-and-settings.md), [spec](specs/season-schedule-and-settings.md)): seasons get an end date, a schedule of match days, and settings for limits that change each season.
 2. **Sub requests** ([brief](features/sub-requests.md), [spec](specs/sub-requests.md)): teams ask for subs from the bot or website, and League admins approve or deny them in a queue, with hard checks and rule flags.
@@ -28,9 +28,9 @@ One decision each, with why. The detailed rules are in the specs. Read the ones 
 - [0004](adr/0004-signup-permissions-are-split-into-scrims-and-league.md): signup permissions are split into `manage_signups_scrims` and `manage_signups_league`. The rename to `manage_signups_scrims` hasn't shipped yet.
 - [0005](adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md): player details (name, Overstat, ELO) are saved even when a signup edit is refused.
 - [0006](adr/0006-only-new-players-must-be-in-the-league-discord.md): only players new to a team must be in the League Discord. The website follows it; the bot no longer takes signups.
-- [0007](adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md) (proposed): seasons have an end date, a week schedule and rule settings.
-- [0008](adr/0008-league-rule-limits-are-flags-not-refusals.md) (proposed): league rule limits are flags for admins, not refusals.
-- [0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) (proposed): sub and roster change requests are checked in core and saved to Nhost first.
+- [0007](adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md) (accepted, not built yet): seasons have an end date, a week schedule and rule settings.
+- [0008](adr/0008-league-rule-limits-are-flags-not-refusals.md) (accepted, not built yet): league rule limits are flags for admins, not refusals.
+- [0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) (accepted, not built yet): sub and roster change requests are checked in core and saved to Nhost first.
 - [0011](adr/0011-edits-after-the-season-starts-depend-on-review-status.md) (accepted, not built yet): after the season starts, pending teams edit their signup directly, and waitlisted and rejected teams send requests, until signups close. Supersedes 0001 once it's built.
 
 There's no 0010: it was dropped before it was merged.

@@ -1,6 +1,6 @@
 # 0011. Signup edits after the season starts depend on the application's review status
 
-_Status: accepted (2026-12-24), not built yet. Supersedes [0001](0001-signup-changes-after-deadline-are-requests.md) once it's built; until then 0001 is how it works. Feature: [signup change requests](../features/signup-change-requests.md)._
+_Status: accepted (2026-12-24), not built yet: waiting for the lobby board. Supersedes [0001](0001-signup-changes-after-deadline-are-requests.md) once it's built; until then 0001 is how it works. Feature: [signup change requests](../features/signup-change-requests.md)._
 
 ## Context
 

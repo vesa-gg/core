@@ -1,6 +1,6 @@
 # Sub requests
 
-_Status: draft (2026-12-20, split out of sub and roster change approval on 2026-12-24). Not signed off and not scheduled. Rules and details: [the spec](../specs/sub-requests.md)._
+_Status: approved (2026-12-25), not built yet. Rules and details: [the spec](../specs/sub-requests.md)._
 
 _Depends on: [season schedule and settings](season-schedule-and-settings.md), and the lobby board (for each team's division). [Roster changes](roster-changes.md) build on this._
 

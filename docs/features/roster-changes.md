@@ -1,6 +1,6 @@
 # Roster changes
 
-_Status: draft (2026-12-20, split out of sub and roster change approval on 2026-12-24). Not signed off and not scheduled. Rules and details: [the spec](../specs/roster-changes.md)._
+_Status: approved (2026-12-25), not built yet. [One open question](../specs/roster-changes.md#open-questions) to settle before building. Rules and details: [the spec](../specs/roster-changes.md)._
 
 _Depends on: [sub requests](sub-requests.md) (the request queue and shared checks), [season schedule and settings](season-schedule-and-settings.md), and [signup change requests](signup-change-requests.md)._
 
@@ -36,4 +36,4 @@ League admins need to decide roster changes in the same queue as subs, with the 
 
 ## Open questions
 
-None for the brief. The [spec](../specs/roster-changes.md#open-questions) has one, parked for later.
+None for the brief. The [spec](../specs/roster-changes.md#open-questions) has one, to settle before building.
