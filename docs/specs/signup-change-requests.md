@@ -54,7 +54,7 @@ Core doesn't look up the League Discord, so each client applies these rules befo
 - Dropped teams can't edit, request, or have a request approved. Their players can sign up on a new team; if that happens after the prio deadline, it's a late signup.
 - A player taken off a team (by a teammate's edit or an approved request) loses access to its signup right away.
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
-- **The league's roster change limit:** (not built yet) approved requests that change an accepted team's players count toward it. Those sent before the regular season begins count as one together. The full rules are in [Counting roster changes](roster-changes.md#counting-roster-changes) (draft).
+- **The league's roster change limit:** (not built yet) approved requests that change an accepted team's players count toward it. Those sent from the priority deadline until the regular season begins count as one together; direct edits before the deadline don't count. The full rules are in [Counting roster changes](roster-changes.md#counting-roster-changes) (draft).
 - A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
 
 ## Rollout and testing

@@ -38,12 +38,20 @@ These are shown to admins and don't refuse the request, on top of the [shared on
 
 ## Counting roster changes
 
-- The league's "placement changes count as 1" rule is applied by counting approved requests that changed the team's players, both signup change requests and roster changes. All of those sent before the [regular season begins](season-schedule-and-settings.md#when-the-regular-season-begins) count as 1 together; each one sent after that counts as 1.
+What a player change counts as depends on when it was sent:
+
+| When | How the team changes players | Counts as |
+|---|---|---|
+| Until the priority deadline | Edits its signup directly | Nothing |
+| From the deadline until the regular season begins | Signup change request, or a roster change once the season has started | 1 for all of them together |
+| Once the regular season has begun | Roster change, or an edit to a signup change request that's still open | 1 each |
+
+- The league's "placement changes count as 1" rule is applied by counting approved requests that changed the team's players, both signup change requests and roster changes. The [season schedule](season-schedule-and-settings.md#when-the-regular-season-begins) says when the regular season begins.
 - Only requests sent while the team was accepted count, even if its status changes before they're approved.
 - Editing a signup change request sends it again, so an edit after the team is accepted or the regular season begins counts by the new date and status.
 - Each request (signup or roster change) therefore stores the team's review status when it was sent, since history only has the status and time at approval. For signup requests sent before that's stored, the status at approval is used.
 - A team without an application has no status, so its roster changes count as if it were accepted.
-- Renames, answer fixes and direct saves don't count.
+- Renames, answer fixes and direct saves don't count. That includes every change made before the priority deadline, however many there are.
 
 ## Approving a roster change
 
