@@ -33,7 +33,7 @@ League scrims rank a team by how many of its players share a league team ([busin
 There are two versions of the lookup, and both have the problem:
 
 - **The roster sheet** (`LeagueSheetRepository.getRosterDiscordIds`), which the bot uses today. It only goes wrong if admins list the player under both teams.
-- **Nhost** (`getLeagueRosterMap` in `src/db/db.ts`). It also counts dropped and rejected teams, so a player who left one of those for a new team can already be counted for the old one. It would go wrong as soon as the bot reads rosters from Nhost.
+- **Nhost** (`getLeagueRosterMap` in `src/db/db.ts`). It also counts dropped and rejected teams, so a player who left one of those for a new team can already be counted for the old one. The bot starts using it with the [Nhost-first bot release](sub-requests.md#bot-release-nhost-first-shared), and the small errors until this fix ships are accepted.
 
 The rule:
 

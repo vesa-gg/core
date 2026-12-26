@@ -18,6 +18,6 @@ The bot writes sub requests and roster changes through `MirrorLeagueRepository`,
 
 ## Consequences
 
-- The bot's league service needs the Nhost repository as primary for these two writes, and a core bump.
-- This replaces scrim-bot's own ADR 0011 (sheet primary, Nhost shadow) for these writes. That repo needs an ADR superseding it when this is built.
+- The bot's league service needs the Nhost repository as primary for these two writes, and a core bump. This ships first, in [its own bot release](../specs/sub-requests.md#bot-release-nhost-first-shared).
+- This replaces scrim-bot's own ADR 0011 (sheet primary, Nhost shadow) for these writes. That repo needs an ADR superseding it, in that same release.
 - If Nhost is down, the bot can't take requests. Teams fall back to pinging admins in Discord.

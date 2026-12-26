@@ -95,7 +95,7 @@ These are shown to admins and don't refuse the request when it's sent.
 
 ## Requests from before go-live (shared)
 
-The bot has been saving requests to Nhost without core's new checks. They're all still `pending`, even ones admins decided in Discord or the sheet, so Season 16's show up in the new queue. Some have no team ID, because the typed name didn't match exactly one team, and subs only have the week's name.
+The bot has been saving requests to Nhost without core's new checks (except placement day subs, which it [never saved](#rollout-and-testing)). They're all still `pending`, even ones admins decided in Discord or the sheet, so Season 16's show up in the new queue. Some have no team ID, because the typed name didn't match exactly one team, and subs only have the week's name.
 
 - **Only Season 16's are included** (decided 2026-12-26). The queue leaves out requests from earlier seasons, and core refuses to approve or deny them. Any in Nhost stay there as they are.
 - **Admins review them in the same queue and can approve or deny them** (decided 2026-12-26). The queue marks them as sent before go-live, and shows what was saved: the typed team name, the division picked and, for subs, the week's name.
@@ -103,7 +103,7 @@ The bot has been saving requests to Nhost without core's new checks. They're all
 - **Approving an old roster change swaps the players in Nhost,** so it gets the [same checks as a new one](roster-changes.md#approving-a-roster-change). If it has no team ID, the admin picks the team first, from that season's teams.
 - **Match days:** the migration links old subs to their match day by season and week name (`Week1` is Week 1). The old bot runs the old core, so it can't link the ones it saves after the migration. The new core links those the same way when it loads the queue. One that matches no match day stays unlinked and can still be decided.
 - **Flags** are worked out from what the request has. The queue says which couldn't be checked because the team or match day is missing.
-- Core tells old requests apart by a new column, `checked_by_core`, false by default. Only the new request methods set it to true. That covers the rows already there when the migration runs, and any the old bot saves between the migration and its new release.
+- Core tells old requests apart by a new column, `checked_by_core`, false by default. Only the new request methods set it to true. That covers the rows already there when the migration runs, and any subs the old bot saves between the migration and its new release. Nhost refuses its roster changes in that window (see [roster changes](roster-changes.md#rollout-and-testing)).
 - Otherwise they count like any other request, for example in the duplicate check, when their team and match day are known.
 
 ## Approving a sub
@@ -122,15 +122,24 @@ The bot has been saving requests to Nhost without core's new checks. They're all
 
 ## Rollout and testing
 
+### Bot release: Nhost first (shared)
+
+A small, temporary fix, live before the [roster changes](roster-changes.md#rollout-and-testing) migration (decided 2026-12-26): the bot bumps core to 0.8.0 or later and swaps the order in `MirrorLeagueRepository`, so Nhost is the primary and the sheet is the backup ([ADR 0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)). If Nhost refuses a request, the team is told and nothing is written to the sheet. The core bump matters: 0.7.0 writes to both at once, so a refused request would still reach the sheet.
+
+**Known limitation:** the swap also makes league scrim prio read rosters from Nhost, so some tiers may be slightly off until the [scrim prio fix](players-on-two-teams.md#league-scrim-prio) and roster changes ship. That's accepted (decided 2026-12-26).
+
+### The feature itself
+
 - The migration adds to sub requests:
   - The decision fields, including the flags at the time of the decision.
   - `checked_by_core` (boolean, default false), to tell apart [requests from before go-live](#requests-from-before-go-live-shared).
   - A link to the match day the request is for, and that day's name and date, saved when the day is removed (see [removed match days](#removed-match-days)). Today a request only has the week's name as text (`week_number`), which the migration uses to link existing ones.
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
 - The new sheet columns are added by hand to the templates and to the sub tabs ("DIV n Log") of Season 16's sheet before go-live. Season setup only checks a spreadsheet when it's linked or replaced, and Season 16's is already linked, so someone checks by hand that every tab has the columns. Rows from before then have no Nhost ID, so deciding those requests only updates Nhost, without an alert.
-- `/roster-change` keeps working as it does today until [roster changes](roster-changes.md) ship.
+- `/roster-change` keeps working as it does after the [Nhost-first bot release](#bot-release-nhost-first-shared) until [roster changes](roster-changes.md) ship.
 - **Goes live before Season 16 starts** (first placement day January 4, 2027), **together with or ahead of [roster changes](roster-changes.md), which must also be live by then (shared)** (decided 2026-12-26). Core checks requests against the team's roster in Nhost, and today's `/roster-change` never updates it. Going live mid-season would lock out players who had already been swapped in, and miss earlier swaps when counting the roster change limit. Requests from earlier seasons aren't imported, and any already in Nhost stay out of the queue.
 - **Known limitation (shared):** [requests from before go-live](#requests-from-before-go-live-shared) show up in the new queue even if admins already decided them in Discord or the sheet, so admins have to record those decisions again. That's accepted (decided 2026-12-26), since there aren't many.
+- **Known limitation:** placement day subs requested before go-live aren't in the new queue. Today's bot only posts them in Discord and saves them nowhere, so there's nothing to bring over. Teams that asked for one before go-live have to send it again, and League admins tell them so at go-live.
 - Testing: unit tests in core, including sub requests from before go-live (approved and denied, with and without a team ID or a matching match day, with a player out who isn't on the team in Nhost, and from an earlier season, which stay out of the queue) and the review status shown for each kind of team, plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
