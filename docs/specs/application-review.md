@@ -43,7 +43,7 @@ Core checks the permission on every call. The website only decides what to show.
 
 ## Setting a review
 
-- A review is status, VESA affinity score and notes, saved together. The existing guard stays: the save sends back the `updatedAt` and `reviewedAt` it loaded, and is refused if either moved ("reload and review it again").
+- A review is status, VESA affinity score and notes, saved together. The existing guard stays: the save sends back the `updatedAt` and `reviewedAt` it loaded, and is refused if either moved ("reload and review it again"). It also sends back the [placements flag](#revisit-after-placements) as loaded, and is refused the same way if another reviewer has changed it since.
 - Reviewers can set or change the review of any team that hasn't dropped, whatever its current status.
 - Reviewing has no deadline. Reviewers can still change a review once signups have closed, and once placements have been played.
 - Dropped teams can't be reviewed, as [today](../business-rules.md). Dropped is the team's own status (`league_teams.status`), separate from the review status: the team has left the season.
@@ -56,8 +56,8 @@ Core checks the permission on every call. The website only decides what to show.
 
 - A yes/no flag on an application, for a team held to see how it plays. The lobby board can place any pending team, with or without the flag. The flag doesn't change the review status, and no other rule reads it (edit rules, the lobby board and roster changes never look at the flag).
 - Only a pending application can have it. Any reviewer can set or clear it, on its own or with a review. Each change is logged.
-- Setting or clearing the flag by hand moves the application's `updated_at`, as a review does, so another reviewer's unsaved review is refused as stale and they see the flag before saving. A team's unsaved edit is refused too. The team's open change request moves on with it, as with a review, so it can still be approved.
-- It clears itself when the application's status changes from pending to anything else, and that's logged as part of the same entry. Clearing itself never moves `updated_at` on its own; only the change that caused it does.
+- Setting or clearing the flag on its own doesn't move the application's `updated_at` or `reviewed_at`. Teams can't see the flag, so it must not refuse a team's unsaved edit or make its open change request stale. Another reviewer's unsaved review is still refused, because a review also checks the flag (see [setting a review](#setting-a-review)).
+- It clears itself when the application's status changes from pending to anything else, and that's logged as part of the same entry.
 - If a decided application goes back to pending because the team changed it, the flag starts unset.
 
 ## Opening a review from the lobby board
