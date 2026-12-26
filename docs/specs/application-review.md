@@ -55,8 +55,9 @@ Core checks the permission on every call. The website only decides what to show.
 ## Revisit after placements
 
 - A yes/no flag on an application, for a team held to see how it plays. The lobby board can place any pending team, with or without the flag. The flag doesn't change the review status, and no other rule reads it (edit rules, the lobby board and roster changes never look at the flag).
-- Only a pending application can have it. Any reviewer can set or clear it, on its own or with a review. Each change is logged. Changing only the flag doesn't make another reviewer's unsaved review stale.
-- It clears itself when the application's status changes from pending to anything else, and that's logged as part of the same entry.
+- Only a pending application can have it. Any reviewer can set or clear it, on its own or with a review. Each change is logged.
+- Setting or clearing the flag by hand moves the application's `updated_at`, as a review does, so another reviewer's unsaved review is refused as stale and they see the flag before saving. A team's unsaved edit is refused too. The team's open change request moves on with it, as with a review, so it can still be approved.
+- It clears itself when the application's status changes from pending to anything else, and that's logged as part of the same entry. Clearing itself never moves `updated_at` on its own; only the change that caused it does.
 - If a decided application goes back to pending because the team changed it, the flag starts unset.
 
 ## Opening a review from the lobby board
