@@ -1,0 +1,95 @@
+# Spec: roster changes
+
+_Status: approved (2026-12-25), not built yet. [One open question](#open-questions) to settle before building. Brief: [roster changes](../features/roster-changes.md). ADRs: [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)._
+
+Roster changes are sent, checked and decided the same way as sub requests. The shared rules are in the sub requests spec: [sending](sub-requests.md#sending-a-request-shared), [hard checks](sub-requests.md#hard-checks), [rule flags](sub-requests.md#rule-flags) and [deciding](sub-requests.md#deciding-requests-shared). This spec covers what's different.
+
+## The league's rules on rosters
+
+From the Discord rules (they can change each season, so limits are per-season settings, not code):
+
+- **Rosters:** exactly 3 players. A player is on one team's roster in a league at a time, unless admins approve otherwise.
+- **Roster changes:** up to 2 in the regular season. One change can swap several players. Any number of changes during placements count as 1 of the 2 together. Every change needs admin approval; changes that raise a team's skill a lot are usually denied (admin judgment).
+- **Double replacements:** when a roster change replaces two players at once, the captain can start it, and the team can overrule it by majority vote.
+
+## Asking for a roster change
+
+- **Before the season starts, teams use signup change requests, not roster changes.** From the priority deadline until the season starts, a team changes players through a [signup change request](signup-change-requests.md); `/roster-change` and the website's roster change form are for after the season starts. The season start is day one of placements, so accepted teams use roster changes for the rest of placements.
+- Once the season has started, any team in it that isn't dropped can send roster changes until the season's end date, placed or not.
+- A roster change can swap one, two or three players. The limit counts requests, not players.
+
+## Hard checks
+
+These refuse the request, on top of the [shared ones](sub-requests.md#hard-checks).
+
+- The season has started. Before that, the refusal links to the signup edit page, or for a team without an application says to ask a League admin.
+- Each incoming player isn't on another active team this season.
+- No incoming player is already on the team, or listed twice.
+- Each incoming player is in the League Discord. The website checks this and the bot doesn't need to (see [League Discord membership](signup-change-requests.md#league-discord-membership)).
+
+## Rule flags
+
+These are shown to admins and don't refuse the request, on top of the [shared ones](sub-requests.md#rule-flags).
+
+- The roster change limit is reached (see [counting roster changes](#counting-roster-changes)).
+- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on a day the team's division plays, so admins notice it before that night's games.
+- It replaces two or more players (admins confirm the team agrees, since the team can overrule it by majority).
+- Approving it would remove a player who is the player out on approved subs for future weeks (listed). Those subs stay approved either way.
+
+## Counting roster changes
+
+_Not settled for teams that aren't accepted yet: see [open questions](#open-questions)._
+
+What a player change counts as depends on when it was sent:
+
+| When | How the team changes players | Counts as |
+|---|---|---|
+| Until the priority deadline | Edits its signup directly | Nothing |
+| From the deadline until the regular season begins | Signup change request, or a roster change once the season has started | 1 for all of them together |
+| Once the regular season has begun | Roster change, or an edit to a signup change request that's still open | 1 each |
+
+- The league's "placement changes count as 1" rule is applied by counting approved requests that changed the team's players, both signup change requests and roster changes. The [season schedule](season-schedule-and-settings.md#when-the-regular-season-begins) says when the regular season begins.
+- Only requests sent while the team was accepted count, even if its status changes before they're approved.
+- Editing a signup change request sends it again, so an edit after the team is accepted or the regular season begins counts by the new date and status.
+- Each request (signup or roster change) therefore stores the team's review status when it was sent, since history only has the status and time at approval. For signup requests sent before that's stored, the status at approval is used.
+- A team without an application has no status, so its roster changes count as if it were accepted.
+- Renames, answer fixes and direct saves don't count. That includes every change made before the priority deadline, however many there are.
+
+## Approving a roster change
+
+- It swaps the players on the team in Nhost and adds an entry to `league_team_signup_history` (source: roster change). A team without an application gets a history entry with no review status or application version.
+- It also moves the application's `updated_at`, so a signup edit loaded before the swap is refused as stale rather than undoing it (as in [ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)).
+- It doesn't change the application's review status.
+- The roster sheet stays hand-maintained for now.
+- Approval also re-checks that no incoming player is on another active team. It doesn't re-check the League Discord (as in [ADR 0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md)); the admin sees new players who aren't in it.
+- **It can't be approved while the team has an open signup change request,** because the swap would make that request out of date and the team would have to send it again. The admin sees why, and decides the signup request first (or the team withdraws it).
+
+## What changes for sub requests
+
+- Sub requests get a new rule flag: subbing into a division the player was moved down from by a roster change.
+- An approved sub for a future week whose player out is later removed by a roster change stays approved. The admin sees it as a flag on the roster change before approving it (see [rule flags](#rule-flags)).
+- An approved roster change can take the player out off the team while a sub request is pending. Approving that sub is then refused.
+
+## Edge cases
+
+- A player removed by an approved roster change loses the right to send requests for that team right away.
+- The public teams list shows a roster change once it's approved, not while pending.
+- Two pending roster changes for the same team: the second one approved is refused if the first changed the players it swaps.
+- Known limitation, once [edits after the season starts](signup-change-requests.md#approved-change-edits-after-the-season-starts) are built: if a season's signups close before it starts, teams can't change players in between. Signup changes are closed and roster changes haven't opened. Subs can still be requested.
+
+## Rollout and testing
+
+- The migration adds:
+  - To roster changes: the decision fields, and a child table with one row per swap. Existing rows are moved into it.
+  - To signup change requests and roster changes: the team's review status when the request was sent.
+  - To `league_team_signup_history`: a roster change source. The review status and `application_updated_at` columns become optional, for teams without an application.
+- Ships together: the migration, core, the bot (requester checks, no typed team division, core's new errors), and the website (the send and withdraw form, and roster changes in the admin queue).
+- Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
+- Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
+
+## Open questions
+
+1. **Which changes count for teams that aren't accepted yet?** The spec was approved with this open (2026-12-25). Settle it before building. The rules above only count requests sent while a team is accepted, and that isn't right: some teams play placements before they're accepted, so League admins can see how they fit.
+   - **What we want:** a team that plays placements before it's accepted doesn't get free changes. A team that signed up early and was waitlisted isn't treated worse than one that signed up later and is still pending.
+   - **Count until accepted:** changes after the priority deadline count as 1 together until the regular season begins or the team is first accepted, whichever is later. Doesn't need the lobby board, but a waitlisted team that never played uses up 1, while a pending team's direct saves are free.
+   - **Count from when a team first plays:** fair to both, but core only knows who played from the lobby board, and roster changes shouldn't depend on it for this.
