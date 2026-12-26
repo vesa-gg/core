@@ -34,7 +34,7 @@ These are shown to admins and don't refuse the request, on top of the [shared on
 - The roster change limit is reached (see [counting roster changes](#counting-roster-changes)).
 - Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on a day the team's division plays, so admins notice it before that night's games. For a team that isn't placed, it uses the division the requester picked, and the flag says so.
 - An incoming player is on another active team this season, with that team's name. This is a flag so a player can move between teams in quick succession without the order of approvals mattering (see [players on two teams](players-on-two-teams.md)).
-- It replaces two or more players (admins confirm the team agrees, since the team can overrule it by majority).
+- It replaces two or more players (admins confirm the team agrees, since the team can overrule it by majority). Core counts the different players going out across all of the team's pending roster changes, and flags each of those requests, because the bot sends one swap at a time.
 - Approving it would remove a player who is the player out on approved subs for future weeks (listed). Those subs stay approved either way.
 
 ## Counting roster changes
