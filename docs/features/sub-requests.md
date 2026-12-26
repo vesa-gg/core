@@ -2,7 +2,7 @@
 
 _Status: approved (2026-12-25), not built yet. Rules and details: [the spec](../specs/sub-requests.md)._
 
-_Depends on: [season schedule and settings](season-schedule-and-settings.md), and the lobby board (for each team's division). [Roster changes](roster-changes.md) build on this._
+_Depends on: [season schedule and settings](season-schedule-and-settings.md), and the lobby board (for each team's division), which ships after [application review](application-review.md). [Roster changes](roster-changes.md) build on this._
 
 ## Problem
 
