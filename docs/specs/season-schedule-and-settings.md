@@ -25,6 +25,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 
 - The schedule can change after the season starts, for example when a match day is postponed. Anything core works out afterwards uses the new dates, including which roster changes count as placement changes. Flags on pending requests follow the new dates too. Flags saved with a decision stay as they are.
 - Removing a match day shows a general warning first: the day goes away for every division, and any sub requests for it no longer apply. The admin confirms, and doesn't have to clean anything up (see [removed match days](sub-requests.md#removed-match-days)). Later days of that type are renumbered. If it's the first match day, the warning also asks the admin to move the season start date to the new first match day, in the same save, since the two must match.
+- The first match day can't be removed, or moved to another date, once its games have started in any division. Either would move the season start, and a season already being played could count as not started.
 - Season setup refuses an end date less than 12 hours after the last match day's games start (see [end date](#end-date)), a first match day that isn't on the season start date (in Eastern time), and match days out of order. This applies to new seasons and to later changes.
 
 ## Rule settings
@@ -48,7 +49,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 - The migration adds the end date, week schedule and rule settings to seasons, and backfills existing ones. Nothing in Nhost says when a season's games start (`league_lobbies.lobby_date` has no time, and core doesn't fill it in), so each existing season's match days and start times are written into the migration, from its published schedule. The end date is worked out from them, and rule settings get their defaults. The end date only becomes required after the backfill.
 - Ships together: the migration, core, season setup on the website, and a bot release with the new core version.
 - **Known limitation:** the migration goes live when core is merged, before the website is updated. Until it is, creating a season fails, because the old version doesn't send the required end date. That's accepted (decided 2026-12-26): no new season is due for a long time. Editing existing seasons still works.
-- Testing: unit tests in core, including each case of two open seasons and schedules of different lengths, plus a run on local Nhost with a season whose weeks are around the current time.
+- Testing: unit tests in core, including each case of two open seasons, schedules of different lengths, and removing or moving the first match day before and after its games start, plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
 

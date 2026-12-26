@@ -17,6 +17,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 - **Before the season starts, teams use signup change requests, not roster changes.** From the priority deadline until the season starts, a team changes players through a [signup change request](signup-change-requests.md); `/roster-change` and the website's roster change form are for after the season starts. The season start is day one of placements, so accepted teams use roster changes for the rest of placements.
 - Once the season has started, any team in it that isn't dropped can send roster changes until the season's end date, placed or not.
 - A roster change can swap one, two or three players. The limit counts requests, not players.
+- **The bot can only swap one player at a time.** `/roster-change` links to the website's roster change form for swapping two or three at once, and says that separate requests each count toward the limit.
 
 ## Hard checks
 
@@ -25,7 +26,6 @@ These refuse the request, on top of the [shared ones](sub-requests.md#hard-check
 - The season has started. Before that, the refusal links to the signup edit page, or for a team without an application says to ask a League admin.
 - No incoming player is already on the team, or listed twice.
 - The swap wouldn't give the team the same three players as another active team this season (see [players on two teams](players-on-two-teams.md)). A rejected team isn't active, so this doesn't apply to it.
-- Each incoming player is in the League Discord. The website checks this and the bot doesn't need to (see [League Discord membership](signup-change-requests.md#league-discord-membership)).
 
 ## Rule flags
 
@@ -60,7 +60,7 @@ For an accepted team, what a player change counts as depends on when it was sent
 
 - It swaps the players on the team in Nhost and adds an entry to `league_team_signup_history` (source: roster change). A team without an application gets a history entry with no review status or application version.
 - It also moves the application's `updated_at`, so a signup edit loaded before the swap is refused as stale rather than undoing it (as in [ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)).
-- It doesn't change the application's review status, and doesn't flag the application as changed since its last review: an admin has already approved the swap. It's still in the history. Core's flag must skip history entries from roster changes, since today it counts every entry.
+- It doesn't change the application's review status, and doesn't flag the application as changed since its last review: an admin has already approved the swap. It's still in the history. Today core raises the flag for any history entry since the review, so it must stop raising it when roster changes are the only ones. If something else raises it, what changed includes the roster changes too, so reviewers see the players as they are now. For example, if an approved signup request swaps Alex for Blake and a roster change then swaps Blake for Casey, the flag shows Alex → Casey.
 - The roster sheet stays hand-maintained for now.
 - Approval re-checks that the team wouldn't end up with the same three players as another active team. It doesn't refuse one player being on another active team; the admin sees the flag. It doesn't re-check the League Discord either (as in [ADR 0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md)); the admin sees new players who aren't in it.
 - **It can't be approved while the team has an open signup change request,** because the swap would make that request out of date and the team would have to send it again. The admin sees why, and decides the signup request first (or the team withdraws it).
@@ -84,11 +84,11 @@ For an accepted team, what a player change counts as depends on when it was sent
   - To roster changes: the decision fields (including the flags at the time), and a child table with one row per swap. Existing rows are moved into it.
   - To signup change requests and roster changes: the team's review status when the request was sent.
   - To `league_team_signup_history`: a roster change source. The review status and `application_updated_at` columns become optional, for teams without an application.
-- Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors), and the website (the send and withdraw form, and roster changes in the admin queue).
+- Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors, the link to the website for swapping more than one player), and the website (the send and withdraw form, and roster changes in the admin queue).
 - Must not ship before the signup part of [players on two teams](players-on-two-teams.md), which ships with [application review](application-review.md).
 - Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
 - Old `pending` roster changes show up in the queue at go-live, the same [known limitation](sub-requests.md#rollout-and-testing) as sub requests.
-- Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
+- Testing: unit tests in core, including the "changed since review" flag with only a roster change (not flagged) and with a roster change before or after another change (flagged, showing the current players), plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
 

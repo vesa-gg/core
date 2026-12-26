@@ -34,7 +34,7 @@ Why it works this way is in [ADR 0002](../adr/0002-changed-applications-go-back-
 - A save or request that changes nothing is refused.
 - In the review queue, a changed application is flagged with its previous status and everything that changed since the last review, compared against the version that was last reviewed.
 - An application changed by an **approved request** keeps its review status, because an admin has already looked at the change. It is still flagged for reviewers with what changed.
-- An approved [roster change](roster-changes.md#approving-a-roster-change) keeps the review status too, and isn't flagged.
+- An approved [roster change](roster-changes.md#approving-a-roster-change) keeps the review status too, and doesn't raise the flag. If another change raises it, the roster change is included in what changed.
 - League admins and reviewers can see the full history. Core only lets reviewers read it today; [application review](application-review.md#permissions) opens it to League admins. Teams see their own requests and their outcomes, but not reviewers' scores or notes.
 
 ## League Discord membership
@@ -100,8 +100,9 @@ Before the priority deadline nothing changes: every team saves directly.
 - **If what a change does switches while the team is editing,** core never quietly does the other thing. Nothing is saved at first. The page keeps what the team typed, says what will happen now, and does it only if the team confirms. The team doesn't have to reload, because the edit page doesn't keep a draft and it would lose its changes. This covers:
   - the priority deadline passing: a direct save becomes a request (today it's sent as a request without asking);
   - the season starting: a request becomes a direct save, for a waitlisted team or a pending team that isn't placed, if it has no open request;
-  - a pending team being placed in a lobby: a direct save becomes a request.
-- **If editing closes while the team is editing** (an accepted team with no open request when the season starts, or any team when signups close), the save is refused with the reason, and what the team typed stays on the page.
+  - a pending team being placed in a lobby: a direct save becomes a request;
+  - the team's open request being denied or withdrawn after the season starts: a change to that request becomes a direct save, for a waitlisted team or a pending team that isn't placed. (If it's approved instead, the signup has changed, so the save is refused with "reload and try again".)
+- **If editing closes while the team is editing** (an accepted team with no open request when the season starts, an accepted team whose open request is denied or withdrawn after that, or any team when signups close), the save is refused with the reason, and what the team typed stays on the page.
 
 ### Pending teams in a lobby
 
@@ -122,7 +123,7 @@ What happens before the season starts (except when signups close first, and the 
 - Core: `LeagueService.editSignup` keeps the review status on a waitlisted team's direct save after the start, and `editResetsReview` is false for it. `LeagueService.editMode` takes the review status, whether the team has been placed in a lobby, and the signup end date, and its "closed" reasons cover the new cases. `LeagueApplicationService.editTeamApplication` (answers only) refuses every edit after the priority deadline, so it needs the same rules or should be removed if nothing uses it. An edit says whether the team was shown a direct save or a request. If that's no longer what would happen, in either direction, core saves nothing and returns an error the website can tell apart from a stale save. The priority deadline case doesn't need the lobby board, so it can ship first. Season setup (`LeagueSeasonService`) refuses a start before the priority deadline. No migration of its own (the lobby board's migration records the teams, their lobbies and the lobbies' divisions in each published round), but any existing season with those dates must be fixed.
 - Website: My Application decides "edit" from the priority deadline alone, so it needs core's edit mode after the season starts. The edit page's text says "until the priority deadline" and "placements have started", which won't fit direct saves or requests after the start. It also needs the prompt for a switch mid-edit, which keeps the form as typed and saves or sends it once confirmed.
 - Bot: nothing.
-- Tests: each cell of the table, a waitlisted team's direct save (stays waitlisted, flagged), a team accepted while its request is open, an open request across the season start and across signups closing, a review decided mid-edit, each switch mid-edit (prompted, then confirmed or cancelled), editing closing mid-edit, and a placed pending team that's left out of a later round or whose round is reopened.
+- Tests: each cell of the table, a waitlisted team's direct save (stays waitlisted, flagged), a team accepted while its request is open, an open request across the season start and across signups closing, a review decided mid-edit, an open request approved, denied or withdrawn mid-edit, each switch mid-edit (prompted, then confirmed or cancelled), editing closing mid-edit, and a placed pending team that's left out of a later round or whose round is reopened.
 
 ## Future work
 

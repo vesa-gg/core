@@ -48,11 +48,14 @@ These refuse the request.
 - The requester is on the team, or is a League admin.
 - The team isn't dropped.
 - Each player out is on the team.
+- The season's end date hasn't passed.
+- Each incoming player is in the League Discord. Core can't check this, so clients do ([ADR 0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)): the website checks it, and the bot doesn't need to, because its commands are only available in the League Discord and its players are picked from there.
 - Overstat links are always checked, with the same rules as today: a link that's given must be a valid Overstat player link and match the one stored for that player, and each player out needs a link, given or stored, unless the request says they have none.
 
 **Subs**
 
 - The sub isn't already on the team.
+- The week is a match day in the season's [schedule](season-schedule-and-settings.md#week-schedule).
 - The team doesn't already have the same request (same player out, same sub, same week) pending or approved.
 - The request is sent no later than 12 hours after the week's games start for the team's division. A team that isn't placed yet has no cutoff; admins see the "not placed" flag instead.
 
@@ -69,9 +72,10 @@ These are shown to admins and don't refuse the request.
 
 **Subs**
 
-- Subbing down: the sub's division is higher than the team's. The rules only allow this into the lowest division, with approval. Today core refuses it; it becomes a flag.
+- Subbing down: the sub's division is higher than the team's. The rules only allow this into the lowest division, with approval. Today core refuses it; it becomes a flag. A sub with no division is never subbing down.
 - Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on the date of the request's match day for the team's division, or any time after that date. For a team that isn't placed, it uses the division the requester picked, and the flag says so.
-- Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division.
+- Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division. A sub with no division gets the next flag instead.
+- Late sub who isn't a league player: late, and the sub has no division. It's shown as well as the late flag, whatever the team's division, and also when the team isn't placed.
 
 Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-sub-requests), for players moved down by a roster change.
 
@@ -80,7 +84,7 @@ Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-s
 - A queue on the website lists every pending request, with the team, its division, the players in and out, the week (for subs), who sent it, when, comments, and any rule flags. Requests still pending when the season ends stay in the queue until an admin decides them. The one exception is subs for a [removed match day](#removed-match-days), which leave it.
 - An admin approves or denies each with an optional note. The decision records who and when.
 - Approval re-checks the team as it is now: the team isn't dropped, each player out is still on it, and each incoming player isn't on it already. If the team changed since the request, approval is refused and the admin denies it.
-- Approval doesn't re-check the requester (they may have left the team since), the duplicate check, or the 12-hour cutoff (an admin can record a late approval).
+- Approval doesn't re-check the requester (they may have left the team since), the duplicate check, the season's end date, or the 12-hour cutoff (an admin can record a late approval). It doesn't re-check the League Discord either; the admin sees incoming players who aren't in it.
 - Approval claims the request first, so two admins can't decide it at once (as in [ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)).
 - Every decision updates the request's row in its sheet: a Status column (pending, approved, denied, withdrawn), plus who decided and the note. The sheet templates get these columns, and season setup checks they're there. The website queue and the sheet replace Discord reactions as the record of decisions.
 - If the sheet write fails, the Nhost change still lands, and the failure goes to the alert channel.
