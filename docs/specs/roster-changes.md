@@ -84,7 +84,7 @@ For an accepted team, what a player change counts as depends on when it was sent
   - To roster changes: the decision fields (including the flags at the time), and a child table with one row per swap. Existing rows are moved into it.
   - To signup change requests and roster changes: the team's review status when the request was sent.
   - To `league_team_signup_history`: a roster change source. The review status and `application_updated_at` columns become optional, for teams without an application.
-- Ships together: the migration, core, the bot (requester checks, team division only needed when the team isn't placed, core's new errors), and the website (the send and withdraw form, and roster changes in the admin queue).
+- Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors), and the website (the send and withdraw form, and roster changes in the admin queue).
 - Must not ship before the signup part of [players on two teams](players-on-two-teams.md), which ships with [application review](application-review.md).
 - Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
 - Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
