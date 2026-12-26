@@ -128,6 +128,8 @@ A small, temporary fix, live before the [roster changes](roster-changes.md#rollo
 
 **League scrim prio changes with it.** The swap also makes league scrim prio read rosters from Nhost instead of the roster sheet. The sheet only has teams listed in its "DIV n" tabs, while Nhost has every team that signed up this season, whatever its review status. So teams get their tier as soon as they sign up, which helps in the league scrims right before placements. Until the [scrim prio fix](players-on-two-teams.md#league-scrim-prio) ships, dropped and rejected teams count too. That's accepted (decided 2026-12-26).
 
+**Known limitation:** the bot's sub and roster change messages lose their sheet row number and link, because those come from the primary and Nhost has neither. Requests still reach the sheet. That's accepted until the [new queue](#deciding-requests-shared) is live (decided 2026-12-26).
+
 ### The feature itself
 
 - The migration adds to sub requests:
