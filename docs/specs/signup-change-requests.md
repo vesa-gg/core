@@ -15,7 +15,7 @@ _Status: approved (2026-12-16) and built, except [edits after the season starts]
 
 - Admins with `manage_signups_league` list a season's requests. Each one shows the signup before (as it was when the request was made), the requested signup, and the signup as it is now.
 - An admin approves or denies a request with an optional note. Both stay possible after the season starts.
-- Approval is refused if the signup changed after the request was made ([ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)). Approving re-checks the roster rules, including that no player is on another team (this [becomes a flag](players-on-two-teams.md)). If applying fails, the request goes back to pending and the admin sees why.
+- Approval is refused if the signup changed after the request was made ([ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)). A review saved in between isn't a change to the signup, so the request can still be approved. Approving re-checks the roster rules, including that no player is on another team (this [becomes a flag](players-on-two-teams.md)). If applying fails, the request goes back to pending and the admin sees why.
 
 ## Sheet backup
 
@@ -52,6 +52,7 @@ Core doesn't look up the League Discord, so each client applies these rules befo
 
 - Late signups (made after the deadline) can only change their signup through requests, and one made after the season starts can't be changed at all. The approved change below replaces this for teams that aren't accepted.
 - Concurrent edits are each guarded by the version as it was loaded. A stale save is refused with "reload and try again".
+- Teams that signed up without an application can't edit their signup or send requests, at any time. They ask a League admin in Discord. Once [roster changes](roster-changes.md) are built, they can use those after the season starts.
 - Dropped teams can't edit, request, or have a request approved. Their players can sign up on a new team; if that happens after the prio deadline, it's a late signup.
 - A player taken off a team (by a teammate's edit or an approved request) loses access to its signup right away.
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.

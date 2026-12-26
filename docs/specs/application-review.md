@@ -5,7 +5,7 @@ _Status: approved (2026-12-26), not built yet. Brief: [application review](../fe
 ## Who
 
 - **Reviewers (`league_application_reviewer`)** use the review page: read, comment, set reviews, set the placements flag. Any reviewer can set any status.
-- **League admins on the lobby board (`league_admin`)** open a team's review from the board. They need `league_application_reviewer` to use it, which every role holding `league_admin` has today (migration `1797000000100`).
+- **Lobby board admins (`league_admin`)** open a team's review from the board. They need `league_application_reviewer` to use it, which every role holding `league_admin` has today (migration `1797000000100`).
 - **Teams** see only their review status on My Application, as today. Never scores, notes, comments, the placements flag or the review log.
 
 Core checks the permission on every call. The website only decides what to show.

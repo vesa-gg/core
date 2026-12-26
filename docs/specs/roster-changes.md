@@ -85,8 +85,8 @@ For an accepted team, what a player change counts as depends on when it was sent
   - To `league_team_signup_history`: a roster change source. The review status and `application_updated_at` columns become optional, for teams without an application.
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors, the link to the website for swapping more than one player), and the website (the send and withdraw form, and roster changes in the admin queue).
 - Must not ship before the signup part of [players on two teams](players-on-two-teams.md), which ships with [application review](application-review.md).
-- The new [sheet columns](sub-requests.md#deciding-requests-shared) are added by hand to the "Roster Change Requests" tab, in the template and in any season still being played, before go-live. As with subs, rows from before then aren't updated.
-- Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
+- The new [sheet columns](sub-requests.md#deciding-requests-shared) are added by hand to the "Roster Change Requests" tab, in the template and in the coming season's sheet, if it's already been made, before go-live. As with subs, rows from before then aren't updated.
+- Goes live before the season starts, for the reasons in [sub requests](sub-requests.md#rollout-and-testing). Requests from earlier seasons stay in the sheet and Discord; nothing is imported.
 - Old `pending` roster changes show up in the queue at go-live, the same [known limitation](sub-requests.md#rollout-and-testing) as sub requests.
 - Testing: unit tests in core, including the "changed since review" flag with only a roster change (not flagged) and with a roster change before or after another change (flagged, showing the current players), plus a run on local Nhost with a season whose weeks are around the current time.
 

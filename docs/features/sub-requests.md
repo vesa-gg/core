@@ -20,7 +20,7 @@ League admins need one place to see requests, with the rules that apply already 
 ## Users
 
 - **Team players:** any of the team's three current players. They send sub requests from the bot or the website, and withdraw them on the website. Core has no captain.
-- **League admins (`manage_signups_league`):** they decide requests in a queue on the website. They can also send a request on a team's behalf.
+- **League admins (`league_admin`):** they decide requests in a queue on the website. They can also send a request on a team's behalf.
 
 ## Goals
 

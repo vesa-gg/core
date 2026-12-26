@@ -13,7 +13,7 @@ League scrim prio also assumes a player has one league team. Once a player can b
 ## Users
 
 - **Teams:** they can sign up or ask for a player who's still on another team, and are warned first.
-- **League admins (`manage_signups_league`):** they see the flag on the requests they decide.
+- **League admins:** they see the flag on the requests they decide: signup change requests (`manage_signups_league`) and roster changes (`league_admin`).
 - **Application reviewers (`league_application_reviewer`):** they see the flag on applications.
 
 ## Goals
