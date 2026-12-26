@@ -69,7 +69,7 @@ These are shown to admins and don't refuse the request when it's sent.
 
 **Every request (shared)**
 
-- The team changed since the request was sent, so it can't be approved: a player out is no longer on the team, or an incoming player has already joined it. It says which player. A signup change or a roster change can cause this. Unlike the other flags, this one blocks approval (see [deciding requests](#deciding-requests-shared)), except for subs [from before go-live](#requests-from-before-go-live-shared).
+- The team changed since the request was sent, so it can't be approved: the team dropped, a player out is no longer on the team, or an incoming player has already joined it. It says which, and names the player. A drop, a signup change or a roster change can cause this. Unlike the other flags, this one blocks approval (see [deciding requests](#deciding-requests-shared)), except for subs [from before go-live](#requests-from-before-go-live-shared).
 - The team isn't placed yet, so its division is the one the requester picked, and the rules that compare divisions weren't checked.
 - The incoming player is scrim banned (shown with the ban reason). It doesn't block the request. For a sub, core checks the date of the match day, for the team's division (the one the requester picked, if the team isn't placed). For a roster change, it checks the day the admin is looking at the queue, since the player joins for the rest of the season.
 
