@@ -126,7 +126,7 @@ The bot has been saving requests to Nhost without core's new checks (except plac
 
 A small, temporary fix, live before the [roster changes](roster-changes.md#rollout-and-testing) migration (decided 2026-12-26): the bot bumps core to 0.8.0 or later and swaps the order in `MirrorLeagueRepository`, so Nhost is the primary and the sheet is the backup ([ADR 0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)). If Nhost refuses a request, the team is told and nothing is written to the sheet. The core bump matters: 0.7.0 writes to both at once, so a refused request would still reach the sheet.
 
-**Known limitation:** the swap also makes league scrim prio read rosters from Nhost, so some tiers may be slightly off until the [scrim prio fix](players-on-two-teams.md#league-scrim-prio) and roster changes ship. That's accepted (decided 2026-12-26).
+**League scrim prio changes with it.** The swap also makes league scrim prio read rosters from Nhost instead of the roster sheet. The sheet only has teams listed in its "DIV n" tabs, while Nhost has every team that signed up this season, whatever its review status. So teams get their tier as soon as they sign up, which helps in the league scrims right before placements. Until the [scrim prio fix](players-on-two-teams.md#league-scrim-prio) ships, dropped and rejected teams count too. That's accepted (decided 2026-12-26).
 
 ### The feature itself
 
