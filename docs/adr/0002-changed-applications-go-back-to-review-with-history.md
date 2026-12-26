@@ -1,6 +1,6 @@
 # 0002. A changed application goes back to review, with a change history
 
-_Status: accepted (2026-12-16). Feature: [signup change requests](../features/signup-change-requests.md)._
+_Status: accepted (2026-12-16). Once [0011](0011-edits-after-the-season-starts-depend-on-review-status.md) is built, a waitlisted team's own edit after the season starts keeps it waitlisted and is only flagged. Feature: [signup change requests](../features/signup-change-requests.md)._
 
 ## Context
 

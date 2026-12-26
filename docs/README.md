@@ -13,7 +13,7 @@ Each feature has a one-page brief (the problem, who it's for, goals and non-goal
 - **Signup change requests** ([brief](features/signup-change-requests.md), [spec](specs/signup-change-requests.md)): teams edit their signup until the priority deadline, then send requests that League admins approve or deny; change history and review status. Has two approved changes that aren't built yet: edits after the season starts, which waits for the lobby board, and a flag instead of a refusal when a player is on two teams.
 - **Application review** ([brief](features/application-review.md), [spec](specs/application-review.md)) (approved, not built yet): reviewers read, discuss and decide a season's applications together on one page, the only place that sets review status. Builds on signup change requests.
 
-These three are approved, not built yet. They build on each other in this order. Sub requests, and so roster changes, also need the lobby board (not merged yet) for each team's division:
+These three are approved, not built yet. They build on each other in this order. Sub requests, and so roster changes, also need the lobby board (not merged yet) for each team's division. Roster changes also can't ship before application review, which brings the signup part of [players on two teams](specs/signup-change-requests.md#approved-change-players-on-two-teams):
 
 1. **Season schedule and settings** ([brief](features/season-schedule-and-settings.md), [spec](specs/season-schedule-and-settings.md)): seasons get an end date, a schedule of match days, and settings for limits that change each season.
 2. **Sub requests** ([brief](features/sub-requests.md), [spec](specs/sub-requests.md)): teams ask for subs from the bot or website, and League admins approve or deny them in a queue, with hard checks and rule flags.
@@ -32,7 +32,7 @@ One decision each, with why. The detailed rules are in the specs. Read the ones 
 - [0007](adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md) (accepted, not built yet): seasons have an end date, a week schedule and rule settings.
 - [0008](adr/0008-league-rule-limits-are-flags-not-refusals.md) (accepted, not built yet): league rule limits are flags for admins, not refusals.
 - [0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) (accepted, not built yet): sub and roster change requests are checked in core and saved to Nhost first.
-- [0011](adr/0011-edits-after-the-season-starts-depend-on-review-status.md) (accepted, not built yet): after the season starts, pending teams edit their signup directly, and waitlisted and rejected teams send requests, until signups close. Supersedes 0001 once it's built.
+- [0011](adr/0011-edits-after-the-season-starts-depend-on-review-status.md) (accepted, not built yet): after the season starts, waitlisted teams and pending teams not yet in a lobby edit their signup directly, and rejected teams and pending teams in a lobby send requests, until signups close. Supersedes 0001 once it's built.
 
 There's no 0010: it was dropped before it was merged.
 

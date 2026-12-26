@@ -29,7 +29,7 @@ Several admins review at the same time, around the priority deadline and again a
 - Flag an application whose team has an open signup change request, and show what it would change.
 - Flag an application with a player who's on another active team this season.
 - Comments per application: a plain-text discussion thread, separate from the review notes. Authors can delete their own comments; the text goes, and "Comment deleted" stays in its place with who and when. Comments can't be edited.
-- Comments, scores, notes and history are for reviewers only, including for league admins on the lobby board.
+- Comments are for reviewers only. League admins can also see an application's history, including the scores and notes recorded in it. Teams see none of it.
 - A history per application that answers "who decided this, and when": the submission, the team's changes, every review, and changes to the placements flag. Team changes stay in the signup history; reviews get their own log; the page shows both in time order.
 - Any reviewer can set any status, as long as the change is in the history.
 - This page is the only place that sets review status. League admins can open a team's application here from the lobby board, so they have the answers in front of them when they change its status.

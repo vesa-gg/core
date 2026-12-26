@@ -5,7 +5,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 ## End date
 
 - Seasons get a required end date, with a time. It must be at least 12 hours after the last match day's games start, in the division that starts latest. That way the season is still open until the [sub request cutoff](sub-requests.md#hard-checks) for its last games has passed.
-- Existing seasons are backfilled by hand, following the same rule.
+- The migration backfills existing seasons with the start of their last match day's games plus 12 hours (see [rollout](#rollout-and-testing)).
 
 ## Week schedule
 
@@ -29,7 +29,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 
 ## Rule settings
 
-- **Roster change limit:** how many roster changes a team gets in the regular season (default 2). See [counting roster changes](roster-changes.md#counting-roster-changes).
+- **Roster change limit:** how many roster changes a team gets in a season (default 2). All its placement changes together count as one of them. See [counting roster changes](roster-changes.md#counting-roster-changes).
 - **Review cutoff:** a time of day in Eastern time (default 7 PM). The late flags for [subs](sub-requests.md#rule-flags) and [roster changes](roster-changes.md#rule-flags) use it.
 - The game limits join them when game data exists.
 
@@ -45,7 +45,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 
 ## Rollout and testing
 
-- The migration adds the end date, week schedule and rule settings to seasons.
+- The migration adds the end date, week schedule and rule settings to seasons, and backfills existing ones. Nothing in Nhost says when a season's games start (`league_lobbies.lobby_date` has no time, and core doesn't fill it in), so each existing season's match days and start times are written into the migration, from its published schedule. The end date is worked out from them, and rule settings get their defaults. The end date only becomes required after the backfill.
 - Ships together: the migration, core, season setup on the website, and a bot release with the new core version.
 - Testing: unit tests in core, including each case of two open seasons and schedules of different lengths, plus a run on local Nhost with a season whose weeks are around the current time.
 

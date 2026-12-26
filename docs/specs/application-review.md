@@ -38,7 +38,7 @@ Core checks the permission on every call. The website only decides what to show.
 
 ## Players on two teams
 
-- An application is flagged, in the list and on the application itself, when one of its players is on another active team this season. The flag names the player and the other team, and links to that team's application if it has one.
+- An application is flagged, in the list and on the application itself, when one of its players is on another active team this season. The flag names the player and the other team, shows both teams' review status, and links to the other team's application if it has one. A rejected application is flagged too, for now; the status shows the reviewer that it's rejected.
 - It's a flag, not a block, except when [taking back a rejection](#setting-a-review) would make two active teams with the same three players. The rule is in [signup change requests](signup-change-requests.md#approved-change-players-on-two-teams).
 
 ## Setting a review
@@ -85,7 +85,7 @@ Entries are written in the same transaction as the change (a database trigger fo
 
 ## Permissions
 
-- All reads and writes on this page: `league_application_reviewer`.
+- All reads and writes on this page: `league_application_reviewer`, with one addition: League admins (`manage_signups_league`) can also read an application's signup history and review log. Every role holding that permission is also a reviewer today, so this only matters if it's ever granted on its own. The review log includes scores and notes, so they'd see those too.
 - A reviewer who loses the permission mid-session: every save is refused at once, and the live list stops within 5 minutes (the Worker rechecks roles).
 - The new tables have no Hasura role permissions. Only the Worker reads them, with the admin secret.
 
@@ -103,7 +103,7 @@ The draft branch `feature/league-application-review` is reworked to this spec: i
 ## Rules and edge cases
 
 - **Two reviewers at once:** both can open and edit; the second save is refused as stale and keeps its draft. The live list shows the first save within seconds.
-- **The team edits mid-review:** the reviewer sees the banner; a save is refused until they reload. If the team's edit saved directly, an application that was already reviewed goes back to pending. If it was an approved request, the review status stays (see [signup change requests](signup-change-requests.md#review-status-and-history)).
+- **The team edits mid-review:** the reviewer sees the banner; a save is refused until they reload. If the team's edit saved directly, an application that was already reviewed goes back to pending, except a waitlisted team's edit after the season starts, which keeps it waitlisted. If it was an approved request, the review status stays (see [signup change requests](signup-change-requests.md#review-status-and-history)).
 - **A new team signs up:** it appears in the live list, marked if it's late.
 - **A team drops while a reviewer has it open:** it leaves the list, the page says the team has dropped, and saves and new comments are refused.
 - **A dropped team is reinstated** (by hand in the database today): it's back on the page with its answers, review, comments and history as they were.
