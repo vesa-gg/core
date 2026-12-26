@@ -8,7 +8,7 @@ Sections marked **(shared)** also apply to [roster changes](roster-changes.md), 
 
 From the Discord rules (they can change each season, so limits are per-season settings, not code):
 
-- **Subbing up:** a player from a lower division may sub into a higher one. A player with no league team (Division 8 / none) can sub anywhere. Some players may be denied for skill (admin judgment).
+- **Subbing up:** a player from a lower division may sub into a higher one. A Division 8 player can sub into any division. So can a player who isn't on a league team, though a late request for one is [flagged](#rule-flags). Some players may be denied for skill (admin judgment).
 - **No subbing down,** except into the lowest division, with approval. A player moved down by a roster change may not sub back up into their original division.
 - **Game limits:** a rostered player may not play more than 12 regular season games for a team that isn't their own. A sub may not exceed the games played by a rostered member of the team.
 - **Approval timing:** subs can be approved any time in advance. The review cutoff is 7 PM Eastern on match day, but late requests are sometimes still processed. After 7 PM, an emergency sub can only come from a lower division.
@@ -75,7 +75,7 @@ These are shown to admins and don't refuse the request.
 - Subbing down: the sub's division is higher than the team's. The rules only allow this into the lowest division, with approval. Today core refuses it; it becomes a flag. A sub with no division is never subbing down.
 - Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on the date of the request's match day for the team's division, or any time after that date. For a team that isn't placed, it uses the division the requester picked, and the flag says so.
 - Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division. A sub with no division gets the next flag instead.
-- Late sub who isn't a league player: late, and the sub has no division. It's shown as well as the late flag, whatever the team's division, and also when the team isn't placed.
+- Late sub who isn't a league player: late, and the sub has no division. It's shown as well as the late flag, whatever the team's division, and also when the team isn't placed. League players are quicker to judge, so late on, admins put teams who found one first. A request that isn't late gets no flag for this.
 
 **Known limitation:** no flag shows when a sub was moved down by a roster change and is subbing back up into their original division, which the rules don't allow. Core doesn't know a player's original division until league data is in Nhost (see [future work](#future-work)). Until then, admins check it by hand.
 
