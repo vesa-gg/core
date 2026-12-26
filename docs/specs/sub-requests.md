@@ -19,7 +19,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 ## Sending a request (shared)
 
 - Teams send requests from the bot or from the website (their team page). Both call the same core methods, so every check and flag is the same. The website picks incoming players from League Discord members, as the signup form does.
-- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. If they're on a team in two open seasons, it uses the season that has started; if both or neither has, the bot refuses the request and sends them to the website, where they pick the team. Only an admin types a team name in. If the name matches more than one team, in the same season (names aren't unique) or in two, the bot refuses the request and sends the admin to the website, where they pick the team itself.
+- Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. If they're on a team in two open seasons, it uses the season that has started; if both or neither has, the bot refuses the request and sends them to the website, where they pick the team. A player can also be on two teams in the same season (see [players on two teams](signup-change-requests.md#approved-change-players-on-two-teams)): the bot ignores dropped teams, uses the only team left that isn't rejected, and otherwise sends them to the website to pick. If the only team left is rejected, it uses that one. Only an admin types a team name in. If the name matches more than one team, in the same season (names aren't unique) or in two, the bot refuses the request and sends the admin to the website, where they pick the team itself.
 - The team's division comes from Nhost (its lobby in the latest published lobby board round), not from the requester. If the team isn't placed yet, the request is still saved and flagged (see [rule flags](#rule-flags)).
 - Checks run in core before anything is written. A request that fails a hard check writes nothing, to Nhost or the sheet.
 - A saved request is written to Nhost as `pending`, then backed up to its sheet.
@@ -43,6 +43,7 @@ These refuse the request.
 - The requester is on the team, or is a League admin.
 - The team isn't dropped.
 - Each player out is on the team.
+- Overstat links are always checked, with the same rules as today: a link that's given must be a valid Overstat player link and match the one stored for that player, and each player out needs a link, given or stored, unless the request says they have none.
 
 **Subs**
 
@@ -53,6 +54,8 @@ These refuse the request.
 ## Rule flags
 
 These are shown to admins and don't refuse the request.
+
+**Flags are live (shared).** They're worked out when the queue is shown, not saved when the request is sent, because a team can be placed or change lobby in between. The late flags still go by when the request was sent. When an admin decides a request, the flags at that moment are saved with the decision as a record.
 
 **Every request (shared)**
 
@@ -69,7 +72,7 @@ Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-s
 
 ## Deciding requests (shared)
 
-- A queue on the website lists pending requests for seasons that haven't ended, with the team, its division, the players in and out, the week (for subs), who sent it, when, comments, and any rule flags.
+- A queue on the website lists every pending request, with the team, its division, the players in and out, the week (for subs), who sent it, when, comments, and any rule flags. Requests still pending when the season ends stay in the queue until an admin decides them. The one exception is subs for a [removed match day](#removed-match-days), which leave it.
 - An admin approves or denies each with an optional note. The decision records who and when.
 - Approval re-checks the team as it is now: the team isn't dropped, each player out is still on it, and each incoming player isn't on it already. If the team changed since the request, approval is refused and the admin denies it.
 - Approval doesn't re-check the requester (they may have left the team since), the duplicate check, or the 12-hour cutoff (an admin can record a late approval).
@@ -93,7 +96,7 @@ Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-s
 
 ## Rollout and testing
 
-- The migration adds the decision fields to sub requests.
+- The migration adds the decision fields to sub requests, including the flags at the time of the decision.
 - Ships together: the migration, core, the bot (requester checks, no typed team division, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
 - `/roster-change` keeps working as it does today until [roster changes](roster-changes.md) ship.
 - Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.

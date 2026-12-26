@@ -12,10 +12,10 @@ Core checks the permission on every call. The website only decides what to show.
 
 ## The review list
 
-- Shows one season's applications: team name, submitted date, [when it signed up](#late-signups), review status, score, comment count, the placements flag, and the "changed since review" flag. Teams that have dropped aren't shown.
+- Shows one season's applications: team name, submitted date, [when it signed up](#late-signups), review status, score, comment count, the placements flag, the "changed since review" flag, the [open change request](#open-change-requests) flag, and the [player on two teams](#players-on-two-teams) flag. Teams that have dropped aren't shown.
 - The season picker lists every season that has a form or applications, newest first. It opens on the season whose signups are open, otherwise the newest.
-- **Filters:** review status (with counts), when it signed up, the placements flag, "changed since review", the answer to any choice or multi question, and a text search over team names, player names and answers (including option labels). **Sort:** submitted date, score (unscored last) or team name.
-- **Live:** the list updates within a few seconds when anyone reviews, edits, comments or sets the flag, and when a new team signs up. If the live connection drops, the page says so and keeps retrying; nothing is lost, since every save is checked by core.
+- **Filters:** review status (with counts), when it signed up, the placements flag, "changed since review", "open change request", "player on two teams", the answer to any choice or multi question, and a text search over team names, player names and answers (including option labels). **Sort:** submitted date, score (unscored last) or team name.
+- **Live:** the list updates within a few seconds when anyone reviews, edits, comments or sets the flag, when a change request is sent, withdrawn or decided, and when a new team signs up. If the live connection drops, the page says so and keeps retrying; nothing is lost, since every save is checked by core.
 
 ## Late signups
 
@@ -27,8 +27,19 @@ Core checks the permission on every call. The website only decides what to show.
 
 - Answers in form order, with follow-ups shown only when their condition is met (same rules as My Application), and the three players.
 - What changed since the last review, its previous status, and the team's full signup history: as defined in [signup change requests](signup-change-requests.md#review-status-and-history). This spec doesn't change those rules.
-- Comments and the review log, merged with the signup history into one timeline, oldest first.
+- Comments and the review log, merged with the submission and the signup history into one timeline, oldest first.
 - Answers and the review on screen don't change while the reviewer reads. If the team edits or someone else saves, the page says what changed ("The team edited their answers", "Alex saved a review") and offers Reload. An unsaved draft is kept across the reload.
+
+## Open change requests
+
+- An application whose team has an open [signup change request](signup-change-requests.md#deciding-requests) is flagged in the list and on the application itself, so a reviewer doesn't decide on a roster or answers that are about to change.
+- The application shows what the request would change, who sent it and when. It's read-only here: League admins still approve or deny it in their own queue.
+- It's a flag, not a block. A reviewer can still save a review, and the request stays open.
+
+## Players on two teams
+
+- An application is flagged, in the list and on the application itself, when one of its players is on another active team this season. The flag names the player and the other team, and links to that team's application if it has one.
+- It's a flag, not a block, except when [taking back a rejection](#setting-a-review) would make two active teams with the same three players. The rule is in [signup change requests](signup-change-requests.md#approved-change-players-on-two-teams).
 
 ## Setting a review
 
@@ -37,13 +48,13 @@ Core checks the permission on every call. The website only decides what to show.
 - Reviewing has no deadline. Reviewers can still change a review once signups have closed, and once placements have been played.
 - Dropped teams can't be reviewed, as [today](../business-rules.md). Dropped is the team's own status (`league_teams.status`), separate from the review status: the team has left the season.
 - The score is 1 to 10, whole or half points, or left empty. Core checks it; today it takes any number.
-- Taking back a rejection: rejecting a team frees its players to sign up on another team. If a reviewer changes a rejected team to any other status and one of its players is now on another active team this season, core refuses the save until the reviewer confirms. The warning names the player and the other team.
+- Taking back a rejection: rejecting a team frees its players to sign up on another team. If a reviewer changes a rejected team to any other status and one of its players is now on another active team this season, the page warns the reviewer, naming the player and the other team, and saves once they confirm. The team is then flagged (see [players on two teams](#players-on-two-teams)). If all three of its players are now together on another active team, core refuses the save instead: that would be the same team twice.
 - A change takes effect for the team straight away on My Application, as today.
 - Every saved review writes a review log entry (below), even when only the notes changed. A save that changes nothing is refused, unless the application changed since its last review: then the reviewer can confirm the review as it is, which clears the "changed since review" flag and is logged.
 
 ## Revisit after placements
 
-- A yes/no flag on an application, for a team held to see how it plays. It doesn't change the review status, and no other rule reads it (edit rules, the lobby board and roster changes go by status only).
+- A yes/no flag on an application, for a team held to see how it plays. The lobby board can place any pending team, with or without the flag. The flag doesn't change the review status, and no other rule reads it (edit rules, the lobby board and roster changes never look at the flag).
 - Only a pending application can have it. Any reviewer can set or clear it, on its own or with a review. Each change is logged. Changing only the flag doesn't make another reviewer's unsaved review stale.
 - It clears itself when the application's status changes from pending to anything else, and that's logged as part of the same entry.
 - If a decided application goes back to pending because the team changed it, the flag starts unset.
@@ -70,7 +81,7 @@ A new table, separate from `league_team_signup_history`. One entry per:
 | Review saved | Reviewer; status, score and the full notes text before and after, so replaced notes can still be read; whether the placements flag cleared |
 | Flag set or cleared | Reviewer |
 
-Entries are written in the same transaction as the change (a database trigger for reviews, so hand-run SQL is logged too). Existing applications get one backfilled entry for their latest review. The log is never edited or deleted, except with its application.
+Entries are written in the same transaction as the change (a database trigger for reviews). The trigger logs a review only when `reviewed_at` changes. A team's own edit sets a reviewed application back to pending without touching `reviewed_at`, so it's recorded in the signup history and never logged as a review. Anyone changing a review with hand-run SQL must set `reviewed_at` and `reviewed_by_player_id` too, or it isn't logged. Existing applications get one backfilled entry for their latest review. The log is never edited or deleted, except with its application.
 
 ## Permissions
 
@@ -92,7 +103,7 @@ The draft branch `feature/league-application-review` is reworked to this spec: i
 ## Rules and edge cases
 
 - **Two reviewers at once:** both can open and edit; the second save is refused as stale and keeps its draft. The live list shows the first save within seconds.
-- **The team edits mid-review:** the reviewer sees the banner; a save is refused until they reload. The application goes back to pending under the signup change requests rules.
+- **The team edits mid-review:** the reviewer sees the banner; a save is refused until they reload. If the team's edit saved directly, an application that was already reviewed goes back to pending. If it was an approved request, the review status stays (see [signup change requests](signup-change-requests.md#review-status-and-history)).
 - **A new team signs up:** it appears in the live list, marked if it's late.
 - **A team drops while a reviewer has it open:** it leaves the list, the page says the team has dropped, and saves and new comments are refused.
 - **A dropped team is reinstated** (by hand in the database today): it's back on the page with its answers, review, comments and history as they were.
@@ -106,8 +117,8 @@ The draft branch `feature/league-application-review` is reworked to this spec: i
 
 ## Rollout and testing
 
-- Core, the migration and the website ship together. The lobby board branch drops its accept and waitlist moves and adds the link to a team's review; either feature can ship first, and the link waits for this page.
-- Tests: unit tests in core for every rule above (guard, late signup marks, score range, confirming an unchanged review, taking back a rejection, flag clearing, comment delete rules, log entries). One full run on local Nhost with two reviewers in two browsers: review, stale save, team edit mid-review, opening a review from a team's link, comment and delete, flag set and auto-clear.
+- Core, the migration and the website ship together, along with the signup part of [players on two teams](signup-change-requests.md#approved-change-players-on-two-teams). The lobby board branch drops its accept and waitlist moves, lets pending teams be placed, and adds the link to a team's review; either feature can ship first, and the link waits for this page.
+- Tests: unit tests in core for every rule above (guard, late signup marks, score range, confirming an unchanged review, taking back a rejection when a player has joined another team (warned, then confirmed) or all three have (refused), flag clearing, the open change request and two-team flags, comment delete rules, log entries, and no review entry for a team's own edit). One full run on local Nhost with two reviewers in two browsers: review, stale save, team edit mid-review, opening a review from a team's link, comment and delete, flag set and auto-clear.
 
 ## Future work
 

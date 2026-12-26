@@ -4,7 +4,8 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 
 ## End date
 
-- Seasons get a required end date. Existing seasons are backfilled by hand.
+- Seasons get a required end date, with a time. It must be at least 12 hours after the last match day's games start, in the division that starts latest. That way the season is still open until the [sub request cutoff](sub-requests.md#hard-checks) for its last games has passed.
+- Existing seasons are backfilled by hand, following the same rule.
 
 ## Week schedule
 
@@ -22,9 +23,9 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 
 ## Changing the schedule
 
-- The schedule can change after the season starts, for example when a match day is postponed. Anything core works out afterwards uses the new dates, including which roster changes count as placement changes. Flags already saved on a request stay as they are.
+- The schedule can change after the season starts, for example when a match day is postponed. Anything core works out afterwards uses the new dates, including which roster changes count as placement changes. Flags on pending requests follow the new dates too. Flags saved with a decision stay as they are.
 - Removing a match day shows a general warning first: the day goes away for every division, and any sub requests for it no longer apply. The admin confirms, and doesn't have to clean anything up (see [removed match days](sub-requests.md#removed-match-days)). Later days of that type are renumbered.
-- Season setup refuses an end date before the last match day, a first match day that isn't on the season start date (both in Eastern time), and match days out of order. This applies to new seasons and to later changes.
+- Season setup refuses an end date less than 12 hours after the last match day's games start (see [end date](#end-date)), a first match day that isn't on the season start date (in Eastern time), and match days out of order. This applies to new seasons and to later changes.
 
 ## Rule settings
 
@@ -35,7 +36,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 ## Which season something belongs to
 
 - A sub request or roster change belongs to the season of the team it's for.
-- Where no team is known yet (an admin typing a team name, the admin queue), core looks at seasons whose signups have opened and whose end date hasn't passed. Two seasons can be in that window at once, because a new season's signups can open while the last one is played.
+- Where no team is known yet (an admin typing a team name), core looks at seasons whose signups have opened and whose end date hasn't passed. Two seasons can be in that window at once, because a new season's signups can open while the last one is played.
 - The bot's current `/sub-request` and `/roster-change` find the season by these dates as soon as this ships, instead of by the signup window. The rest of how they work, including `/sub-request`'s fixed list of weeks (Placement Day 1 to 4, Week 1 to 6, Match Point), stays the same until [sub requests](sub-requests.md) and [roster changes](roster-changes.md) ship.
 - **If two seasons are open,** those commands only have a typed team name to go on, so they pick the season in this order:
   1. The only one with a team by that name.

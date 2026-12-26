@@ -26,9 +26,11 @@ Several admins review at the same time, around the priority deadline and again a
 - Filters by review status, by answer to a choice question, and a text search over team names, player names and answers. Sort by date, score or name.
 - Set the review (status, score, notes). A save never overwrites an answer edit or another reviewer's save made since the page loaded (already a core rule).
 - Show when an application changed since its last review, with its previous status and what changed, using the signup change requests rules.
+- Flag an application whose team has an open signup change request, and show what it would change.
+- Flag an application with a player who's on another active team this season.
 - Comments per application: a plain-text discussion thread, separate from the review notes. Authors can delete their own comments; the text goes, and "Comment deleted" stays in its place with who and when. Comments can't be edited.
 - Comments, scores, notes and history are for reviewers only, including for league admins on the lobby board.
-- A history per application that answers "who decided this, and when": submission, the team's changes, and every review, and changes to the placements flag. Team changes stay in the signup history; reviews get their own log; the page shows both in time order.
+- A history per application that answers "who decided this, and when": the submission, the team's changes, every review, and changes to the placements flag. Team changes stay in the signup history; reviews get their own log; the page shows both in time order.
 - Any reviewer can set any status, as long as the change is in the history.
 - This page is the only place that sets review status. League admins can open a team's application here from the lobby board, so they have the answers in front of them when they change its status.
 - The list updates on its own as other reviewers work, without reloading.

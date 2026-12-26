@@ -1,6 +1,6 @@
 # Signup change requests
 
-_Status: approved (2026-12-16) and built, with an approved change that isn't built yet (2026-12-24): edits after the season starts, which waits for the lobby board. Rules and details: [the spec](../specs/signup-change-requests.md)._
+_Status: approved (2026-12-16) and built, with an approved change that isn't built yet (2026-12-24): edits after the season starts, which waits for the lobby board. A second one (2026-12-26) lets a player be on two teams, with a flag for admins. Rules and details: [the spec](../specs/signup-change-requests.md)._
 
 _Depends on: nothing for what's built. Edits after the season starts need the lobby board first._
 
@@ -31,7 +31,7 @@ _Depends on: nothing for what's built. Edits after the season starts need the lo
 
 ## Non-goals
 
-- Notifications of any kind (Discord or DM): to admins on a new request, to the team on a decision, or to a player who is taken off a team. This is a later feature.
+- Notifications of any kind (Discord or DM): to admins on a new request, to the team on a decision, or to a player who is added to or taken off a team. This is a later feature.
 - Change history or marking of changed rows in the sheet. History lives in Nhost only.
 - A way to drop a team in the app, for a team or an admin. Today `league_teams.status` is set to dropped by hand in the database. Once a team is dropped, its players can sign up again on a new team while signups are open.
 - An admin tool to edit a signup directly, and an undo button. Admins fix mistakes with a new change.

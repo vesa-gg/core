@@ -42,7 +42,7 @@ _Written 2026-12-18, last updated 2026-12-25, from core's code on `main` (plus t
 
 See the [signup change requests spec](specs/signup-change-requests.md) for the full rules.
 
-- **Signing up:** three players, and whoever signs up must be one of them. All three must be in the League Discord (clients check). If the season has a form, the signup must include answers to that form, and the form must not have changed since the page loaded. A player can't be on another active team this season (dropped teams and rejected applications don't count). Signups record timing: on time, after the prio window, or after the season started.
+- **Signing up:** three players, and whoever signs up must be one of them. All three must be in the League Discord (clients check). If the season has a form, the signup must include answers to that form, and the form must not have changed since the page loaded. A player can't be on another active team this season (dropped teams and rejected applications don't count). This is refused today, and [will become a flag, except when all three players match](specs/signup-change-requests.md#approved-change-players-on-two-teams). Signups record timing: on time, after the prio window, or after the season started.
 - **Forms:** questions live in Nhost. A form locks at its first submission; to change questions, copy it.
 - **Review:** reviewers set status (pending, accepted, waitlisted, rejected), one affinity score and notes. A review is refused if the application changed since it was loaded. Dropped teams can't be reviewed. Teams never see scores or notes.
 - **Changing a signup:** before the prio deadline, players edit directly; from the deadline to season start, changes are requests for `manage_signups_league`; after the start, only existing requests can be edited or withdrawn. One open request per team. Every change goes in `league_team_signup_history`; a team's own edit to a reviewed application sends it back to pending. The sheet row is rewritten on each saved change.
@@ -56,7 +56,7 @@ See the [signup change requests spec](specs/signup-change-requests.md) for the f
 
 ## Lobby board (branch `feature/lobby-sorting-board`, not merged)
 
-- Admins sort accepted and waitlisted teams into lobbies together on a live board, with short-lived holds while dragging, rounds, and waitlist as a status. Only Head of League sets the lobby count and publishes or reopens lobbies. The branch has no brief or ADRs yet.
+- Admins sort accepted and waitlisted teams into lobbies together on a live board, with short-lived holds while dragging, rounds, and waitlist as a status. Only Head of League sets the lobby count and publishes or reopens lobbies. The branch has no brief or ADRs yet. Three decisions it doesn't follow yet: it must also be able to place pending teams, since some play placements before they're accepted ([ADR 0011](adr/0011-edits-after-the-season-starts-depend-on-review-status.md)), it must record the teams in each published round and keep that when the round is reopened ([pending teams in a lobby](specs/signup-change-requests.md#pending-teams-in-a-lobby)), and it won't change review status ([application review](specs/application-review.md#opening-a-review-from-the-lobby-board)).
 
 ## Backups and alerts
 
