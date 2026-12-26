@@ -9,7 +9,7 @@ Today core refuses any signup, edit, request or approval that would put a player
 - **An active team** is one that isn't dropped and whose application isn't rejected, as today.
 - **Nothing is refused** just because a player is on another active team: new signups, direct edits, change requests, approvals, [roster changes](roster-changes.md#rule-flags), and [taking back a rejection](application-review.md#setting-a-review).
 - **The player doesn't have to agree.** A team can add a player who's on another team without them knowing. Admins handle problems case by case for now; notifying the player comes with the later [notifications feature](../features/signup-change-requests.md#non-goals).
-- **Being on two teams is meant to be short.** Core doesn't take the player off either team. The teams fix it with a signup change or a roster change. League admins can't edit a signup, but once the season has started they can send a roster change for a team. As long as the player is on both teams, they can act for either one.
+- **Being on two teams is meant to be short.** Core doesn't take the player off either team. The teams and admins sort it out together, with a signup change or a roster change. League admins can't edit a signup, but once the season has started they can send a roster change for a team. As long as the player is on both teams, they can act for either one.
 
 ## The one refusal
 

@@ -26,7 +26,7 @@ League scrim prio also assumes a player has one league team. Once a player can b
 ## Non-goals
 
 - Telling a player they were added to another team, or asking them to agree. That comes with the later [notifications feature](signup-change-requests.md#non-goals).
-- Taking a player off either team automatically. The teams fix it.
+- Taking a player off either team automatically. The teams and admins sort it out together.
 
 ## Open questions
 

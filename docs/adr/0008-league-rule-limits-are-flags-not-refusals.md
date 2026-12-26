@@ -12,7 +12,7 @@ Every sub and roster change needs admin approval anyway, and most league rules h
 - **A few refusals protect the process,** not the data: a roster change before the season starts (the signup is the route then), any request after the season's end date, a sub request sent more than 12 hours after the games start, and a sub request the team already has pending or approved.
 - **Rule flags** are shown in the admin queue but don't block a request. They're worked out when they're shown, since a team can be placed or change lobby after it sends a request, and saved only with the decision. Examples: subbing down, the roster change limit reached, a late request, a team not yet placed, or an incoming roster player who's on another active team.
 - **One team per player is a flag too, everywhere in the league** (Head of League, 2026-12-26): signups, signup changes, roster changes and taking back a rejection. The one refusal left is two active teams with the same three players: that's one team entered twice. The details are in [players on two teams](../specs/players-on-two-teams.md).
-- **Approval re-checks** only what could make the data wrong by then: the hard checks about the team as it is now and, for a roster change, that no other active team has the same three players and that the team has no open signup change request. Nothing an admin means to allow is blocked.
+- **Approval re-checks** only what could make the data wrong by then: the hard checks about the team as it is now and, for a roster change, that the season has started, that no other active team has the same three players and that the team has no open signup change request. Nothing an admin means to allow is blocked.
 - The specs for [sub requests](../specs/sub-requests.md#hard-checks) and [roster changes](../specs/roster-changes.md#hard-checks) hold the full lists of hard checks and rule flags. This ADR doesn't repeat them, so the two can't drift.
 
 ## Alternatives considered
@@ -25,4 +25,4 @@ Every sub and roster change needs admin approval anyway, and most league rules h
 
 - Admins see why a request needs a closer look without the bot getting in the way.
 - A new rule is usually a new flag, not a new refusal.
-- A player can be on two active teams until an admin sorts it out, so nothing may assume one team per player in a season.
+- A player can be on two active teams until the teams and admins sort it out, so nothing may assume one team per player in a season.
