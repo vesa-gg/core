@@ -77,7 +77,7 @@ From the priority deadline on, by review status, and for pending teams by whethe
 | Pending, not placed | Request (as today) | **Saves right away** | Closed |
 | Pending, placed in a lobby | Request (as today) | **Request** | Closed |
 | Waitlisted | Request (as today) | **Saves right away**, placed or not | Closed |
-| Accepted | Request (as today) | Closed, unless it has an open request: sub request or roster change (as today) | Closed |
+| Accepted | Request (as today) | Closed: uses sub requests and roster changes. An open request can still be changed (as today) | Closed |
 | Rejected | Request (as today) | **Request** | Closed |
 
 Before the priority deadline nothing changes: every team saves directly.
