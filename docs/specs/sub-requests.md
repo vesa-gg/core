@@ -67,7 +67,7 @@ These are shown to admins and don't refuse the request.
 **Subs**
 
 - Subbing down: the sub's division is higher than the team's. The rules only allow this into the lowest division, with approval. Today core refuses it; it becomes a flag.
-- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on the request's match day.
+- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on the date of the request's match day, or any time after that date.
 - Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division.
 
 Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-sub-requests), for players moved down by a roster change.
