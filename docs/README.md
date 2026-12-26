@@ -11,6 +11,7 @@ Core ships this folder in its package, so in a client repo it's at `node_modules
 Each feature has a one-page brief (the problem, who it's for, goals and non-goals) and, if it has many rules, a spec (every rule and edge case, data changes, rollout). **The spec is what to follow when changing code.**
 
 - **Signup change requests** ([brief](features/signup-change-requests.md), [spec](specs/signup-change-requests.md)): teams edit their signup until the priority deadline, then send requests that League admins approve or deny; change history and review status. Has an approved change that isn't built yet: edits after the season starts, which waits for the lobby board.
+- **Application review** ([brief](features/application-review.md), [spec](specs/application-review.md)) (approved, not built yet): reviewers read, discuss and decide a season's applications together on one page, the only place that sets review status. Builds on signup change requests.
 
 These three are approved, not built yet. They build on each other in this order:
 
