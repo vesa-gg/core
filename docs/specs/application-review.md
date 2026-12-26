@@ -15,7 +15,7 @@ Core checks the permission on every call. The website only decides what to show.
 - Shows one season's applications: team name, submitted date, [when it signed up](#late-signups), review status, score, comment count, the placements flag, the "changed since review" flag, the [open change request](#open-change-requests) flag, and the [player on two teams](#players-on-two-teams) flag. Teams that have dropped aren't shown.
 - The season picker lists every season that has a form or applications, newest first. It opens on the season whose signups are open, otherwise the newest.
 - **Filters:** review status (with counts), when it signed up, the placements flag, "changed since review", "open change request", "player on two teams", the answer to any choice or multi question, and a text search over team names, player names and answers (including option labels). **Sort:** submitted date, score (unscored last) or team name.
-- **Live:** the list updates within a few seconds when anyone reviews, edits, comments or sets the flag, when a change request is sent, withdrawn or decided, and when a new team signs up. If the live connection drops, the page says so and keeps retrying; nothing is lost, since every save is checked by core.
+- **Live:** the list updates within a few seconds when anyone reviews, edits, comments or sets the flag, when a change request is sent, withdrawn or decided, when a [roster change](roster-changes.md#approving-a-roster-change) is approved, and when a new team signs up. If the live connection drops, the page says so and keeps retrying; nothing is lost, since every save is checked by core.
 
 ## Late signups
 
@@ -105,6 +105,7 @@ The draft branch `feature/league-application-review` is reworked to this spec: i
 
 - **Two reviewers at once:** both can open and edit; the second save is refused as stale and keeps its draft. The live list shows the first save within seconds.
 - **The team edits mid-review:** the reviewer sees the banner; a save is refused until they reload. If the team's edit saved directly, an application that was already reviewed goes back to pending, except a waitlisted team's edit after the season starts, which keeps it waitlisted. If it was an approved request, the review status stays (see [signup change requests](signup-change-requests.md#review-status-and-history)).
+- **A roster change is approved mid-review:** this can only happen once the season has started, for a team still being reviewed. The page says so ("A roster change was approved"), and a save is refused until the reviewer reloads, because the players changed. The review status stays, and the application isn't flagged as changed (see [approving a roster change](roster-changes.md#approving-a-roster-change)).
 - **A new team signs up:** it appears in the live list, marked if it's late.
 - **A team drops while a reviewer has it open:** it leaves the list, the page says the team has dropped, and saves and new comments are refused.
 - **A dropped team is reinstated** (by hand in the database today): it's back on the page with its answers, review, comments and history as they were.
@@ -113,12 +114,12 @@ The draft branch `feature/league-application-review` is reworked to this spec: i
 
 ## Website and bot
 
-- Website: `/admin/applications`, a link in the account menu for reviewers, behind a feature flag (on in dev, off in prod until launch). The Worker serves the routes and relays the live list, because the browser can't subscribe to Hasura itself: permissions come from Discord roles, which Hasura doesn't know, and the admin secret stays in the Worker. My Application is unchanged.
+- Website: `/admin/applications`, a link in the account menu for reviewers, behind a feature flag (on in dev, turned on in prod in the [same release](#rollout-and-testing) as core). The Worker serves the routes and relays the live list, because the browser can't subscribe to Hasura itself: permissions come from Discord roles, which Hasura doesn't know, and the admin secret stays in the Worker. My Application is unchanged.
 - Bot: nothing.
 
 ## Rollout and testing
 
-- Core, the migration and the website ship together, along with the signup part of [players on two teams](players-on-two-teams.md). The lobby board branch drops its accept and waitlist moves, lets pending teams be placed, and adds the link to a team's review. This page ships before the lobby board, so there's always a page to set review status on.
+- Core, the migration and the website ship together, along with the signup part of [players on two teams](players-on-two-teams.md). The page is turned on in production in that same release, so reviewers can see the two-team flag as soon as core stops refusing those signups. The lobby board branch drops its accept and waitlist moves, lets pending teams be placed, and adds the link to a team's review. This page ships before the lobby board, so there's always a page to set review status on.
 - Tests: unit tests in core for every rule above (guard, late signup marks, score range, confirming an unchanged review, taking back a rejection when a player has joined another team (warned, then confirmed) or all three have (refused), flag clearing, the open change request and two-team flags, comment delete rules, log entries, and no review entry for a team's own edit). One full run on local Nhost with two reviewers in two browsers: review, stale save, team edit mid-review, opening a review from a team's link, comment and delete, flag set and auto-clear.
 
 ## Future work

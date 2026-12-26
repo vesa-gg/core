@@ -37,7 +37,9 @@ From the Discord rules (they can change each season, so limits are per-season se
 - A team can send sub requests from the moment it signs up until its season's end date, so subs for placement days can be sent before the season starts.
 - A sub request names one week in the season's [schedule](season-schedule-and-settings.md#week-schedule). The bot and the website list the weeks from that schedule, not from a fixed list, since each season can have a different number. Teams can send requests for any coming week ahead of time, and for a week already played until the [cutoff](#hard-checks).
 - A sub can be approved for several teams in the same week, and even the same night (for example, a couple of games for one team and the rest for another). A player out can have more than one sub in a week.
-- **The sub's division** is picked by the requester, as today, so the flags that use it are only as right as that answer. Once league data is in Nhost, core looks it up instead (future work).
+- **The sub's division** comes from Nhost when the sub is on an active team this season that's been placed: it's that team's division, worked out [the same way](#sending-a-request-shared) as for the team asking, placement lobbies included. If they're on two placed teams, it's the higher division.
+  - Otherwise the requester picks it, as today, or says the sub has none. Admins see that it was picked, since the flags that use it are only as right as that answer.
+  - The website only asks when core can't look it up. The bot always asks, and core ignores the answer when it has the sub's division.
 
 ## Hard checks
 
@@ -61,12 +63,13 @@ These refuse the request.
 
 ## Rule flags
 
-These are shown to admins and don't refuse the request.
+These are shown to admins and don't refuse the request when it's sent.
 
 **Flags are live (shared).** They're worked out when the queue is shown, not saved when the request is sent, because a team can be placed or change lobby in between. The late flags still go by when the request was sent. When an admin decides a request, the flags at that moment are saved with the decision as a record.
 
 **Every request (shared)**
 
+- The team changed since the request was sent, so it can't be approved: a player out is no longer on the team, or an incoming player has already joined it. It says which player. A signup change or a roster change can cause this. Unlike the other flags, this one blocks approval (see [deciding requests](#deciding-requests-shared)).
 - The team isn't placed yet, so its division is the one the requester picked, and the rules that compare divisions weren't checked.
 - The incoming player is scrim banned (shown with the ban reason). It doesn't block the request. For a sub, core checks the date of the match day, for the team's division (the one the requester picked, if the team isn't placed). For a roster change, it checks the day the admin is looking at the queue, since the player joins for the rest of the season.
 
@@ -119,7 +122,7 @@ These are shown to admins and don't refuse the request.
 
 - **League bans:** a league ban table separate from scrim bans, checked on league signups, subs and roster changes.
 - **Notifications** for requests and decisions.
-- **League game data** in Nhost, for the game limits, to look up a sub's division, and to flag a sub going back up into a division they were moved down from by a roster change.
+- **League game data** in Nhost, for the game limits, and to flag a sub going back up into a division they were moved down from by a roster change.
 
 ## Open questions
 
