@@ -53,7 +53,7 @@ The rule:
 - If two different pairs share a team (one player with each of the other two), it's still tier 4. The reason shown names the team that comes first alphabetically, so it doesn't change between runs.
 - Low prio still drops the team to -1.
 
-It changes `getRosterDiscordIds` in both repositories and `LeagueService`, and `getLeagueTierInfo` in `src/services/prio.ts`. It needs a bot release, no migration.
+It changes `getRosterDiscordIds` everywhere it's defined (the `LeagueDataRepository` interface, `LeagueDbRepository`, `LeagueSheetRepository`, `MirrorLeagueRepository` and `LeagueService`), `getLeagueRosterMap` in `src/db/db.ts`, and in `src/services/prio.ts` `getLeagueTierInfo` and the code that calls it. It needs a bot release, no migration.
 
 ## Rollout and testing
 
@@ -63,7 +63,14 @@ It ships in three parts, with no migration:
 2. **The signup part** (signups, direct edits, change requests and reviews) ships together with [application review](application-review.md). If it shipped earlier, nobody would see the flag on new signups and direct edits. If it shipped later, taking back a rejection could leave two teams sharing a player, and today's check would refuse every edit that keeps that player.
 3. **The roster change part** ships with [roster changes](roster-changes.md), which must not ship before the signup part: approving a roster change can put a player on two teams, and today's check would then refuse every signup change that keeps that player.
 
-The signup part changes core's checks in `src/db/db.ts` (`insertLeagueSignup`, `refusePlayersOnOtherTeams`), `LeagueService.editSignup`, and `LeagueApplicationService`'s `editTeamApplication` and `reviewApplication`, plus the warning and flags on the website.
+The signup part changes, in core:
+
+- **The checks in `src/db/db.ts`:** `insertLeagueSignup` (new signups), `updateLeagueSignup` (direct edits and approvals), and the helpers `refusePlayersOnOtherTeams`, `refuseDiscordIdsOnOtherTeams` (sending a change request, and answer edits by a rejected team), `refuseOnOtherTeams` and `throwIfPlayersTaken`.
+- **The repositories that pass them on:** `refusePlayersOnOtherTeams` in `LeagueDbRepository`, `LeagueApplicationRepository` and the `SignupEditRequestStore` interface.
+- **`LeagueService`:** `signup`, `getTeamSignup` and `editSignup` (the team's warning), `listSignupEditRequests` (the admin's flag) and `approveSignupEditRequest`.
+- **`LeagueApplicationService`:** `editTeamApplication`, `listApplicationsForReview` and `getApplicationForReview` (the reviewer's flag), and `reviewApplication`, which checks nothing about other teams today, so its refusal and warning are new.
+
+The website adds the warning and the flags.
 
 Tests:
 

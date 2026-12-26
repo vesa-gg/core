@@ -28,7 +28,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 - **If the team isn't placed yet,** the requester picks the division, as every team does today. It's shown to admins, decides the sheet tab, and sets which match day date the late flag uses. The rules that compare divisions, and the 12-hour cutoff, aren't checked against it: the request is saved and [flagged](#rule-flags) instead. The website only asks when the team isn't placed. The bot always asks, because it can't come back with a question after the command is sent. For a placed team, core ignores the answer and uses the placement.
 - Checks run in core before anything is written. A request that fails a hard check writes nothing, to Nhost or the sheet.
 - A saved request is written to Nhost as `pending`, then backed up to its sheet. Subs go in the "DIV n Log" tab for the team's division, as today, and the row stays in that tab if the team is placed or moved later.
-- Any of the team's players can withdraw a pending request. To change one, withdraw it and send a new one.
+- Any of the team's players can withdraw a pending request, on the website only. The bot has no command for it. To change one, withdraw it and send a new one.
 - A request an admin sends is still pending, and the admin can approve it right away.
 
 ## Asking for a sub
@@ -77,7 +77,7 @@ These are shown to admins and don't refuse the request.
 - Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division. A sub with no division gets the next flag instead.
 - Late sub who isn't a league player: late, and the sub has no division. It's shown as well as the late flag, whatever the team's division, and also when the team isn't placed.
 
-Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-sub-requests), for players moved down by a roster change.
+**Known limitation:** no flag shows when a sub was moved down by a roster change and is subbing back up into their original division, which the rules don't allow. Core doesn't know a player's original division until league data is in Nhost (see [future work](#future-work)). Until then, admins check it by hand.
 
 ## Deciding requests (shared)
 
@@ -86,7 +86,7 @@ Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-s
 - Approval re-checks the team as it is now: the team isn't dropped, each player out is still on it, and each incoming player isn't on it already. If the team changed since the request, approval is refused and the admin denies it.
 - Approval doesn't re-check the requester (they may have left the team since), the duplicate check, the season's end date, or the 12-hour cutoff (an admin can record a late approval). It doesn't re-check the League Discord either; the admin sees incoming players who aren't in it.
 - Approval claims the request first, so two admins can't decide it at once (as in [ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)).
-- Every decision updates the request's row in its sheet: a Status column (pending, approved, denied, withdrawn), plus who decided and the note. The sheet templates get these columns, and season setup checks they're there. The website queue and the sheet replace Discord reactions as the record of decisions.
+- Every decision or withdrawal updates the request's row in its sheet. The sheets get new columns at the end, so the existing ones don't move: the request's Nhost ID, then its status (pending, approved, denied, withdrawn), who decided and the note. Core finds the row by the Nhost ID. The sheet templates get these columns, and season setup checks they're there. The website queue and the sheet replace Discord reactions as the record of decisions.
 - If the sheet write fails, the Nhost change still lands, and the failure goes to the alert channel.
 
 ## Approving a sub
@@ -109,6 +109,7 @@ Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-s
   - The decision fields, including the flags at the time of the decision.
   - A link to the match day the request is for, and that day's name and date, saved when the day is removed (see [removed match days](#removed-match-days)). Today a request only has the week's name as text (`week_number`).
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
+- The new sheet columns are added by hand to the templates and to the sub tabs ("DIV n Log") of any season still being played, before go-live. Rows from before then have no Nhost ID, so deciding those requests only updates Nhost, without an alert.
 - `/roster-change` keeps working as it does today until [roster changes](roster-changes.md) ship.
 - Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
 - **Known limitation (shared):** requests the bot already saved to Nhost before go-live are all still `pending`, even ones admins decided in Discord or the sheet, so they show up in the new queue. Admins deny them by hand. That's accepted (decided 2026-12-26), since there aren't many.
@@ -118,7 +119,7 @@ Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-s
 
 - **League bans:** a league ban table separate from scrim bans, checked on league signups, subs and roster changes.
 - **Notifications** for requests and decisions.
-- **League game data** in Nhost, for the game limits and to look up a sub's division.
+- **League game data** in Nhost, for the game limits, to look up a sub's division, and to flag a sub going back up into a division they were moved down from by a roster change.
 
 ## Open questions
 

@@ -16,7 +16,7 @@ League admins need to decide roster changes in the same queue as subs, with the 
 
 ## Users
 
-- **Team players:** any of the team's three current players. They send roster changes from the bot or the website, and can withdraw them on either.
+- **Team players:** any of the team's three current players. They send roster changes from the bot or the website, and withdraw them on the website.
 - **League admins (`manage_signups_league`):** they decide requests in the queue. They can also send a request on a team's behalf.
 
 ## Goals

@@ -118,7 +118,7 @@ The draft branch `feature/league-application-review` is reworked to this spec: i
 
 ## Rollout and testing
 
-- Core, the migration and the website ship together, along with the signup part of [players on two teams](players-on-two-teams.md). The lobby board branch drops its accept and waitlist moves, lets pending teams be placed, and adds the link to a team's review; either feature can ship first, and the link waits for this page.
+- Core, the migration and the website ship together, along with the signup part of [players on two teams](players-on-two-teams.md). The lobby board branch drops its accept and waitlist moves, lets pending teams be placed, and adds the link to a team's review. This page ships before the lobby board, so there's always a page to set review status on.
 - Tests: unit tests in core for every rule above (guard, late signup marks, score range, confirming an unchanged review, taking back a rejection when a player has joined another team (warned, then confirmed) or all three have (refused), flag clearing, the open change request and two-team flags, comment delete rules, log entries, and no review entry for a team's own edit). One full run on local Nhost with two reviewers in two browsers: review, stale save, team edit mid-review, opening a review from a team's link, comment and delete, flag set and auto-clear.
 
 ## Future work
