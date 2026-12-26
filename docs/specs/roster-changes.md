@@ -53,7 +53,7 @@ For an accepted team, what a player change counts as depends on when it was sent
 - **A player change means a different player on the team,** compared by Discord ID. Changing a player's details (rank, platform, Overstat link, last season's team or division) or the order of the players doesn't count. The signup history marks a player as changed for those too, so its changed fields can't be used to count.
 - Only requests sent while the team was accepted count, even if its status changes before they're approved.
 - Editing a signup change request sends it again, so an edit after the team is accepted or the regular season begins counts by the new date and status.
-- Each request (signup or roster change) therefore stores the team's review status when it was sent, since history only has the status and time at approval. For signup requests sent before that's stored, the status at approval is used.
+- Each request (signup or roster change) therefore stores the team's review status when it was sent, since history only has the status and time at approval. For requests of either kind sent before that's stored, the status at approval is used.
 - A team without an application has no status, so its roster changes count as if it were accepted.
 - Renames, answer fixes, player detail fixes and direct saves don't count. That includes every change made before the priority deadline, however many there are.
 
@@ -81,15 +81,15 @@ For an accepted team, what a player change counts as depends on when it was sent
 ## Rollout and testing
 
 - The migration adds:
-  - To roster changes: the decision fields (including the flags at the time), and a child table with one row per swap. Existing rows are moved into it.
+  - To roster changes: the decision fields (including the flags at the time), `checked_by_core` (see [requests from before go-live](sub-requests.md#requests-from-before-go-live-shared)), and a child table with one row per swap. Existing rows are moved into it.
   - To signup change requests and roster changes: the team's review status when the request was sent.
   - To `league_team_signup_history`: a roster change source. The review status and `application_updated_at` columns become optional, for teams without an application.
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors, the link to the website for swapping more than one player), and the website (the send and withdraw form, and roster changes in the admin queue).
 - Must not ship before the signup part of [players on two teams](players-on-two-teams.md), which ships with [application review](application-review.md).
 - The new [sheet columns](sub-requests.md#deciding-requests-shared) are added by hand to the "Roster Change Requests" tab, in the template and in Season 16's sheet, before go-live. As with subs, rows from before then aren't updated.
 - Goes live before Season 16 starts, for the reasons in [sub requests](sub-requests.md#rollout-and-testing). Requests from earlier seasons stay in the sheet and Discord; nothing is imported.
-- Old `pending` roster changes show up in the queue at go-live, the same [known limitation](sub-requests.md#rollout-and-testing) as sub requests.
-- Testing: unit tests in core, including the "changed since review" flag with only a roster change (not flagged) and with a roster change before or after another change (flagged, showing the current players), the limit (a player's details changing doesn't count), and the double replacement flag (two pending swaps, one pending and one approved within 14 days or longer ago, and the same spot swapped twice), plus a run on local Nhost with a season whose weeks are around the current time.
+- Old `pending` roster changes show up in the queue at go-live, and admins can approve or deny them (see [requests from before go-live](sub-requests.md#requests-from-before-go-live-shared)).
+- Testing: unit tests in core, including the "changed since review" flag with only a roster change (not flagged) and with a roster change before or after another change (flagged, showing the current players), the limit (a player's details changing doesn't count), the double replacement flag (two pending swaps, one pending and one approved within 14 days or longer ago, and the same spot swapped twice), and roster changes from before go-live (approved with the usual checks, and with no team ID until the admin picks the team), plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
 

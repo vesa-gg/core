@@ -69,7 +69,7 @@ These are shown to admins and don't refuse the request when it's sent.
 
 **Every request (shared)**
 
-- The team changed since the request was sent, so it can't be approved: a player out is no longer on the team, or an incoming player has already joined it. It says which player. A signup change or a roster change can cause this. Unlike the other flags, this one blocks approval (see [deciding requests](#deciding-requests-shared)).
+- The team changed since the request was sent, so it can't be approved: a player out is no longer on the team, or an incoming player has already joined it. It says which player. A signup change or a roster change can cause this. Unlike the other flags, this one blocks approval (see [deciding requests](#deciding-requests-shared)), except for subs [from before go-live](#requests-from-before-go-live-shared).
 - The team isn't placed yet, so its division is the one the requester picked, and the rules that compare divisions weren't checked.
 - The incoming player is scrim banned (shown with the ban reason). It doesn't block the request. For a sub, core checks the date of the match day, for the team's division (the one the requester picked, if the team isn't placed). For a roster change, it checks the day the admin is looking at the queue, since the player joins for the rest of the season.
 
@@ -84,13 +84,26 @@ These are shown to admins and don't refuse the request when it's sent.
 
 ## Deciding requests (shared)
 
-- A queue on the website lists every pending request, with the team, its division, the players in and out, the week (for subs), who sent it, when, comments, and any rule flags. Requests still pending when the season ends stay in the queue until an admin decides them. The one exception is subs for a [removed match day](#removed-match-days), which leave it.
+- A queue on the website lists every pending request, with the team, its application's review status, its division, the players in and out, the week (for subs), who sent it, when, comments, and any rule flags. Requests still pending when the season ends stay in the queue until an admin decides them. The one exception is subs for a [removed match day](#removed-match-days), which leave it.
+- The review status is the team's current one, or "no application" if it signed up without one. Pending, waitlisted and rejected teams can send requests too, so admins need to see which they're deciding for. It's information, not a flag, and doesn't block approval.
 - An admin approves or denies each with an optional note. The decision records who and when.
-- Approval re-checks the team as it is now: the team isn't dropped, each player out is still on it, and each incoming player isn't on it already. If the team changed since the request, approval is refused and the admin denies it.
+- Approval re-checks the team as it is now: the team isn't dropped, each player out is still on it, and each incoming player isn't on it already. If the team changed since the request, approval is refused and the admin denies it. Subs [from before go-live](#requests-from-before-go-live-shared) are the exception.
 - Approval doesn't re-check the requester (they may have left the team since), the duplicate check, the season's end date, or the 12-hour cutoff (an admin can record a late approval). It doesn't re-check the League Discord either; the admin sees incoming players who aren't in it.
 - Approval claims the request first, so two admins can't decide it at once (as in [ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)).
 - Every decision or withdrawal updates the request's row in its sheet. The sheets get new columns at the end, so the existing ones don't move: the request's Nhost ID, then its status (pending, approved, denied, withdrawn), who decided and the note. Core finds the row by the Nhost ID. The sheet templates get these columns. When a spreadsheet is linked, season setup checks they're in every "DIV n Log" tab and in "Roster Change Requests". The website queue and the sheet replace Discord reactions as the record of decisions.
 - If the sheet write fails, the Nhost change still lands, and the failure goes to the alert channel.
+
+## Requests from before go-live (shared)
+
+The bot has been saving requests to Nhost without core's new checks. They're all still `pending`, even ones admins decided in Discord or the sheet, so they show up in the new queue. Some have no team ID, because the typed name didn't match exactly one team, and subs only have the week's name.
+
+- **Admins review them in the same queue and can approve or deny them** (decided 2026-12-26). The queue marks them as sent before go-live, and shows what was saved: the typed team name, the division picked and, for subs, the week's name.
+- **Approving an old sub request only records the decision.** It isn't refused when the team has no ID, has dropped, or its players don't match the request: the roster in Nhost may be out of date, since the old `/roster-change` never updated it. The admin sees any mismatch core can find as a flag. Only a [removed match day](#removed-match-days) still rules it out.
+- **Approving an old roster change swaps the players in Nhost,** so it gets the [same checks as a new one](roster-changes.md#approving-a-roster-change). If it has no team ID, the admin picks the team first, from that season's teams.
+- **Match days:** the migration links old subs to their match day by season and week name (`Week1` is Week 1). Core does the same for any the old bot saves after the migration. One that matches no match day stays unlinked and can still be decided.
+- **Flags** are worked out from what the request has. The queue says which couldn't be checked because the team or match day is missing.
+- Core tells old requests apart by a new column, `checked_by_core`, false by default. Only the new request methods set it to true. That covers the rows already there when the migration runs, and any the old bot saves between the migration and its new release.
+- Otherwise they count like any other request, for example in the duplicate check, when their team and match day are known.
 
 ## Approving a sub
 
@@ -103,20 +116,21 @@ These are shown to admins and don't refuse the request when it's sent.
 
 ## Edge cases
 
-- Dropped teams can't send requests, and their pending requests can't be approved (shared).
+- Dropped teams can't send requests, and their pending requests can't be approved, except subs [from before go-live](#requests-from-before-go-live-shared) (shared).
 - A player who leaves the League Discord mid-season can still send requests for their team (shared).
 
 ## Rollout and testing
 
 - The migration adds to sub requests:
   - The decision fields, including the flags at the time of the decision.
-  - A link to the match day the request is for, and that day's name and date, saved when the day is removed (see [removed match days](#removed-match-days)). Today a request only has the week's name as text (`week_number`).
+  - `checked_by_core` (boolean, default false), to tell apart [requests from before go-live](#requests-from-before-go-live-shared).
+  - A link to the match day the request is for, and that day's name and date, saved when the day is removed (see [removed match days](#removed-match-days)). Today a request only has the week's name as text (`week_number`), which the migration uses to link existing ones.
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
 - The new sheet columns are added by hand to the templates and to the sub tabs ("DIV n Log") of Season 16's sheet before go-live. Season setup only checks a spreadsheet when it's linked or replaced, and Season 16's is already linked, so someone checks by hand that every tab has the columns. Rows from before then have no Nhost ID, so deciding those requests only updates Nhost, without an alert.
 - `/roster-change` keeps working as it does today until [roster changes](roster-changes.md) ship.
 - **Goes live before Season 16 starts** (first placement day January 4, 2027), **together with or ahead of [roster changes](roster-changes.md), which must also be live by then (shared)** (decided 2026-12-26). Core checks requests against the team's roster in Nhost, and today's `/roster-change` never updates it. Going live mid-season would lock out players who had already been swapped in, and miss earlier swaps when counting the roster change limit. Requests from earlier seasons stay in the sheet and Discord; nothing is imported.
-- **Known limitation (shared):** requests the bot already saved to Nhost before go-live are all still `pending`, even ones admins decided in Discord or the sheet, so they show up in the new queue. Admins deny them by hand. That's accepted (decided 2026-12-26), since there aren't many.
-- Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
+- **Known limitation (shared):** [requests from before go-live](#requests-from-before-go-live-shared) show up in the new queue even if admins already decided them in Discord or the sheet, so admins have to record those decisions again. That's accepted (decided 2026-12-26), since there aren't many.
+- Testing: unit tests in core, including sub requests from before go-live (approved and denied, with and without a team ID or a matching match day, and with a player out who isn't on the team in Nhost) and the review status shown for each kind of team, plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
 
