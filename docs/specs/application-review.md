@@ -79,8 +79,8 @@ A new table, separate from `league_team_signup_history`. One entry per:
 
 | Action | Records |
 |---|---|
-| Review saved | Reviewer; status, score and the full notes text before and after, so replaced notes can still be read; whether the placements flag cleared |
-| Flag set or cleared | Reviewer |
+| Review saved | Reviewer; status, score and the full notes text before and after, so replaced notes can still be read; the placements flag before and after, whether the reviewer changed it or it cleared itself |
+| Flag set or cleared on its own, without a review | Reviewer; whether it was set or cleared |
 
 Entries are written in the same transaction as the change (a database trigger for reviews). The trigger logs a review only when `reviewed_at` changes. A team's own edit sets a reviewed application back to pending without touching `reviewed_at`, so it's recorded in the signup history and never logged as a review. Anyone changing a review with hand-run SQL must set `reviewed_at` and `reviewed_by_player_id` too, or it isn't logged. Existing applications get one backfilled entry for their latest review. The log is never edited or deleted, except with its application.
 

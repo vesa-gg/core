@@ -20,9 +20,12 @@ From the Discord rules (they can change each season, so limits are per-season se
 
 - Teams send requests from the bot or from the website (their team page). Both call the same core methods, so every check and flag is the same. The website picks incoming players from League Discord members, as the signup form does.
 - Only the team's three current players, or a League admin, can send one. The bot no longer asks players for a team name: it uses the requester's own team. If they're on a team in two open seasons, it uses the season that has started; if both or neither has, the bot refuses the request and sends them to the website, where they pick the team. A player can also be on two teams in the same season (see [players on two teams](players-on-two-teams.md)): the bot ignores dropped teams, uses the only team left that isn't rejected, and otherwise sends them to the website to pick. If the only team left is rejected, it uses that one. Only an admin types a team name in. If the name matches more than one team, in the same season (names aren't unique) or in two, the bot refuses the request and sends the admin to the website, where they pick the team itself.
-- The team's division comes from Nhost (its lobby in the latest published lobby board round), not from the requester.
-- **Placement rounds have lobbies, not divisions,** so lobby 1 counts as Division 1, lobby 2 as Division 2, and so on, everywhere a rule uses the team's division: flags, start times and the sheet tab. Flags that compare divisions say they're based on a placement lobby.
-- **If the team isn't placed yet,** the requester picks the division, as every team does today. It's shown to admins and decides the sheet tab, but division rules aren't checked against it: the request is saved and [flagged](#rule-flags) instead. The website only asks when the team isn't placed. The bot always asks, because it can't come back with a question after the command is sent. For a placed team, core ignores the answer and uses the placement.
+- The team's division comes from Nhost, not from the requester: it's the division of the team's lobby in the last published lobby board round it was in. It keeps that division while a round is reopened, and if a later round leaves it out, until a newly published round places it somewhere else. A team is placed once it has been in any published round this season, the same meaning as for [signup changes](signup-change-requests.md#pending-teams-in-a-lobby).
+- **Placement rounds have lobbies, not divisions,** so each lobby on the lobby board has a name and the division it counts as (decided 2026-12-26). That division is used everywhere a rule needs the team's division: flags, start times and the sheet tab.
+  - Head of League can set both. By default lobby 1 counts as Division 1, lobby 2 as Division 2, and so on. A lobby between two others counts as the lower division: lobby 1.5 is Division 2, and lobby 2 still is too.
+  - Core's lowest division is Division 8, so by default any lobby numbered above 8 counts as Division 8.
+  - Flags that compare divisions say they're based on a placement lobby.
+- **If the team isn't placed yet,** the requester picks the division, as every team does today. It's shown to admins, decides the sheet tab, and sets which match day date the late flag uses. The rules that compare divisions, and the 12-hour cutoff, aren't checked against it: the request is saved and [flagged](#rule-flags) instead. The website only asks when the team isn't placed. The bot always asks, because it can't come back with a question after the command is sent. For a placed team, core ignores the answer and uses the placement.
 - Checks run in core before anything is written. A request that fails a hard check writes nothing, to Nhost or the sheet.
 - A saved request is written to Nhost as `pending`, then backed up to its sheet. Subs go in the "DIV n Log" tab for the team's division, as today, and the row stays in that tab if the team is placed or moved later.
 - Any of the team's players can withdraw a pending request. To change one, withdraw it and send a new one.
@@ -61,13 +64,13 @@ These are shown to admins and don't refuse the request.
 
 **Every request (shared)**
 
-- The team isn't placed yet, so its division is the one the requester picked, and division rules weren't checked.
-- The incoming player is scrim banned on the request's date (shown with the ban reason). It doesn't block the request.
+- The team isn't placed yet, so its division is the one the requester picked, and the rules that compare divisions weren't checked.
+- The incoming player is scrim banned (shown with the ban reason). It doesn't block the request. For a sub, core checks the date of the match day, for the team's division (the one the requester picked, if the team isn't placed). For a roster change, it checks the day the admin is looking at the queue, since the player joins for the rest of the season.
 
 **Subs**
 
 - Subbing down: the sub's division is higher than the team's. The rules only allow this into the lowest division, with approval. Today core refuses it; it becomes a flag.
-- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on the date of the request's match day, or any time after that date.
+- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on the date of the request's match day for the team's division, or any time after that date. For a team that isn't placed, it uses the division the requester picked, and the flag says so.
 - Late emergency sub not from a lower division: late, and the sub's division isn't lower than the team's. After the cutoff, the rules only allow subs from a lower division.
 
 Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-sub-requests), for players moved down by a roster change.
@@ -98,10 +101,13 @@ Roster changes add [one more flag for subs](roster-changes.md#what-changes-for-s
 
 ## Rollout and testing
 
-- The migration adds the decision fields to sub requests, including the flags at the time of the decision.
+- The migration adds to sub requests:
+  - The decision fields, including the flags at the time of the decision.
+  - A link to the match day the request is for, and that day's name and date, saved when the day is removed (see [removed match days](#removed-match-days)). Today a request only has the week's name as text (`week_number`).
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
 - `/roster-change` keeps working as it does today until [roster changes](roster-changes.md) ship.
 - Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
+- **Known limitation (shared):** requests the bot already saved to Nhost before go-live are all still `pending`, even ones admins decided in Discord or the sheet, so they show up in the new queue. Admins deny them by hand. That's accepted (decided 2026-12-26), since there aren't many.
 - Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work

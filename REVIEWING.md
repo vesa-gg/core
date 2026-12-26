@@ -4,7 +4,7 @@ Review the branch against `main` and confirm it introduces no bugs, no regressio
 
 ## Context
 
-`@vesa-gg/core` is a library shared by scrim-bot (Node) and VESAWeb's Cloudflare Worker. A merge to `main` tags a release from the `package.json` version, and consumers pin that tag. Nhost deploys `nhost/` to production from `main`, so schema changes go live on merge, before either app upgrades. Design decisions live in `auth-design.md` and `vesa-backend-migration-plan.md`.
+`@vesa-gg/core` is a library shared by scrim-bot (Node) and VESAWeb's Cloudflare Worker. A merge to `main` tags a release from the `package.json` version, and consumers pin that tag. Nhost deploys `nhost/` to production from `main`, so schema changes go live on merge, before either app upgrades. Business rules, feature specs and ADRs live in [`docs/`](docs/README.md): check a change against the spec and ADRs for its feature. Auth and migration design notes are in `auth-design.md` and `vesa-backend-migration-plan.md`.
 
 ## What to check
 

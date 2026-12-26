@@ -2,6 +2,8 @@
 
 *Teams applying to VESA League answer an application at signup: why they're a good fit for the league, plus questions on the league rules. This document covers what was decided, what's built, and what's left. Started December 2026, from the admins' "VESA League Application" sheet.*
 
+**The current rules are in [`docs/`](docs/README.md), which wins wherever this plan differs:** [signup change requests](docs/specs/signup-change-requests.md) for editing a signup or application, and [application review](docs/specs/application-review.md) for the review page. This plan is kept as a record of how applications were first built.
+
 ## Current status
 
 | Part | Status |
@@ -29,7 +31,7 @@
 - **Mirrored writes are sequential.** `MirrorLeagueRepository` writes the primary first and the shadow only after the primary succeeds, so a signup Nhost refuses never reaches the sheet.
 - **One overall score, `vesa_affinity_score`,** set by reviewers by hand for the whole application. Nothing is graded automatically.
 - **Who can do what:**
-  - Any of the team's three players can see their application's answers and review status (never the score or notes) and edit it until the season's `signup_end_date`, while it's pending.
+  - Any of the team's three players can see their application's answers and review status (never the score or notes). When they can edit it is in the [signup change requests spec](docs/specs/signup-change-requests.md#changing-a-signup).
   - The signed-in user submitting must be one of the three players.
   - Players are picked from League Discord members, so every player has a Discord ID.
   - Reviewers — a new `league_application_reviewer` permission, for the head of league and the head of tech — edit forms, read every application and record reviews.

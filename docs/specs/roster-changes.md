@@ -32,7 +32,7 @@ These refuse the request, on top of the [shared ones](sub-requests.md#hard-check
 These are shown to admins and don't refuse the request, on top of the [shared ones](sub-requests.md#rule-flags).
 
 - The roster change limit is reached (see [counting roster changes](#counting-roster-changes)).
-- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on a day the team's division plays, so admins notice it before that night's games.
+- Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on a day the team's division plays, so admins notice it before that night's games. For a team that isn't placed, it uses the division the requester picked, and the flag says so.
 - An incoming player is on another active team this season, with that team's name. This is a flag so a player can move between teams in quick succession without the order of approvals mattering (see [players on two teams](players-on-two-teams.md)).
 - It replaces two or more players (admins confirm the team agrees, since the team can overrule it by majority).
 - Approving it would remove a player who is the player out on approved subs for future weeks (listed). Those subs stay approved either way.
@@ -87,6 +87,7 @@ For an accepted team, what a player change counts as depends on when it was sent
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors), and the website (the send and withdraw form, and roster changes in the admin queue).
 - Must not ship before the signup part of [players on two teams](players-on-two-teams.md), which ships with [application review](application-review.md).
 - Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
+- Old `pending` roster changes show up in the queue at go-live, the same [known limitation](sub-requests.md#rollout-and-testing) as sub requests.
 - Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
