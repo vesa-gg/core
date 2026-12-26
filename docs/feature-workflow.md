@@ -34,7 +34,7 @@ When you split a feature:
 - "Depends on" gives the build order.
 - If the parts share rules, the one that ships first owns them, and the others link to it.
 
-A change to rules an existing feature already has goes in that feature's spec, even if it ships later. Otherwise people have to read two specs to know what's allowed.
+A change to rules an existing feature already has goes in that feature's spec, even if it ships later. Otherwise people have to read two specs to know what's allowed. The exception is a rule several features share: it can get its own brief and spec, and each of those features' specs links to it where the rule applies (for example, [players on two teams](specs/players-on-two-teams.md)).
 
 ## 2. Spec: is this how it should work?
 

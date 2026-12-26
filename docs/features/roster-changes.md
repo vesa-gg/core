@@ -2,7 +2,7 @@
 
 _Status: approved (2026-12-25), not built yet. Rules and details: [the spec](../specs/roster-changes.md)._
 
-_Depends on: [sub requests](sub-requests.md) (the request queue and shared checks), [season schedule and settings](season-schedule-and-settings.md), [signup change requests](signup-change-requests.md), and [application review](application-review.md) (it ships with the signup part of [players on two teams](../specs/signup-change-requests.md#approved-change-players-on-two-teams), which must be out before or with this)._
+_Depends on: [sub requests](sub-requests.md) (the request queue and shared checks), [season schedule and settings](season-schedule-and-settings.md), [signup change requests](signup-change-requests.md), and the signup part of [players on two teams](players-on-two-teams.md), which ships with [application review](application-review.md)._
 
 ## Problem
 

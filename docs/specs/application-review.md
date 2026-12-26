@@ -39,7 +39,7 @@ Core checks the permission on every call. The website only decides what to show.
 ## Players on two teams
 
 - An application is flagged, in the list and on the application itself, when one of its players is on another active team this season. The flag names the player and the other team, shows both teams' review status, and links to the other team's application if it has one. A rejected application is flagged too, for now; the status shows the reviewer that it's rejected.
-- It's a flag, not a block, except when [taking back a rejection](#setting-a-review) would make two active teams with the same three players. The rule is in [signup change requests](signup-change-requests.md#approved-change-players-on-two-teams).
+- It's a flag, not a block, except when [taking back a rejection](#setting-a-review) would make two active teams with the same three players. The rules are in the [players on two teams](players-on-two-teams.md) spec.
 
 ## Setting a review
 
@@ -117,7 +117,7 @@ The draft branch `feature/league-application-review` is reworked to this spec: i
 
 ## Rollout and testing
 
-- Core, the migration and the website ship together, along with the signup part of [players on two teams](signup-change-requests.md#approved-change-players-on-two-teams). The lobby board branch drops its accept and waitlist moves, lets pending teams be placed, and adds the link to a team's review; either feature can ship first, and the link waits for this page.
+- Core, the migration and the website ship together, along with the signup part of [players on two teams](players-on-two-teams.md). The lobby board branch drops its accept and waitlist moves, lets pending teams be placed, and adds the link to a team's review; either feature can ship first, and the link waits for this page.
 - Tests: unit tests in core for every rule above (guard, late signup marks, score range, confirming an unchanged review, taking back a rejection when a player has joined another team (warned, then confirmed) or all three have (refused), flag clearing, the open change request and two-team flags, comment delete rules, log entries, and no review entry for a team's own edit). One full run on local Nhost with two reviewers in two browsers: review, stale save, team edit mid-review, opening a review from a team's link, comment and delete, flag set and auto-clear.
 
 ## Future work

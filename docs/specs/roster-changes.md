@@ -24,7 +24,7 @@ These refuse the request, on top of the [shared ones](sub-requests.md#hard-check
 
 - The season has started. Before that, the refusal links to the signup edit page, or for a team without an application says to ask a League admin.
 - No incoming player is already on the team, or listed twice.
-- The swap wouldn't give the team the same three players as another active team this season (see [players on two teams](signup-change-requests.md#approved-change-players-on-two-teams)). A rejected team isn't active, so this doesn't apply to it.
+- The swap wouldn't give the team the same three players as another active team this season (see [players on two teams](players-on-two-teams.md)). A rejected team isn't active, so this doesn't apply to it.
 - Each incoming player is in the League Discord. The website checks this and the bot doesn't need to (see [League Discord membership](signup-change-requests.md#league-discord-membership)).
 
 ## Rule flags
@@ -33,7 +33,7 @@ These are shown to admins and don't refuse the request, on top of the [shared on
 
 - The roster change limit is reached (see [counting roster changes](#counting-roster-changes)).
 - Late: sent after the season's [review cutoff](season-schedule-and-settings.md#rule-settings) on a day the team's division plays, so admins notice it before that night's games.
-- An incoming player is on another active team this season, with that team's name. This is a flag so a player can move between teams in quick succession without the order of approvals mattering (see [players on two teams](signup-change-requests.md#approved-change-players-on-two-teams)).
+- An incoming player is on another active team this season, with that team's name. This is a flag so a player can move between teams in quick succession without the order of approvals mattering (see [players on two teams](players-on-two-teams.md)).
 - It replaces two or more players (admins confirm the team agrees, since the team can overrule it by majority).
 - Approving it would remove a player who is the player out on approved subs for future weeks (listed). Those subs stay approved either way.
 
@@ -85,7 +85,7 @@ For an accepted team, what a player change counts as depends on when it was sent
   - To signup change requests and roster changes: the team's review status when the request was sent.
   - To `league_team_signup_history`: a roster change source. The review status and `application_updated_at` columns become optional, for teams without an application.
 - Ships together: the migration, core, the bot (requester checks, no typed team division, core's new errors), and the website (the send and withdraw form, and roster changes in the admin queue).
-- Must not ship before the signup part of [players on two teams](signup-change-requests.md#approved-change-players-on-two-teams), which ships with [application review](application-review.md).
+- Must not ship before the signup part of [players on two teams](players-on-two-teams.md), which ships with [application review](application-review.md).
 - Cut over between weeks. Requests made before go-live stay in the sheet and Discord; nothing is imported.
 - Testing: unit tests in core, plus a run on local Nhost with a season whose weeks are around the current time.
 

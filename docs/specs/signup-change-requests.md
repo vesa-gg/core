@@ -1,6 +1,6 @@
 # Spec: signup change requests
 
-_Status: approved (2026-12-16) and built, except [edits after the season starts](#approved-change-edits-after-the-season-starts) (approved 2026-12-24, not built yet, waiting for the lobby board), the review queue page (core flags changed applications, but reviewers have no page to see them on until [application review](application-review.md) is built), [players on two teams](#approved-change-players-on-two-teams) (approved 2026-12-26, not built yet), the roster change limit and [future work](#future-work). Brief: [signup change requests](../features/signup-change-requests.md). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md), [0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md)._
+_Status: approved (2026-12-16) and built, except [edits after the season starts](#approved-change-edits-after-the-season-starts) (approved 2026-12-24, not built yet, waiting for the lobby board), the review queue page (core flags changed applications, but reviewers have no page to see them on until [application review](application-review.md) is built), the roster change limit and [future work](#future-work). Brief: [signup change requests](../features/signup-change-requests.md). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md), [0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md)._
 
 ## Changing a signup
 
@@ -15,7 +15,7 @@ _Status: approved (2026-12-16) and built, except [edits after the season starts]
 
 - Admins with `manage_signups_league` list a season's requests. Each one shows the signup before (as it was when the request was made), the requested signup, and the signup as it is now.
 - An admin approves or denies a request with an optional note. Both stay possible after the season starts.
-- Approval is refused if the signup changed after the request was made ([ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)). Approving re-checks the roster rules, including that no player is on another team (this [becomes a flag](#approved-change-players-on-two-teams)). If applying fails, the request goes back to pending and the admin sees why.
+- Approval is refused if the signup changed after the request was made ([ADR 0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md)). Approving re-checks the roster rules, including that no player is on another team (this [becomes a flag](players-on-two-teams.md)). If applying fails, the request goes back to pending and the admin sees why.
 
 ## Sheet backup
 
@@ -57,6 +57,7 @@ Core doesn't look up the League Discord, so each client applies these rules befo
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
 - **The league's roster change limit:** (not built yet) approved requests that change an accepted team's players count toward it, and direct edits before the priority deadline don't. The full rules are in [Counting roster changes](roster-changes.md#counting-roster-changes).
 - A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
+- **A player on another active team:** today core refuses the signup, edit, request or approval. [Players on two teams](players-on-two-teams.md) (approved, not built yet) turns this into a flag.
 
 ## Rollout and testing
 
@@ -123,64 +124,10 @@ What happens before the season starts (except when signups close first, and the 
 - Bot: nothing.
 - Tests: each cell of the table, a waitlisted team's direct save (stays waitlisted, flagged), a team accepted while its request is open, an open request across the season start and across signups closing, a review decided mid-edit, each switch mid-edit (prompted, then confirmed or cancelled), editing closing mid-edit, and a placed pending team that's left out of a later round or whose round is reopened.
 
-## Approved change: players on two teams
-
-_Decided by the Head of League (2026-12-26), not built yet. Why: [ADR 0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md)._
-
-Today core refuses any signup, edit, request or approval that would put a player on two active teams in a season. This becomes a flag, so a player can move between teams in quick succession without requests being refused over the order they arrive in.
-
-- **An active team** is one that isn't dropped and whose application isn't rejected, as today.
-- **Nothing is refused** just because a player is on another active team: new signups, direct edits, change requests, approvals, [roster changes](roster-changes.md#rule-flags), and [taking back a rejection](application-review.md#setting-a-review).
-- **Exception: two active teams can't have the same three players.** That's one team entered twice, not a player moving. If both also have the same name, it breaks the sheet backup, which can't tell the two rows apart. Core refuses anything that would cause it, and names the other team:
-  - a new signup;
-  - a direct edit, including one that sends a rejected team back to pending;
-  - a change request or [roster change](roster-changes.md#hard-checks), both when it's sent and when it's approved;
-  - [taking back a rejection](application-review.md#setting-a-review). One of the two teams has to be dropped or rejected, or change its players, first.
-- **Who sees the flag:** admins on the change request or roster change they're deciding, and reviewers on the [review page](application-review.md#players-on-two-teams). It names the player and the other team, and shows both teams' review status, so it's clear when one of them is rejected. A rejected team is flagged too, for now, even though it isn't active.
-- **The flag is always current.** It's worked out when it's shown, so it goes away once the player is off one of the teams.
-- **The team is warned** when it saves or sends a change with a player on another active team, and can go ahead.
-- **The player doesn't have to agree.** A team can add a player who's on another team without them knowing. Admins handle problems case by case for now; notifying the player comes with the later [notifications feature](../features/signup-change-requests.md#non-goals).
-- **Being on two teams is meant to be short.** Core doesn't take the player off either team. The teams fix it with a signup change or a roster change. League admins can't edit a signup, but once the season has started they can send a roster change for a team. As long as the player is on both teams, they can act for either one.
-
-What it touches: core's checks in `src/db/db.ts` (`insertLeagueSignup`, `refusePlayersOnOtherTeams`), `LeagueService.editSignup`, and `LeagueApplicationService`'s `editTeamApplication` and `reviewApplication`, plus the warning and flags on the website. No migration. The signup and edit part ships together with [application review](application-review.md). If it shipped earlier, nobody would see the flag on new signups and direct edits. If it shipped later, taking back a rejection could leave two teams sharing a player, and today's check would refuse every edit that keeps that player. The roster change part ships with [roster changes](roster-changes.md), which must not ship before the signup part: approving a roster change can put a player on two teams, and today's check would then refuse every signup change that keeps that player. League scrim prio needs a change too, below.
-
-### League scrim prio
-
-_Approved (2026-12-26), not built yet._
-
-League scrims rank a team by how many of its players share a league team ([business rules](../business-rules.md#prio-and-bans)). The lookup keeps one team per player, so for a player on two teams it uses whichever was read last. Three teammates could drop from tier 5 to tier 4 because one of them is also joining another team.
-
-There are two versions of the lookup, and both have the problem:
-
-- **The roster sheet** (`LeagueSheetRepository.getRosterDiscordIds`), which the bot uses today. It only goes wrong if admins list the player under both teams.
-- **Nhost** (`getLeagueRosterMap` in `src/db/db.ts`). It also counts dropped and rejected teams, so a player who left one of those for a new team can already be counted for the old one. It would go wrong as soon as the bot reads rosters from Nhost.
-
-The rule:
-
-- The lookup returns every active team a player is on, not one. From Nhost, dropped and rejected teams are left out. From the sheet, every row counts, as today.
-- Teams are told apart by ID, since names aren't unique. The sheet has no IDs, so there it's the division tab and row.
-- A scrim team gets the best tier any of its players' teams allow:
-
-| The three scrim players | Tier |
-|---|---|
-| All three share a league team | 5 |
-| Two share one, the third is on another league team | 4 |
-| Two share one, the third isn't in the league | 3 |
-| No two share one, but all three are on league teams | 2 |
-| Anything else | 1 |
-
-- So a player on teams A and B counts with A's players in one scrim and B's in another. That's fine, because being on two teams is meant to be short.
-- If two different pairs share a team (one player with each of the other two), it's still tier 4. The reason shown names the team that comes first alphabetically, so it doesn't change between runs.
-- Low prio still drops the team to -1.
-
-It changes `getRosterDiscordIds` in both repositories and `LeagueService`, and `getLeagueTierInfo` in `src/services/prio.ts`. It needs a bot release, no migration. It should ship before or with the signup part. Tests: each row of the table with a player on two teams, two teams with the same name, and a player whose other team is dropped or rejected.
-
-**Known limitation:** the review page only lists applications, so in a season without an application form nobody sees the flag on a new signup. Roster changes in those seasons still show it. Fix it later if VESA runs seasons that way.
-
 ## Future work
 
 - **Check whether a waitlisted team has played.** Once core can tell which teams have played a match day, a waitlisted team saves directly only if it hasn't played. After that its changes are requests, like a placed pending team's.
-- **Proposed: block an identical roster from signing up again after a rejection.** A rejected team should edit its signup, not sign up again. The signup check (`activeLeagueTeams` in `src/db/db.ts`) ignores rejected teams, and still will once only [duplicate teams](#approved-change-players-on-two-teams) are refused, so the same three players can sign up again, even under the same name. That leaves two sheet rows that match on name and Discord IDs, so sheet backups for the new team fail with an alert. Proposal: refuse a signup whose three players match a rejected team's roster this season. Players from a rejected team can still join different teams, as #15 intended. This is a separate bugfix branch. Build it with or after the approved change above: until then, a rejected team can't edit its signup once the season starts, and the block would lock it out.
+- **Proposed: block an identical roster from signing up again after a rejection.** A rejected team should edit its signup, not sign up again. The signup check (`activeLeagueTeams` in `src/db/db.ts`) ignores rejected teams, and still will once only [duplicate teams](players-on-two-teams.md#the-one-refusal) are refused, so the same three players can sign up again, even under the same name. That leaves two sheet rows that match on name and Discord IDs, so sheet backups for the new team fail with an alert. Proposal: refuse a signup whose three players match a rejected team's roster this season. Players from a rejected team can still join different teams, as #15 intended. This is a separate bugfix branch. Build it with or after [edits after the season starts](#approved-change-edits-after-the-season-starts): until then, a rejected team can't edit its signup once the season starts, and the block would lock it out.
 - **Proposed: read team ELO live.** ELO is copied onto the signup when it's saved, so it goes out of date. It would be better to query each player's current ELO when it's shown, rather than store it with the signup.
 - **Proposed: keep a draft on the edit page.** When a save is refused with "reload and try again" (a teammate saved, or a reviewer decided), reloading refills the form from the saved signup, so the team loses what it typed. New signups already keep a draft in the browser tab; the edit page should too. After the reload, it should show what changed on the saved signup since the draft was started, so sending the draft doesn't quietly undo a teammate's edit. As with new signups, a draft only comes back for the player who wrote it, and signing out clears it.
 

@@ -2,7 +2,7 @@
 
 _Status: approved (2026-12-26), not built yet. Rules and details: [the spec](../specs/application-review.md)._
 
-_Depends on: [signup change requests](signup-change-requests.md) (built). It owns review status, the signup history, and flagging an application that changed since its last review. This feature shows those things and links to their rules instead of repeating them._
+_Depends on: [signup change requests](signup-change-requests.md) (built). It owns review status, the signup history, and flagging an application that changed since its last review. This feature shows those things and links to their rules instead of repeating them. It ships together with the signup part of [players on two teams](players-on-two-teams.md)._
 
 ## Problem
 
