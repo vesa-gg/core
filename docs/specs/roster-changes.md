@@ -17,7 +17,7 @@ From the Discord rules (they can change each season, so limits are per-season se
 - **Before the season starts, teams use signup change requests, not roster changes.** From the priority deadline until the season starts, a team changes players through a [signup change request](signup-change-requests.md); `/roster-change` and the website's roster change form are for after the season starts. The season start is day one of placements, so accepted teams use roster changes for the rest of placements.
 - Once the season has started, any team in it that isn't dropped can send roster changes until the season's end date, placed or not.
 - A roster change can swap one, two or three players. The limit counts requests, not players.
-- **The bot can only swap one player at a time.** `/roster-change` links to the website's roster change form for swapping two or three at once, and says that separate requests each count toward the limit.
+- **The bot can only swap one player at a time.** `/roster-change` links to the website's roster change form for swapping two or three at once, and says that, once the regular season has begun, separate requests each [count toward the limit](#counting-roster-changes).
 
 ## Hard checks
 
