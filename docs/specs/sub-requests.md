@@ -28,6 +28,10 @@ From the Discord rules (they can change each season, so limits are per-season se
 - **If the team isn't placed yet,** the requester picks the division, as every team does today. It's shown to admins, decides the sheet tab, and sets which match day date the late flag uses. The rules that compare divisions, and the 12-hour cutoff, aren't checked against it: the request is saved and [flagged](#rule-flags) instead. The website only asks when the team isn't placed. The bot always asks, because it can't come back with a question after the command is sent. For a placed team, core ignores the answer and uses the placement.
 - Checks run in core before anything is written. A request that fails a hard check writes nothing, to Nhost or the sheet.
 - A saved request is written to Nhost as `pending`, then backed up to its sheet. Subs go in the "DIV n Log" tab for the team's division, as today, and the row stays in that tab if the team is placed or moved later.
+- **The bot's Discord message is stored with the request** (decided 2026-12-27), so it can be used later (see [future work](#future-work)). For now it's only stored.
+  - The bot posts the message after core saves the request, then sends core the channel and message IDs. Discord needs both to find a message.
+  - If saving the IDs fails, the request still stands, and the failure goes to the alert channel.
+  - Requests sent from the website, and ones [from before go-live](#requests-from-before-go-live-shared), have no message.
 - Any of the team's players can withdraw a pending request, on the website only. The bot has no command for it. To change one, withdraw it and send a new one.
 - A request an admin sends is still pending, and the admin can approve it right away.
 
@@ -138,6 +142,7 @@ A small, temporary fix, live before the [roster changes](roster-changes.md#rollo
 - The migration adds to sub requests:
   - The decision fields, including the flags at the time of the decision.
   - `checked_by_core` (boolean, default false), to tell apart [requests from before go-live](#requests-from-before-go-live-shared).
+  - The Discord channel and message IDs of the bot's message (text, both optional).
   - A link to the match day the request is for, and that day's name and date, saved when the day is removed (see [removed match days](#removed-match-days)). Today a request only has the week's name as text (`week_number`), which the migration uses to link existing ones.
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors), and the website (the team's send and withdraw form, and the admin queue).
 - The new sheet columns are added by hand to the templates and to the sub tabs ("DIV n Log") of Season 16's sheet before go-live. Season setup only checks a spreadsheet when it's linked or replaced, and Season 16's is already linked, so someone checks by hand that every tab has the columns. Rows from before then have no Nhost ID, so deciding those requests only updates Nhost, without an alert.
@@ -145,12 +150,13 @@ A small, temporary fix, live before the [roster changes](roster-changes.md#rollo
 - **Goes live before Season 16 starts** (first placement day January 4, 2027), **together with or ahead of [roster changes](roster-changes.md), which must also be live by then (shared)** (decided 2026-12-26). Core checks requests against the team's roster in Nhost, and today's `/roster-change` never updates it. Going live mid-season would lock out players who had already been swapped in, and miss earlier swaps when counting the roster change limit. Requests from earlier seasons aren't imported, and any already in Nhost stay out of the queue.
 - **Known limitation (shared):** [requests from before go-live](#requests-from-before-go-live-shared) show up in the new queue even if admins already decided them in Discord or the sheet, so admins have to record those decisions again. That's accepted (decided 2026-12-26), since there aren't many.
 - **Known limitation:** placement day subs requested before go-live aren't in the new queue. Today's bot only posts them in Discord and saves them nowhere, so there's nothing to bring over. Teams that asked for one before go-live have to send it again, and League admins tell them so at go-live.
-- Testing: unit tests in core, including sub requests from before go-live (approved and denied, with and without a team ID or a matching match day, with a player out who isn't on the team in Nhost, and from an earlier season, which stay out of the queue), the review status shown for each kind of team, and the "needed elsewhere" flag (two teams at the same time in the same division and in different ones, two teams at different times, and the sub's own team with and without an approved sub for them), plus a run on local Nhost with a season whose weeks are around the current time.
+- Testing: unit tests in core, including sub requests from before go-live (approved and denied, with and without a team ID or a matching match day, with a player out who isn't on the team in Nhost, and from an earlier season, which stay out of the queue), the review status shown for each kind of team, saving the bot's message IDs (and the request still standing if that fails), and the "needed elsewhere" flag (two teams at the same time in the same division and in different ones, two teams at different times, and the sub's own team with and without an approved sub for them), plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work
 
 - **League bans:** a league ban table separate from scrim bans, checked on league signups, subs and roster changes.
 - **Notifications** for requests and decisions.
+- **Discord reactions (shared):** the bot reacts to the request's message when it's approved or denied, wherever that was decided. Admins can also approve or deny a request by reacting to its message. That goes through the same core methods as the queue, so the same permission (`league_admin`) and approval checks apply. Still to decide then: how admins see the flags in Discord, how they add a note, and whether the bot posts a message for requests sent from the website.
 - **League game data** in Nhost, for the game limits, and to flag a sub going back up into a division they were moved down from by a roster change.
 
 ## Open questions

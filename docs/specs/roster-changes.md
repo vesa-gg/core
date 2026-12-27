@@ -82,7 +82,7 @@ For an accepted team, what a player change counts as depends on when it was sent
 ## Rollout and testing
 
 - The migration adds:
-  - To roster changes: the decision fields (including the flags at the time), `checked_by_core` (see [requests from before go-live](sub-requests.md#requests-from-before-go-live-shared)), and a child table with one row per swap. Existing swaps are moved into it, and the old player columns (`player_out_id`, `player_in_id`) are dropped.
+  - To roster changes: the decision fields (including the flags at the time), `checked_by_core` (see [requests from before go-live](sub-requests.md#requests-from-before-go-live-shared)), the Discord channel and message IDs of the [bot's message](sub-requests.md#sending-a-request-shared), and a child table with one row per swap. Existing swaps are moved into it, and the old player columns (`player_out_id`, `player_in_id`) are dropped.
   - To signup change requests and roster changes: the team's review status when the request was sent.
   - To `league_team_signup_history`: a roster change source. The review status and `application_updated_at` columns become optional, for teams without an application.
 - Ships together: the migration, core, the bot (requester checks, team division still asked for but only used when the team isn't placed, core's new errors, the link to the website for swapping more than one player), and the website (the send and withdraw form, roster changes in the admin queue, and on the [application review](application-review.md) page, the live list update and the "A roster change was approved" message).
@@ -95,6 +95,7 @@ For an accepted team, what a player change counts as depends on when it was sent
 
 ## Future work
 
+- **Discord reactions,** shared with [sub requests](sub-requests.md#future-work): the bot reacts to a request's message when it's decided, and admins can decide one by reacting.
 - **Count from a team's first game.** Once league game data is in Nhost, player changes count toward the limit from the first match a team plays, whatever its review status. This replaces counting from when it's accepted.
 
 ## Open questions
