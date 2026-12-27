@@ -1,0 +1,15 @@
+table:
+  name: league_match_days
+  schema: public
+object_relationships:
+  - name: league_season
+    using:
+      foreign_key_constraint_on: season_id
+array_relationships:
+  - name: starts
+    using:
+      foreign_key_constraint_on:
+        column: match_day_id
+        table:
+          name: league_match_day_starts
+          schema: public

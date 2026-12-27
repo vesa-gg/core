@@ -25,6 +25,13 @@ array_relationships:
         table:
           name: league_lobbies
           schema: public
+  - name: match_days
+    using:
+      foreign_key_constraint_on:
+        column: season_id
+        table:
+          name: league_match_days
+          schema: public
   - name: league_roster_changes
     using:
       foreign_key_constraint_on:

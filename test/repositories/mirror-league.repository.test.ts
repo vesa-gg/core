@@ -1,5 +1,6 @@
 import { MirrorLeagueRepository } from "../../src/repositories/mirror-league.repository";
 import { LeagueDataRepositoryMock } from "../mocks/league-data.repository.mock";
+import { seasonRecord } from "../mocks/league-season.mock";
 import {
   RosterChangeData,
   SignupData,
@@ -49,6 +50,7 @@ const makeSubRequestData = (): SubRequestData => {
   };
   const commandUser: DiscordUserRef = { id: "staff-id", displayName: "Staff" };
   return {
+    season: seasonRecord(),
     teamDivision: "Division 1",
     teamName: "Team Alpha",
     weekNumber: "1",
@@ -68,6 +70,7 @@ const makeRosterChangeData = (): RosterChangeData => {
   };
   const commandUser: DiscordUserRef = { id: "staff-id", displayName: "Staff" };
   return {
+    season: seasonRecord(),
     teamDivision: "Division 1",
     teamName: "Team Alpha",
     playerOut: player,

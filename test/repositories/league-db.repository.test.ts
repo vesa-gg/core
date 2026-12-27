@@ -12,6 +12,7 @@ import {
 } from "../../src/models/league-models";
 import { DiscordUserRef } from "../../src/types/discord-ref";
 import { DbMock } from "../mocks/db.mock";
+import { seasonRecord } from "../mocks/league-season.mock";
 import { signupSnapshot } from "../../src/models/league-signup-history";
 import { Player } from "../../src/models/Player";
 import { LeagueTeamPlayerInsert } from "../../src/db/table.interfaces";
@@ -367,6 +368,7 @@ describe("LeagueDbRepository", () => {
     };
 
     const subRequestData: SubRequestData = {
+      season: seasonRecord(),
       teamDivision: "Division4",
       teamName: "Dude Cube",
       weekNumber: "Week1",
@@ -461,14 +463,6 @@ describe("LeagueDbRepository", () => {
 
       expect(result).toEqual({ rowNumber: null, url: null, tabName: null });
     });
-
-    it("Should throw if no active season", async () => {
-      getActiveLeagueSeasonSpy.mockResolvedValueOnce(null);
-
-      await expect(repo.writeSubRequest(subRequestData)).rejects.toThrow(
-        "No season found with active signups.",
-      );
-    });
   });
 
   describe("writeRosterChange", () => {
@@ -488,6 +482,7 @@ describe("LeagueDbRepository", () => {
     };
 
     const rosterChangeData: RosterChangeData = {
+      season: seasonRecord(),
       teamDivision: "Division4",
       teamName: "Dude Cube",
       playerOut,
@@ -548,14 +543,6 @@ describe("LeagueDbRepository", () => {
       const result = await repo.writeRosterChange(rosterChangeData);
 
       expect(result).toEqual({ rowNumber: null, url: null, tabName: null });
-    });
-
-    it("Should throw if no active season", async () => {
-      getActiveLeagueSeasonSpy.mockResolvedValueOnce(null);
-
-      await expect(repo.writeRosterChange(rosterChangeData)).rejects.toThrow(
-        "No season found with active signups.",
-      );
     });
   });
 

@@ -1,0 +1,7 @@
+table:
+  name: league_match_day_starts
+  schema: public
+object_relationships:
+  - name: match_day
+    using:
+      foreign_key_constraint_on: match_day_id

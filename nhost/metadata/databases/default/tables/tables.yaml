@@ -12,6 +12,8 @@
 - "!include public_league_application_forms.yaml"
 - "!include public_league_application_questions.yaml"
 - "!include public_league_lobbies.yaml"
+- "!include public_league_match_day_starts.yaml"
+- "!include public_league_match_days.yaml"
 - "!include public_league_roster_changes.yaml"
 - "!include public_league_seasons.yaml"
 - "!include public_league_signup_edit_requests.yaml"

@@ -1,4 +1,5 @@
-import { DB } from "../db/db";
+import { DB, LeagueSeasonRecord } from "../db/db";
+import { findRequestSeason } from "./request-season";
 import {
   Platform,
   PlayerRank,
@@ -375,12 +376,11 @@ export class LeagueDbRepository
     });
   }
 
-  async writeSubRequest(data: SubRequestData): Promise<WriteResult> {
-    const activeSeason = await this.db.getActiveLeagueSeason();
-    if (!activeSeason) {
-      throw new Error("No season found with active signups.");
-    }
+  async findRequestSeason(teamName: string): Promise<LeagueSeasonRecord> {
+    return findRequestSeason(this.db, teamName);
+  }
 
+  async writeSubRequest(data: SubRequestData): Promise<WriteResult> {
     const [playerOutDb, playerInDb, requestedByDb] =
       await this.db.insertPlayers([
         {
@@ -405,12 +405,12 @@ export class LeagueDbRepository
     }
 
     const teamId = await this.db.getLeagueTeamIdByName(
-      activeSeason.id,
+      data.season.id,
       data.teamName,
     );
 
     await this.db.insertLeagueSubRequest({
-      seasonId: activeSeason.id,
+      seasonId: data.season.id,
       teamId,
       teamName: data.teamName,
       division: data.teamDivision,
@@ -426,11 +426,6 @@ export class LeagueDbRepository
   }
 
   async writeRosterChange(data: RosterChangeData): Promise<WriteResult> {
-    const activeSeason = await this.db.getActiveLeagueSeason();
-    if (!activeSeason) {
-      throw new Error("No season found with active signups.");
-    }
-
     const [playerOutDb, playerInDb, requestedByDb] =
       await this.db.insertPlayers([
         {
@@ -455,12 +450,12 @@ export class LeagueDbRepository
     }
 
     const teamId = await this.db.getLeagueTeamIdByName(
-      activeSeason.id,
+      data.season.id,
       data.teamName,
     );
 
     await this.db.insertLeagueRosterChange({
-      seasonId: activeSeason.id,
+      seasonId: data.season.id,
       teamId,
       teamName: data.teamName,
       division: data.teamDivision,

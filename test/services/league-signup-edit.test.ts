@@ -89,6 +89,7 @@ describe("LeagueService signup edits", () => {
   beforeEach(() => {
     repository = {
       writeSignup: jest.fn(),
+      findRequestSeason: jest.fn(),
       writeSubRequest: jest.fn(),
       writeRosterChange: jest.fn(),
       getRosterDiscordIds: jest.fn(),

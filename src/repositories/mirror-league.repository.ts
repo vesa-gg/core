@@ -1,3 +1,4 @@
+import { LeagueSeasonRecord } from "../db/db";
 import { AlertSink } from "../types/notifications";
 import {
   LeagueDataRepository,
@@ -18,7 +19,7 @@ import {
  *                      the primary refused (e.g. an invalid application) never reaches the shadow.
  * - Shadow failure   → the error is swallowed and reported via AlertSink; the command succeeds.
  *
- * Reads (getRosterDiscordIds, getTeamSignup) are served from the primary only.
+ * Reads (getRosterDiscordIds, getTeamSignup, findRequestSeason) are served from the primary only.
  * An edit the primary didn't make (updatedAt null: someone else saved first)
  * isn't mirrored.
  */
@@ -35,6 +36,10 @@ export class MirrorLeagueRepository implements LeagueDataRepository {
       () => this.primary.writeSignup(data),
       () => this.shadow.writeSignup(data),
     );
+  }
+
+  async findRequestSeason(teamName: string): Promise<LeagueSeasonRecord> {
+    return this.primary.findRequestSeason(teamName);
   }
 
   async writeSubRequest(data: SubRequestData): Promise<WriteResult> {

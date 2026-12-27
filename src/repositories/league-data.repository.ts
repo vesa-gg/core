@@ -1,4 +1,5 @@
 import { DiscordUserRef } from "../types/discord-ref";
+import { LeagueSeasonRecord } from "../db/db";
 import { LeaguePlayer, SheetsPlayer } from "../models/league-models";
 import {
   LeagueApplicationAnswers,
@@ -44,6 +45,8 @@ export interface SignupResult {
 }
 
 export interface SubRequestData {
+  /** From findRequestSeason, so every repository writes to the same one. */
+  season: LeagueSeasonRecord;
   teamDivision: string;
   teamName: string;
   weekNumber: string;
@@ -55,6 +58,8 @@ export interface SubRequestData {
 }
 
 export interface RosterChangeData {
+  /** From findRequestSeason, so every repository writes to the same one. */
+  season: LeagueSeasonRecord;
   teamDivision: string;
   teamName: string;
   playerOut: LeaguePlayer;
@@ -157,6 +162,8 @@ export interface LeagueDataRepository {
   /** Null when there's no such team, or this repository can't look teams up by ID. */
   getTeamSignup(teamId: string): Promise<StoredTeamSignup | null>;
   updateSignup(data: SignupEditData): Promise<SignupEditResult>;
+  /** The season a request is for, by its team's name. Throws if there's no telling. */
+  findRequestSeason(teamName: string): Promise<LeagueSeasonRecord>;
   writeSubRequest(data: SubRequestData): Promise<WriteResult>;
   writeRosterChange(data: RosterChangeData): Promise<WriteResult>;
 }

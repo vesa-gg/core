@@ -24,6 +24,14 @@ import {
   LogicalExpression,
 } from "./types";
 import { isPermission, Permission, RolePermission } from "../models/Permission";
+import {
+  LEAGUE_DIVISIONS,
+  LeagueDivisionName,
+  LeagueMatchDay,
+  LeagueSeasonRules,
+  MatchDayType,
+  sortMatchDays,
+} from "../models/league-schedule";
 import { ExpungedPlayerPrio } from "../models/Prio";
 import { parseScrimType, ScrimType, Scrim } from "../models/Scrims";
 
@@ -43,12 +51,25 @@ export interface LeagueSeasonDates {
   signupPrioEndDate: Date;
   signupEndDate: Date;
   startDate: Date;
+  /** When the season is over: after its last games, and not before signups close. */
+  endDate: Date;
+}
+
+/** A match day to store, already numbered. */
+export interface LeagueMatchDayWrite {
+  /** Left out for a new day. */
+  id?: string;
+  type: MatchDayType;
+  number: number;
+  startTimes: Record<LeagueDivisionName, Date>;
 }
 
 export interface LeagueSeasonInsert extends LeagueSeasonDates {
   name: string;
   /** The season's league application form; null or left out for none. */
   applicationFormId?: string | null;
+  rules: LeagueSeasonRules;
+  schedule: LeagueMatchDayWrite[];
   signupSheet: GoogleSheetInsert;
   subSheet: GoogleSheetInsert;
   rosterChangeSheet: GoogleSheetInsert;
@@ -67,6 +88,10 @@ export interface LeagueSeasonRecord {
   signupPrioEndDate: string;
   signupEndDate: string;
   startDate: string;
+  endDate: string;
+  rules: LeagueSeasonRules;
+  /** The season's match days, in the order they're played. */
+  schedule: LeagueMatchDay[];
   signupSheet: LeagueSeasonSheet;
   subSheet: LeagueSeasonSheet;
   rosterChangeSheet: LeagueSeasonSheet;
@@ -80,6 +105,12 @@ export interface LeagueSeasonUpdate {
   dates?: Partial<LeagueSeasonDates>;
   /** A form id, or null to clear the form. */
   applicationFormId?: string | null;
+  rules?: Partial<LeagueSeasonRules>;
+  /**
+   * Match days to add, change or remove. `save` holds only the days that are
+   * new or changed; the rest stay as they are.
+   */
+  schedule?: { save: LeagueMatchDayWrite[]; removeIds: string[] };
   /** google_sheets rows to repoint or rename, by row id. */
   sheets?: (GoogleSheetInsert & { id: string })[];
 }
@@ -558,7 +589,7 @@ export abstract class DB {
     }
   }
   /**
-   * Creates a season and its four google_sheets rows in one nested insert,
+   * Creates a season, its schedule and its four google_sheets rows in one nested insert,
    * so a failure leaves nothing half-created. Returns the season id.
    */
   async insertLeagueSeason(season: LeagueSeasonInsert): Promise<string> {
@@ -576,6 +607,10 @@ export abstract class DB {
       signup_prio_end_date: season.signupPrioEndDate.toISOString(),
       signup_end_date: season.signupEndDate.toISOString(),
       start_date: season.startDate.toISOString(),
+      end_date: season.endDate.toISOString(),
+      roster_change_limit: season.rules.rosterChangeLimit,
+      review_cutoff: season.rules.reviewCutoff,
+      match_days: { data: season.schedule.map(matchDayObject) },
       application_form_id: season.applicationFormId ?? null,
       signup_sheet: sheet(season.signupSheet),
       sub_sheet: sheet(season.subSheet),
@@ -607,6 +642,10 @@ export abstract class DB {
           signup_prio_end_date
           signup_end_date
           start_date
+          end_date
+          roster_change_limit
+          review_cutoff
+          match_days { id type number starts { division starts_at } }
           application_form_id
           signup_sheet ${sheetFields}
           sub_sheet ${sheetFields}
@@ -635,6 +674,15 @@ export abstract class DB {
         signup_prio_end_date: string;
         signup_end_date: string;
         start_date: string;
+        end_date: string;
+        roster_change_limit: number;
+        review_cutoff: string;
+        match_days: {
+          id: string;
+          type: MatchDayType;
+          number: number;
+          starts: { division: LeagueDivisionName; starts_at: string }[];
+        }[];
         application_form_id: string | null;
         signup_sheet: SheetRow;
         sub_sheet: SheetRow;
@@ -649,6 +697,22 @@ export abstract class DB {
       signupPrioEndDate: row.signup_prio_end_date,
       signupEndDate: row.signup_end_date,
       startDate: row.start_date,
+      endDate: row.end_date,
+      rules: {
+        rosterChangeLimit: row.roster_change_limit,
+        // "19:00:00" from Postgres.
+        reviewCutoff: row.review_cutoff.slice(0, 5),
+      },
+      schedule: sortMatchDays(
+        row.match_days.map(({ id, type, number, starts }) => ({
+          id,
+          type,
+          number,
+          startTimes: Object.fromEntries(
+            starts.map((start) => [start.division, start.starts_at]),
+          ) as LeagueMatchDay["startTimes"],
+        })),
+      ),
       signupSheet: toConfig(row.signup_sheet),
       subSheet: toConfig(row.sub_sheet),
       rosterChangeSheet: toConfig(row.roster_change_sheet),
@@ -658,7 +722,7 @@ export abstract class DB {
   }
 
   /**
-   * Changes a season and its google_sheets rows in one mutation, which Hasura
+   * Changes a season, its schedule and its google_sheets rows in one mutation, which Hasura
    * runs as one transaction: if any field errors, none of the changes land.
    * An id that matches no row isn't an error to Hasura, so that is checked
    * afterwards (the other rows' changes have landed by then).
@@ -672,6 +736,7 @@ export abstract class DB {
       signupPrioEndDate: "signup_prio_end_date",
       signupEndDate: "signup_end_date",
       startDate: "start_date",
+      endDate: "end_date",
     };
     const set: Record<string, GqlInput> = {};
     if (update.name !== undefined) {
@@ -684,12 +749,48 @@ export abstract class DB {
     if (update.applicationFormId !== undefined) {
       set.application_form_id = update.applicationFormId;
     }
+    if (update.rules?.rosterChangeLimit !== undefined) {
+      set.roster_change_limit = update.rules.rosterChangeLimit;
+    }
+    if (update.rules?.reviewCutoff !== undefined) {
+      set.review_cutoff = update.rules.reviewCutoff;
+    }
     const fields: string[] = [];
     if (Object.keys(set).length) {
       fields.push(
         `season: update_league_seasons_by_pk(pk_columns: { id: ${gqlLiteral(seasonId)} }, _set: ${gqlLiteral(set)}) { id }`,
       );
     }
+    const { save = [], removeIds = [] } = update.schedule ?? {};
+    // Days keep their id when they move or are renumbered, so whatever refers
+    // to a day goes with it.
+    removeIds.forEach((id, i) => {
+      fields.push(
+        `removedDay${i}: delete_league_match_days_by_pk(id: ${gqlLiteral(id)}) { id }`,
+      );
+    });
+    save.forEach((day, i) => {
+      if (day.id === undefined) {
+        const object = gqlLiteral({
+          season_id: seasonId,
+          ...matchDayObject(day),
+        });
+        fields.push(
+          `newDay${i}: insert_league_match_days_one(object: ${object}) { id }`,
+        );
+        return;
+      }
+      const starts = gqlLiteral(
+        matchDayStarts(day).map((start) => ({
+          match_day_id: day.id as string,
+          ...start,
+        })),
+      );
+      fields.push(
+        `day${i}: update_league_match_days_by_pk(pk_columns: { id: ${gqlLiteral(day.id)} }, _set: { number: ${day.number} }) { id }`,
+        `dayStarts${i}: insert_league_match_day_starts(objects: ${starts}, on_conflict: { constraint: league_match_day_starts_pkey, update_columns: [starts_at] }) { affected_rows }`,
+      );
+    });
     (update.sheets ?? []).forEach((sheet, i) => {
       const sheetSet = gqlLiteral({
         name: sheet.name,
@@ -704,7 +805,7 @@ export abstract class DB {
     if (!fields.length) return;
     const result = (await this.customQuery(
       `mutation {\n${fields.join("\n")}\n}`,
-    )) as Record<string, { id: string } | null>;
+    )) as Record<string, object | null>;
     const missing = Object.entries(result)
       .filter(([, row]) => row === null)
       .map(([field]) => field);
@@ -1676,6 +1777,25 @@ export abstract class DB {
     return teams.length === 1 ? (teams[0].id as string) : null;
   }
 
+  /** Whether any team in the season has exactly this name. */
+  async hasLeagueTeamNamed(
+    seasonId: string,
+    teamName: string,
+  ): Promise<boolean> {
+    const teams = await this.get(
+      DbTable.leagueTeams,
+      {
+        operator: "and",
+        expressions: [
+          { fieldName: "season_id", comparator: "eq", value: seasonId },
+          { fieldName: "team_name", comparator: "eq", value: teamName },
+        ],
+      },
+      ["id"],
+    );
+    return teams.length > 0;
+  }
+
   async insertLeagueSubRequest(data: LeagueSubRequestInsert): Promise<string> {
     const [id] = await this.post(DbTable.leagueSubRequests, [
       {
@@ -1837,4 +1957,22 @@ export function historyStatements(
         ) {
           affected_rows
         }`;
+}
+
+function matchDayStarts(
+  day: LeagueMatchDayWrite,
+): { division: string; starts_at: string }[] {
+  return LEAGUE_DIVISIONS.map((division) => ({
+    division,
+    starts_at: day.startTimes[division].toISOString(),
+  }));
+}
+
+/** A new league_match_days row with its starts, for a nested insert. */
+function matchDayObject(day: LeagueMatchDayWrite) {
+  return {
+    type: day.type,
+    number: day.number,
+    starts: { data: matchDayStarts(day) },
+  };
 }
