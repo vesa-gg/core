@@ -1,6 +1,6 @@
 # 0003. Requests apply only to the signup version they were made against
 
-_Status: accepted (2026-12-16). Feature: [signup change requests](../features/signup-change-requests.md)._
+_Status: accepted (2026-12-16). Once [0008](0008-league-rule-limits-are-flags-not-refusals.md) is built, a player being on another team is a flag, not something approval refuses. Feature: [signup change requests](../features/signup-change-requests.md)._
 
 ## Context
 

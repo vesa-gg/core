@@ -1,6 +1,6 @@
 # 0004. Signup permissions are split into scrims and league
 
-_Status: proposed (2026-12-16). Feature: [signup change requests](../features/signup-change-requests.md)._
+_Status: accepted (proposed 2026-12-16, accepted 2026-12-24). `manage_signups_league` has shipped; the rename to `manage_signups_scrims` hasn't yet. Feature: [signup change requests](../features/signup-change-requests.md)._
 
 ## Context
 
