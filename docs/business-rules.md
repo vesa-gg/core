@@ -29,7 +29,7 @@ _Written 2026-12-18, last updated 2026-12-27, from core's code on `main` (plus t
 ## Prio and bans
 
 - **Prio:** `scrim_admin` gives players a prio amount and reason for a date range (through the whole last day, Eastern time), and can expunge it. A team's prio comes from its players; any negative entry makes the player negative. Players with the scrim pass role get +1 in regular scrims. Tournaments ignore prio.
-- **League scrims:** positive prio is ignored. Teams are tiered by how many players come from one league team: 3/3 from one team is tier 5, 2+1 from another team 4, 2+1 not in league 3, three different league teams 2, otherwise 1. Low prio still drops a team to -1. The lookup keeps one league team per player; [an approved change](specs/players-on-two-teams.md#league-scrim-prio) will count every active team a player is on.
+- **League scrims:** positive prio is ignored. Teams are tiered by how many players come from one league team: 3/3 from one team is tier 5, 2+1 from another team 4, 2+1 not in league 3, three different league teams 2, otherwise 1. A player on two active league teams counts for both, and the scrim team gets [the best tier that allows](specs/players-on-two-teams.md#league-scrim-prio). Low prio still drops a team to -1.
 - **Bans:** `scrim_admin` bans players for a date range with a reason, and can expunge bans. Bans are checked at signup and sub time. Banning through `SignupService` also removes the signups banned players are already on (active scrims in the ban window).
 
 ## League seasons

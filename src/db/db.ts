@@ -1,6 +1,10 @@
 import { gqlString } from "./graphql-string";
 import { GqlInput, gqlLiteral } from "./graphql-literal";
-import { LeagueApplicationAnswers } from "../models/league-application";
+import {
+  ApplicationReviewStatus,
+  LeagueApplicationAnswers,
+} from "../models/league-application";
+import { LeagueTeamRoster } from "../models/league-teams";
 import { Player, PlayerInsert } from "../models/Player";
 import {
   LeagueRosterChangeInsert,
@@ -1857,36 +1861,41 @@ export abstract class DB {
     return id;
   }
 
-  async getLeagueRosterMap(seasonId: string): Promise<Map<string, string>> {
-    const query = `
-      query GetLeagueRoster {
-        league_teams(where: {season_id: {_eq: ${gqlString(seasonId)}}}) {
+  /** Every team in a season that hasn't dropped, with its players. */
+  async getLeagueTeamRosters(seasonId: string): Promise<LeagueTeamRoster[]> {
+    const result = (await this.customQuery(`
+      query GetLeagueTeamRosters {
+        league_teams(
+          where: { season_id: { _eq: ${gqlLiteral(seasonId)} }, status: { _neq: "dropped" } }
+          order_by: [{ submitted_at: asc }, { id: asc }]
+        ) {
+          id
           team_name
-          league_team_players {
-            player {
-              discord_id
-            }
+          application { review_status }
+          league_team_players(order_by: { slot: asc }) {
+            player { discord_id display_name }
           }
         }
       }
-    `;
-
-    const result = (await this.customQuery(query)) as {
+    `)) as unknown as {
       league_teams: {
+        id: string;
         team_name: string;
+        application: { review_status: ApplicationReviewStatus } | null;
         league_team_players: {
-          player: { discord_id: string };
+          player: { discord_id: string; display_name: string | null };
         }[];
       }[];
     };
-
-    const rosterMap = new Map<string, string>();
-    for (const team of result.league_teams) {
-      for (const teamPlayer of team.league_team_players) {
-        rosterMap.set(teamPlayer.player.discord_id, team.team_name);
-      }
-    }
-    return rosterMap;
+    return result.league_teams.map((team) => ({
+      teamId: team.id,
+      teamName: team.team_name,
+      reviewStatus: team.application?.review_status ?? null,
+      players: team.league_team_players.map(({ player }) => ({
+        discordId: player.discord_id,
+        name: player.display_name,
+      })),
+    }));
   }
 
   private generatePlayerUpdateQuery(
