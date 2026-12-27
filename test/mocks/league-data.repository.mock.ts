@@ -1,3 +1,5 @@
+import { LeagueSeasonRecord } from "../../src/db/db";
+import { seasonRecord } from "./league-season.mock";
 import {
   LeagueDataRepository,
   RosterChangeData,
@@ -46,6 +48,12 @@ export class LeagueDataRepositoryMock implements LeagueDataRepository {
 
   async updateSignup(_data: SignupEditData): Promise<SignupEditResult> {
     return this.updateSignupResponse;
+  }
+
+  findRequestSeasonResponse: LeagueSeasonRecord = seasonRecord();
+
+  async findRequestSeason(_teamName: string): Promise<LeagueSeasonRecord> {
+    return this.findRequestSeasonResponse;
   }
 
   async writeSubRequest(_data: SubRequestData): Promise<WriteResult> {

@@ -7,8 +7,29 @@ import {
 } from "../db/db";
 import { SheetsClient } from "../google/sheets-client";
 import { LeagueApplicationRepository } from "../repositories/league-application.repository";
+import {
+  DEFAULT_SEASON_RULES,
+  LEAGUE_DIVISIONS,
+  LeagueDivisionName,
+  LeagueMatchDay,
+  LeagueSeasonRules,
+} from "../models/league-schedule";
 import { Actor } from "../types/discord-ref";
 import { AuthService } from "./auth";
+import {
+  MatchDayInput,
+  NumberedMatchDay,
+  numberMatchDays,
+  sameSchedule,
+  SeasonSetupError,
+  validateRules,
+  validateSchedule,
+  validateScheduleEdit,
+  validateSeasonSpan,
+} from "./league-schedule-rules";
+
+export { SeasonSetupError };
+export type { MatchDayInput };
 
 interface SpreadsheetSpec {
   /** How the admin page and error messages name it. */
@@ -78,6 +99,11 @@ const DATE_KEYS: (keyof LeagueSeasonDates)[] = [
   "signupPrioEndDate",
   "signupEndDate",
   "startDate",
+  "endDate",
+];
+const RULE_KEYS: (keyof LeagueSeasonRules)[] = [
+  "rosterChangeLimit",
+  "reviewCutoff",
 ];
 const SPREADSHEET_KEYS = Object.keys(
   SPREADSHEET_SPECS,
@@ -93,6 +119,10 @@ export interface CreateSeasonInput extends LeagueSeasonDates {
   spreadsheets: Record<SeasonSpreadsheetKey, string>;
   /** The league application form teams fill in; left out or null for none. */
   applicationFormId?: string | null;
+  /** The match days, in the order they're played; core numbers them. */
+  schedule: MatchDayInput[];
+  /** Left out, or any left out of it: the defaults. */
+  rules?: Partial<LeagueSeasonRules>;
 }
 
 export interface CreatedSeason {
@@ -102,6 +132,7 @@ export interface CreatedSeason {
   /** The spreadsheet ID parsed from each link. */
   spreadsheetIds: Record<SeasonSpreadsheetKey, string>;
   applicationFormId: string | null;
+  rules: LeagueSeasonRules;
 }
 
 /** What to change on a season; anything left out stays as it is. */
@@ -112,11 +143,29 @@ export interface SeasonChanges {
   spreadsheets?: Partial<Record<SeasonSpreadsheetKey, string>>;
   /** A form id, or null to remove the season's form. */
   applicationFormId?: string | null;
+  rules?: Partial<LeagueSeasonRules>;
+  schedule?: {
+    /**
+     * Every match day as it should now be, in order. A stored day that isn't
+     * here is removed, and later days of its type are renumbered.
+     */
+    matchDays: MatchDayInput[];
+    /**
+     * The schedule as the admin loaded it. If it has changed since, the edit
+     * is refused, so it can't undo another admin's change.
+     */
+    loaded: LeagueMatchDay[];
+  };
 }
 
 /** A field updateSeason can change. */
 export type SeasonField =
-  "name" | keyof LeagueSeasonDates | SeasonSpreadsheetKey | "applicationForm";
+  | "name"
+  | keyof LeagueSeasonDates
+  | "schedule"
+  | keyof LeagueSeasonRules
+  | SeasonSpreadsheetKey
+  | "applicationForm";
 
 export interface UpdatedSeason {
   season: LeagueSeasonRecord;
@@ -126,8 +175,6 @@ export interface UpdatedSeason {
    */
   changed: SeasonField[];
 }
-
-export class SeasonSetupError extends Error {}
 
 /**
  * Season setup for the website's league admin page. Any `league_admin` or
@@ -168,6 +215,16 @@ export class LeagueSeasonService {
     await this.authService.requirePermission(actor, "manage_seasons");
     const name = input.name?.trim() ?? "";
     validateDates(input);
+    const schedule = numberMatchDays(
+      (input.schedule ?? []).map(({ type, startTimes }) => ({
+        type,
+        startTimes,
+      })),
+    );
+    validateSchedule(schedule);
+    validateSeasonSpan(input, schedule, false);
+    const rules = mergeRules(DEFAULT_SEASON_RULES, input.rules);
+    validateRules(rules);
     const spreadsheetIds = {} as Record<SeasonSpreadsheetKey, string>;
     for (const key of SPREADSHEET_KEYS) {
       spreadsheetIds[key] = parseSpreadsheetLink(
@@ -201,31 +258,38 @@ export class LeagueSeasonService {
       signupPrioEndDate: input.signupPrioEndDate,
       signupEndDate: input.signupEndDate,
       startDate: input.startDate,
+      endDate: input.endDate,
     };
     const seasonId = await this.db.insertLeagueSeason({
       name,
       ...dates,
       applicationFormId,
+      rules,
+      schedule,
       signupSheet: sheetLink("signupSheet"),
       subSheet: sheetLink("subSheet"),
       rosterChangeSheet: sheetLink("rosterChangeSheet"),
       rosterSheet: sheetLink("rosterSheet"),
     });
-    return { seasonId, name, dates, spreadsheetIds, applicationFormId };
+    return { seasonId, name, dates, spreadsheetIds, applicationFormId, rules };
   }
 
   /**
-   * Edits a season, found by name: its name, any of its dates, and any of its
-   * spreadsheet links. The result is checked like a new season (date order,
-   * overlap, duplicate name, and each new spreadsheet's link, sharing and
+   * Edits a season, found by name: its name, dates, schedule, rule settings
+   * and spreadsheet links. The result is checked like a new season (date order,
+   * schedule, overlap, duplicate name, and each new spreadsheet's link, sharing and
    * tabs). The sheets' tab names and ranges come from the templates and
    * aren't editable. Changing a spreadsheet only moves where the bot writes
    * from now on; rows already in the old one stay there.
+   *
+   * Once the season has started, its start date can't change and its first
+   * match day can't be removed, only postponed.
    */
   async updateSeason(
     actor: Actor,
     seasonName: string,
     changes: SeasonChanges,
+    now: Date = new Date(),
   ): Promise<UpdatedSeason> {
     await this.authService.requirePermission(actor, "manage_seasons");
     const seasons = await this.db.getLeagueSeasons();
@@ -250,8 +314,32 @@ export class LeagueSeasonService {
       signupEndDate:
         changes.dates?.signupEndDate ?? new Date(season.signupEndDate),
       startDate: changes.dates?.startDate ?? new Date(season.startDate),
+      endDate: changes.dates?.endDate ?? new Date(season.endDate),
     };
     validateDates(dates);
+    const hasStarted = new Date(season.startDate) <= now;
+    if (
+      hasStarted &&
+      dates.startDate.getTime() !== new Date(season.startDate).getTime()
+    ) {
+      throw new SeasonSetupError(
+        "The season has started, so its start date can't change.",
+      );
+    }
+    const schedule = editedSchedule(season.schedule, changes.schedule);
+    validateScheduleEdit(schedule, season.schedule, hasStarted);
+    validateSchedule(schedule);
+    validateSeasonSpan(dates, schedule, hasStarted);
+    const scheduleUpdate = scheduleChanges(season.schedule, schedule);
+    const rules = mergeRules(season.rules, changes.rules);
+    validateRules(rules);
+    const changedRules: Partial<LeagueSeasonRules> = {};
+    if (rules.rosterChangeLimit !== season.rules.rosterChangeLimit) {
+      changedRules.rosterChangeLimit = rules.rosterChangeLimit;
+    }
+    if (rules.reviewCutoff !== season.rules.reviewCutoff) {
+      changedRules.reviewCutoff = rules.reviewCutoff;
+    }
     checkOverlap(dates, others);
     const changedDates: Partial<LeagueSeasonDates> = {};
     for (const key of DATE_KEYS) {
@@ -323,19 +411,31 @@ export class LeagueSeasonService {
       update.dates = changedDates;
       fields.push(...DATE_KEYS.filter((key) => key in changedDates));
     }
+    if (scheduleUpdate) {
+      update.schedule = scheduleUpdate;
+      fields.push("schedule");
+    }
+    if (Object.keys(changedRules).length) {
+      update.rules = changedRules;
+      fields.push(...RULE_KEYS.filter((key) => key in changedRules));
+    }
     fields.push(...SPREADSHEET_KEYS.filter((key) => key in changed));
     if (formChanged) {
       update.applicationFormId = applicationFormId;
       fields.push("applicationForm");
     }
     if (sheets.length) update.sheets = sheets;
-    if (Object.keys(update).length) {
-      await this.db.updateLeagueSeason(season.id, update);
-    }
+    const { newMatchDayIds } = Object.keys(update).length
+      ? await this.db.updateLeagueSeason(season.id, update)
+      : { newMatchDayIds: [] };
     return {
       season: {
         ...season,
         ...updatedSheets,
+        rules,
+        schedule: scheduleUpdate
+          ? savedSchedule(schedule, newMatchDayIds)
+          : season.schedule,
         name,
         ...Object.fromEntries(
           Object.entries(changedDates).map(([key, date]) => [
@@ -535,6 +635,83 @@ function validateDates(dates: LeagueSeasonDates): void {
   if (dates.startDate <= dates.signupStartDate) {
     throw new SeasonSetupError("The season must start after signups open.");
   }
+}
+
+/** A setting left out, or undefined, keeps its value from `base`. */
+function mergeRules(
+  base: LeagueSeasonRules,
+  changes: Partial<LeagueSeasonRules> | undefined,
+): LeagueSeasonRules {
+  return {
+    rosterChangeLimit: changes?.rosterChangeLimit ?? base.rosterChangeLimit,
+    reviewCutoff: changes?.reviewCutoff ?? base.reviewCutoff,
+  };
+}
+
+/** The season's schedule after an edit, or as stored when it isn't edited. */
+function editedSchedule(
+  stored: LeagueMatchDay[],
+  edit: SeasonChanges["schedule"],
+): NumberedMatchDay[] {
+  if (!edit) {
+    return stored.map((day) => ({
+      ...day,
+      startTimes: Object.fromEntries(
+        LEAGUE_DIVISIONS.map((division) => [
+          division,
+          new Date(day.startTimes[division]),
+        ]),
+      ) as Record<LeagueDivisionName, Date>,
+    }));
+  }
+  if (!sameSchedule(edit.loaded, stored)) {
+    throw new SeasonSetupError(
+      "Someone changed this season's schedule while you were editing it. Reload to see their changes, then edit again.",
+    );
+  }
+  return numberMatchDays(edit.matchDays);
+}
+
+/** What to write to get from the stored schedule to `days`; null for nothing. */
+function scheduleChanges(
+  stored: LeagueMatchDay[],
+  days: NumberedMatchDay[],
+): NonNullable<LeagueSeasonUpdate["schedule"]> | null {
+  const save = days.filter((day) => {
+    const current = stored.find((s) => s.id === day.id);
+    return (
+      !current ||
+      current.number !== day.number ||
+      LEAGUE_DIVISIONS.some(
+        (division) =>
+          new Date(current.startTimes[division]).getTime() !==
+          day.startTimes[division].getTime(),
+      )
+    );
+  });
+  const removeIds = stored
+    .filter((s) => !days.some((day) => day.id === s.id))
+    .map((s) => s.id);
+  return save.length || removeIds.length ? { save, removeIds } : null;
+}
+
+/** The schedule as stored after a save; new days take Nhost's ids in order. */
+function savedSchedule(
+  days: NumberedMatchDay[],
+  newIds: string[],
+): LeagueMatchDay[] {
+  const ids = [...newIds];
+  return days.map((day) => ({
+    id: day.id ?? (ids.shift() as string),
+    type: day.type,
+    number: day.number,
+    startTimes: Object.fromEntries(
+      LEAGUE_DIVISIONS.map((division) => [
+        division,
+        day.startTimes[division].toISOString(),
+      ]),
+    ) as LeagueMatchDay["startTimes"],
+  }));
 }
 
 function windowsOverlap(

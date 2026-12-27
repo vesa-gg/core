@@ -17,12 +17,14 @@ import {
   Platform,
   VesaDivision,
 } from "../../src/models/league-models";
+import { seasonRecord } from "../mocks/league-season.mock";
 import { DiscordUserRef } from "../../src/types/discord-ref";
 import { OverstatService } from "../../src/services/overstat";
 import { provideMagickalMock } from "../mocks/magickal-mock";
 
 const mockRepository: jest.Mocked<LeagueDataRepository> = {
   writeSignup: jest.fn(),
+  findRequestSeason: jest.fn(),
   writeSubRequest: jest.fn(),
   writeRosterChange: jest.fn(),
   getRosterDiscordIds: jest.fn(),
@@ -309,6 +311,17 @@ describe("League Service", () => {
     });
   });
 
+  const season = seasonRecord();
+  /** Two seasons are open and nothing says which one a request is for. */
+  const refuseSeason = () =>
+    mockRepository.findRequestSeason.mockRejectedValueOnce(
+      new Error("Can't tell which season this is for"),
+    );
+
+  beforeEach(() => {
+    mockRepository.findRequestSeason.mockReset().mockResolvedValue(season);
+  });
+
   describe("subRequest", () => {
     const playerOut: LeaguePlayer = {
       name: "Player Out",
@@ -328,6 +341,7 @@ describe("League Service", () => {
     };
 
     const subRequestData: SubRequestData = {
+      season,
       teamDivision: "Division4",
       teamName: "Dude Cube",
       weekNumber: "Week1",
@@ -337,6 +351,29 @@ describe("League Service", () => {
       commandUser,
       additionalComments: "Some comments",
     };
+
+    it("Should save nothing, overstat links included, when the season can't be found", async () => {
+      refuseSeason();
+      await expect(
+        leagueService.subRequest(
+          subRequestData.teamDivision,
+          subRequestData.teamName,
+          subRequestData.weekNumber,
+          subRequestData.playerOut,
+          subRequestData.playerIn,
+          subRequestData.playerInDivision,
+          subRequestData.commandUser,
+          subRequestData.additionalComments,
+        ),
+      ).rejects.toThrow("Can't tell which season this is for");
+      expect(mockRepository.findRequestSeason).toHaveBeenCalledWith(
+        "Dude Cube",
+      );
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).not.toHaveBeenCalled();
+      expect(mockRepository.writeSubRequest).not.toHaveBeenCalled();
+    });
 
     it("Should delegate to repository.writeSubRequest and map url to sheetUrl", async () => {
       const repoResult: WriteResult = {
@@ -506,7 +543,7 @@ describe("League Service", () => {
 
     it("Should propagate errors thrown by the repository", async () => {
       mockRepository.writeSubRequest.mockRejectedValueOnce(
-        new Error("No season found with active signups."),
+        new Error("Sheets failure"),
       );
 
       await expect(
@@ -520,7 +557,7 @@ describe("League Service", () => {
           subRequestData.commandUser,
           subRequestData.additionalComments,
         ),
-      ).rejects.toThrow("No season found with active signups.");
+      ).rejects.toThrow("Sheets failure");
     });
   });
 
@@ -543,6 +580,7 @@ describe("League Service", () => {
     };
 
     const rosterChangeData: RosterChangeData = {
+      season,
       teamDivision: "Division4",
       teamName: "Dude Cube",
       playerOut,
@@ -609,6 +647,27 @@ describe("League Service", () => {
       expect(mockRepository.writeRosterChange).not.toHaveBeenCalled();
     });
 
+    it("Should save nothing, overstat links included, when the season can't be found", async () => {
+      refuseSeason();
+      await expect(
+        leagueService.rosterChange(
+          rosterChangeData.teamDivision,
+          rosterChangeData.teamName,
+          rosterChangeData.playerOut,
+          rosterChangeData.playerIn,
+          rosterChangeData.commandUser,
+          rosterChangeData.additionalComments,
+        ),
+      ).rejects.toThrow("Can't tell which season this is for");
+      expect(mockRepository.findRequestSeason).toHaveBeenCalledWith(
+        "Dude Cube",
+      );
+      expect(
+        overstatServiceMock.resolvePlayerOverstatLinks,
+      ).not.toHaveBeenCalled();
+      expect(mockRepository.writeRosterChange).not.toHaveBeenCalled();
+    });
+
     it("Should delegate to repository.writeRosterChange and map url to sheetUrl", async () => {
       const repoResult: WriteResult = {
         rowNumber: 7,
@@ -664,7 +723,7 @@ describe("League Service", () => {
 
     it("Should propagate errors thrown by the repository", async () => {
       mockRepository.writeRosterChange.mockRejectedValueOnce(
-        new Error("No season found with active signups."),
+        new Error("Sheets failure"),
       );
 
       await expect(
@@ -676,7 +735,7 @@ describe("League Service", () => {
           rosterChangeData.commandUser,
           rosterChangeData.additionalComments,
         ),
-      ).rejects.toThrow("No season found with active signups.");
+      ).rejects.toThrow("Sheets failure");
     });
   });
 

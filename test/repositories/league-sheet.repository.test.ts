@@ -21,6 +21,7 @@ import {
 import { DiscordUserRef } from "../../src/types/discord-ref";
 import { SheetsClient } from "../../src/google/sheets-client";
 import { DbMock } from "../mocks/db.mock";
+import { seasonRecord } from "../mocks/league-season.mock";
 import SpyInstance = jest.SpyInstance;
 
 describe("LeagueSheetRepository", () => {
@@ -312,6 +313,7 @@ describe("LeagueSheetRepository", () => {
     };
 
     const subRequestData: SubRequestData = {
+      season: seasonRecord(),
       teamDivision: "Division4",
       teamName: "Dude Cube",
       weekNumber: "Week1",
@@ -387,14 +389,6 @@ describe("LeagueSheetRepository", () => {
       );
     });
 
-    it("Should throw error if no active league season", async () => {
-      dbGetActiveLeagueSeasonSpy.mockReturnValueOnce(Promise.resolve(null));
-
-      await expect(repo.writeSubRequest(subRequestData)).rejects.toThrow(
-        "No season found with active signups.",
-      );
-    });
-
     it("Should return null rowNumber if response can't be parsed", async () => {
       sheetsClient.appendRow.mockResolvedValueOnce({
         updatedRange: "weird unparseable string",
@@ -428,6 +422,7 @@ describe("LeagueSheetRepository", () => {
     };
 
     const rosterChangeData: RosterChangeData = {
+      season: seasonRecord(),
       teamDivision: "Division4",
       teamName: "Dude Cube",
       playerOut,
@@ -472,14 +467,6 @@ describe("LeagueSheetRepository", () => {
 
       await expect(repo.writeRosterChange(rosterChangeData)).rejects.toThrow(
         "Sheets Failure",
-      );
-    });
-
-    it("Should throw error if no active league season", async () => {
-      dbGetActiveLeagueSeasonSpy.mockReturnValueOnce(Promise.resolve(null));
-
-      await expect(repo.writeRosterChange(rosterChangeData)).rejects.toThrow(
-        "No season found with active signups.",
       );
     });
 

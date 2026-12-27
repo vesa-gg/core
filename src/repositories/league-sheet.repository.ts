@@ -6,7 +6,8 @@ import {
   leagueApplicationSheetCells,
 } from "../models/league-application";
 import { SheetHelper } from "../utility/sheet-helper";
-import { DB } from "../db/db";
+import { DB, LeagueSeasonRecord } from "../db/db";
+import { findRequestSeason } from "./request-season";
 import {
   LeaguePlayer,
   PlayerRank,
@@ -242,6 +243,10 @@ export class LeagueSheetRepository implements LeagueDataRepository {
     );
   }
 
+  async findRequestSeason(teamName: string): Promise<LeagueSeasonRecord> {
+    return findRequestSeason(this.db, teamName);
+  }
+
   async writeSubRequest(data: SubRequestData): Promise<WriteResult> {
     const {
       teamDivision,
@@ -254,10 +259,6 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       additionalComments,
     } = data;
 
-    const activeSeason = await this.db.getActiveLeagueSeason();
-    if (!activeSeason) {
-      throw new Error("No season found with active signups.");
-    }
     const values = [
       [
         new Date().toISOString(),
@@ -275,15 +276,15 @@ export class LeagueSheetRepository implements LeagueDataRepository {
     // tab name is derived from the division rather than subSheet.tabName, which is a single static value
     const tabName = `DIV ${teamDivision.replace("Division", "")} Log`;
     const response = await this.sheets.appendRow(
-      activeSeason.subSheet.spreadsheetId,
-      `${tabName}!${activeSeason.subSheet.rangeStart}`,
+      data.season.subSheet.spreadsheetId,
+      `${tabName}!${data.season.subSheet.rangeStart}`,
       values[0],
     );
     const rowNumber = SheetHelper.GET_ROW_NUMBER_FROM_UPDATE_RESPONSE(response);
 
     return {
       rowNumber: rowNumber ?? null,
-      url: `https://docs.google.com/spreadsheets/d/${activeSeason.subSheet.spreadsheetId}`,
+      url: `https://docs.google.com/spreadsheets/d/${data.season.subSheet.spreadsheetId}`,
       tabName,
     };
   }
@@ -298,10 +299,6 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       additionalComments,
     } = data;
 
-    const activeSeason = await this.db.getActiveLeagueSeason();
-    if (!activeSeason) {
-      throw new Error("No season found with active signups.");
-    }
     const values = [
       [
         new Date().toISOString(),
@@ -314,7 +311,7 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       ],
     ];
 
-    const rosterChangeRange = this.toSheetRange(activeSeason.rosterChangeSheet);
+    const rosterChangeRange = this.toSheetRange(data.season.rosterChangeSheet);
     const response = await this.sheets.appendRow(
       rosterChangeRange.id,
       rosterChangeRange.range,
@@ -324,8 +321,8 @@ export class LeagueSheetRepository implements LeagueDataRepository {
 
     return {
       rowNumber: rowNumber ?? null,
-      url: `https://docs.google.com/spreadsheets/d/${activeSeason.rosterChangeSheet.spreadsheetId}`,
-      tabName: activeSeason.rosterChangeSheet.tabName,
+      url: `https://docs.google.com/spreadsheets/d/${data.season.rosterChangeSheet.spreadsheetId}`,
+      tabName: data.season.rosterChangeSheet.tabName,
     };
   }
 

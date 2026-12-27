@@ -1,6 +1,6 @@
 # Business rules already in core
 
-_Written 2026-12-18, last updated 2026-12-26, from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a spec or ADR covers an area in depth, it's linked; the code is the final word._
+_Written 2026-12-18, last updated 2026-12-27, from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a spec or ADR covers an area in depth, it's linked; the code is the final word._
 
 ## Who can do what (permissions)
 
@@ -35,7 +35,9 @@ _Written 2026-12-18, last updated 2026-12-26, from core's code on `main` (plus t
 ## League seasons
 
 - `manage_seasons` creates and edits seasons. Dates must be in order: signups open, prio window ends, signups close; the season starts after signups open. Names are unique, signup windows can't overlap (only one season has open signups at a time), and each season needs its own three spreadsheets (signups, sub input log, rosters; roster changes are a tab in the sub input log), with the expected tabs.
-- A season starts (`start_date`) on day one of placements. Nothing stored says when the regular season begins; [ADR 0007](adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md) plans a week schedule that will.
+- A season has a schedule of match days (placement days, then regular weeks, then Match Point days), each with a start time per division. It starts (`start_date`) on its first match day, and the regular season begins with the first games of Week 1, in any division. Once it has started, its start date can't change and its first match day can only be postponed. See the [season schedule spec](specs/season-schedule-and-settings.md) for every check.
+- A season ends (`end_date`) at least 12 hours after its last games start, and not before signups close.
+- Each season has its own roster change limit (default 2) and review cutoff (default 7 PM Eastern). They're only stored so far: nothing applies them until sub requests and roster changes are built.
 - A season can point at an application form.
 
 ## League signups and applications
@@ -52,6 +54,7 @@ See the [signup change requests spec](specs/signup-change-requests.md) for the f
 
 - **Sub requests:** team division and the sub's division must be real division names; the team must be in a division; the sub can't come from a higher division than the team (a player with no division can sub anywhere). Overstat links must be valid and match stored links, and the player subbing out needs one, given or stored, unless the request says they have none. The request is written to Nhost (`league_sub_requests`, status `pending`) and the season's sub sheet. Exception: the bot only posts placement day subs in Discord after checking Overstat links, without calling `LeagueService`, so the request is saved nowhere.
 - **Roster changes:** the team must be in a real division, and the Overstat checks are the same. The incoming player's division isn't asked for or checked. Written to `league_roster_changes` (status `pending`) and the roster change sheet.
+- **Which season:** both go to the open season (signups have opened and the end date hasn't passed). If two are open, it's the only one with a team by the typed name (ignoring case and spaces around it, and teams that dropped out), or else the only one that has started; otherwise the request is refused and nothing is saved ([spec](specs/season-schedule-and-settings.md#which-season-something-belongs-to)).
 - **Not built** (planned in the [sub requests](specs/sub-requests.md) and [roster changes](specs/roster-changes.md) specs): nothing moves a sub request or roster change out of `pending`, and nothing checks that the requester is on the team, that the incoming player isn't on another team, or that the team exists (the team is matched by name; `team_id` can be empty). Admins handle them from the sheets.
 
 ## Lobby board (branch `feature/lobby-sorting-board`, not merged)

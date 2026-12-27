@@ -1191,57 +1191,61 @@ describe("DB connection", () => {
     });
   });
 
-  describe("getLeagueTeamIdByName()", () => {
+  describe("finding a season's teams by a typed name", () => {
     const seasonId = "season-uuid";
-    const teamName = "Test Team";
-    const expectedQuery = `
+    const returnTeams = (...names: string[]) => {
+      mockRequest = (query) => {
+        expect(query).toEqual(`
       query {
-        league_teams(where: { _and: [{ season_id: { _eq: "${seasonId}" } }, { team_name: { _eq: "${teamName}" } }] }) {
+        league_teams(where: { _and: [{ season_id: { _eq: "${seasonId}" } }, { status: { _neq: "dropped" } }] }) {
           id
+          team_name
         }
       }
-    `;
-
-    it("Should return the team id when exactly one team matches", async () => {
-      mockRequest = (query) => {
-        expect(query).toEqual(expectedQuery);
-        return Promise.resolve({
-          data: { league_teams: [{ id: "team-uuid" }] },
-        });
-      };
-
-      const result = await nhostDb.getLeagueTeamIdByName(seasonId, teamName);
-
-      expect(result).toBe("team-uuid");
-      expect.assertions(2);
-    });
-
-    it("Should return null when no teams match", async () => {
-      mockRequest = (query) => {
-        expect(query).toEqual(expectedQuery);
-        return Promise.resolve({ data: { league_teams: [] } });
-      };
-
-      const result = await nhostDb.getLeagueTeamIdByName(seasonId, teamName);
-
-      expect(result).toBeNull();
-      expect.assertions(2);
-    });
-
-    it("Should return null when multiple teams match the same name", async () => {
-      mockRequest = (query) => {
-        expect(query).toEqual(expectedQuery);
+    `);
         return Promise.resolve({
           data: {
-            league_teams: [{ id: "team-uuid-1" }, { id: "team-uuid-2" }],
+            league_teams: names.map((team_name, i) => ({
+              id: `team-${i}`,
+              team_name,
+            })),
           },
         });
       };
+    };
 
-      const result = await nhostDb.getLeagueTeamIdByName(seasonId, teamName);
+    it.each([
+      ["the exact name", ["Other", "Night Owls"], "Night Owls", "team-1"],
+      ["another case", ["Other", "Night Owls"], "night OWLS", "team-1"],
+      ["spaces around it", ["Night Owls "], " Night Owls", "team-0"],
+      ["a wildcard, literally", ["Night Owls"], "Night%", null],
+      ["no team", ["Other"], "Night Owls", null],
+    ])("matches %s", async (_label, names, typed, id) => {
+      returnTeams(...names);
+      expect(await nhostDb.getLeagueTeamIdByName(seasonId, typed)).toBe(id);
+      expect(await nhostDb.hasLeagueTeamNamed(seasonId, typed)).toBe(
+        id !== null,
+      );
+    });
 
-      expect(result).toBeNull();
-      expect.assertions(2);
+    it("with several matches, takes the one spelled as typed", async () => {
+      returnTeams("Night Owls", "NIGHT OWLS");
+      expect(await nhostDb.getLeagueTeamIdByName(seasonId, "NIGHT OWLS")).toBe(
+        "team-1",
+      );
+      expect(
+        await nhostDb.getLeagueTeamIdByName(seasonId, "night owls"),
+      ).toBeNull();
+      expect(await nhostDb.hasLeagueTeamNamed(seasonId, "night owls")).toBe(
+        true,
+      );
+    });
+
+    it("returns no id when several are spelled as typed", async () => {
+      returnTeams("Night Owls", "Night Owls");
+      expect(
+        await nhostDb.getLeagueTeamIdByName(seasonId, "Night Owls"),
+      ).toBeNull();
     });
   });
 

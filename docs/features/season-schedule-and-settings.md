@@ -1,6 +1,6 @@
 # Season schedule and settings
 
-_Status: approved (2026-12-25), not built yet. Rules and details: [the spec](../specs/season-schedule-and-settings.md)._
+_Status: approved (2026-12-25), built (2026-12-27). Rules and details: [the spec](../specs/season-schedule-and-settings.md)._
 
 _Depends on: nothing. [Sub requests](sub-requests.md) and [roster changes](roster-changes.md) need this first._
 

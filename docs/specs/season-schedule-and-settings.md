@@ -1,6 +1,6 @@
 # Spec: season schedule and settings
 
-_Status: approved (2026-12-25), not built yet. Brief: [season schedule and settings](../features/season-schedule-and-settings.md). ADR: [0007](../adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md)._
+_Status: approved (2026-12-25), built (2026-12-27). Brief: [season schedule and settings](../features/season-schedule-and-settings.md). ADR: [0007](../adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md)._
 
 ## End date
 
@@ -42,7 +42,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 - Where no team is known yet (an admin typing a team name), core looks at seasons whose signups have opened and whose end date hasn't passed. Two seasons can be in that window at once, because a new season's signups can open while the last one is played.
 - The bot's current `/sub-request` and `/roster-change` find the season by these dates as soon as this ships, instead of by the signup window. The rest of how they work, including `/sub-request`'s fixed list of weeks (Placement Day 1 to 4, Week 1 to 6, Match Point), stays the same until [sub requests](sub-requests.md) and [roster changes](roster-changes.md) ship.
 - **If two seasons are open,** those commands only have a typed team name to go on, so they pick the season in this order:
-  1. The only one with a team by that name.
+  1. The only one with a team by that name, ignoring case and spaces around it. Teams that dropped out don't count.
   2. If both or neither has one, the only one that has started.
   3. Otherwise (for example, both have started), the command fails, saves nothing, and tells the user to use the website. Until the website has a form for it, the message says to ask a League admin instead.
 
@@ -50,7 +50,7 @@ _Status: approved (2026-12-25), not built yet. Brief: [season schedule and setti
 
 - The migration adds the end date, week schedule and rule settings to seasons, and backfills existing ones. Nothing in Nhost says when a season's games start (`league_lobbies.lobby_date` has no time, and core doesn't fill it in), so each existing season's match days and start times are written into the migration, from its published schedule. The end date is worked out from them and the signup close date, and rule settings get their defaults. Any existing season whose start isn't on its first match day (in Eastern time), or is later than that day's first games, must have its start date fixed in the same migration. Otherwise season setup would refuse the next edit to it (see [changing the schedule](#changing-the-schedule)). The end date only becomes required after the backfill.
 - Ships together: the migration, core, season setup on the website, and a bot release with the new core version.
-- **Known limitation:** the migration goes live when core is merged, before the website is updated. Until it is, creating a season fails, because the old version doesn't send the required end date. That's accepted (decided 2026-12-26): Season 16 is already set up and has been taking signups since December 13, so no new season is due for a long time. Editing existing seasons still works.
+- **Known limitation:** the migration goes live when core is merged, before the website is updated. Until it is, creating a season fails, because the old version doesn't send the required end date. That's accepted (decided 2026-12-26): Season 16 is already set up and has been taking signups since December 13, so no new season is due for a long time. Editing existing seasons still works, but nobody should change a season's dates until the website is updated: the old page doesn't check them against the match days, so it can save a start date that isn't on the first match day. The updated season setup would then refuse every edit to that season until the dates are fixed.
 - Testing: unit tests in core, including each case of two open seasons, an end date before signups close, a placement day with different start times, schedules of different lengths, a season start later than the first games, removing or moving the first match day before and after the season starts (after, it can only be postponed, `start_date` stays, and later edits to the season still save), plus a run on local Nhost with a season whose weeks are around the current time.
 
 ## Future work

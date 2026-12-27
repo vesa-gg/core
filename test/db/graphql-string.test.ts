@@ -8,6 +8,8 @@ import {
   StringValueNode,
   parse,
 } from "graphql";
+import { matchDay, usualSchedule } from "../mocks/league-season.mock";
+import { numberMatchDays } from "../../src/services/league-schedule-rules";
 import { gqlString } from "../../src/db/graphql-string";
 import { NhostDb } from "../../src/db/nhost.db";
 
@@ -155,6 +157,9 @@ describe("league season queries", () => {
       signupPrioEndDate: new Date("2026-12-27T05:00:00Z"),
       signupEndDate: new Date("2026-12-28T05:00:00Z"),
       startDate: new Date("2027-01-04T05:00:00Z"),
+      endDate: new Date("2027-03-05T13:00:00Z"),
+      rules: { rosterChangeLimit: 2, reviewCutoff: "19:00" },
+      schedule: numberMatchDays(usualSchedule("2027-01-04T17:00:00Z")),
       signupSheet: sheet("signup"),
       subSheet: sheet("sub"),
       rosterChangeSheet: sheet("roster change"),
@@ -171,6 +176,10 @@ describe("league season queries", () => {
       "signup_prio_end_date",
       "signup_end_date",
       "start_date",
+      "end_date",
+      "roster_change_limit",
+      "review_cutoff",
+      "match_days",
       "application_form_id",
       "signup_sheet",
       "sub_sheet",
@@ -180,8 +189,8 @@ describe("league season queries", () => {
     expect((object.fields[0].value as StringValueNode).value).toBe(
       'S16", start_date: "1999',
     );
-    expect(object.fields[5].value.kind).toBe("NullValue");
-    const rosterChange = object.fields[8].value as ObjectValueNode;
+    expect(object.fields[9].value.kind).toBe("NullValue");
+    const rosterChange = object.fields[12].value as ObjectValueNode;
     const data = rosterChange.fields[0].value as ObjectValueNode;
     expect(objectFields(data)).toEqual({
       name: "roster change",
@@ -208,6 +217,20 @@ describe("league season queries", () => {
             signup_prio_end_date: "2026-08-05T04:00:00+00:00",
             signup_end_date: "2026-08-06T04:00:00+00:00",
             start_date: "2026-08-10T04:00:00+00:00",
+            end_date: "2026-10-09T12:00:00+00:00",
+            roster_change_limit: 3,
+            review_cutoff: "19:00:00",
+            match_days: [
+              { id: "mp", type: "match_point", number: 1, starts: [] },
+              { id: "w2", type: "regular", number: 2, starts: [] },
+              {
+                id: "w1",
+                type: "regular",
+                number: 1,
+                starts: [{ division: "Division1", starts_at: "x" }],
+              },
+              { id: "p1", type: "placement", number: 1, starts: [] },
+            ],
             application_form_id: "form-1",
             signup_sheet: row,
             sub_sheet: row,
@@ -231,7 +254,15 @@ describe("league season queries", () => {
       },
       rosterSheet: { id: "row-4" },
       applicationFormId: "form-1",
+      rules: { rosterChangeLimit: 3, reviewCutoff: "19:00" },
     });
+    expect(season.schedule.map((day) => day.id)).toEqual([
+      "p1",
+      "w1",
+      "w2",
+      "mp",
+    ]);
+    expect(season.schedule[1].startTimes).toEqual({ Division1: "x" });
   });
 
   it("updateLeagueSeason changes the season and its sheet rows in one mutation", async () => {
@@ -275,6 +306,39 @@ describe("league season queries", () => {
       tab_name: "Discord Submittals",
       range_start: "A1",
     });
+  });
+
+  it("updateLeagueSeason removes, changes and adds match days", async () => {
+    mockResponse = {
+      data: {
+        removedDay0: { id: "gone" },
+        day0: { id: "w2" },
+        newDay1: { id: "from-nhost" },
+      },
+    };
+    const FIRST = "2026-08-10T16:00:00Z";
+    const saved = await db.updateLeagueSeason("s15", {
+      rules: { rosterChangeLimit: 0, reviewCutoff: "18:30" },
+      schedule: {
+        removeIds: ["gone"],
+        save: [
+          { ...matchDay("regular", FIRST, 14, "w2"), id: "w2", number: 1 },
+          { ...matchDay("match_point", FIRST, 21), number: 1 },
+        ],
+      },
+    });
+    const op = parse(lastQuery).definitions[0] as OperationDefinitionNode;
+    const fields = op.selectionSet.selections as FieldNode[];
+    expect(fields.map((f) => f.name.value)).toEqual([
+      "update_league_seasons_by_pk",
+      "delete_league_match_days_by_pk",
+      "update_league_match_days_by_pk",
+      "insert_league_match_day_starts",
+      "insert_league_match_days_one",
+    ]);
+    expect(saved).toEqual({ newMatchDayIds: ["from-nhost"] });
+    expect(lastQuery).toContain("roster_change_limit: 0");
+    expect(lastQuery).toContain('review_cutoff: "18:30"');
   });
 
   it("updateLeagueSeason throws when a row is missing", async () => {

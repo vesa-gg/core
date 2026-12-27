@@ -629,6 +629,8 @@ export class LeagueService {
    * - The team must be in a real division, not "None".
    * - The player subbing in can't be from a higher division than the team.
    *   A player with no division ("None") can sub into any team.
+   * - A season must be open, and the only one the request can be for (see
+   *   findRequestSeason).
    * - Overstat links must be valid and match any stored link (see
    *   resolvePlayerOverstatLinks), and the player subbing out needs a link,
    *   given or stored, unless the request says they have none.
@@ -652,12 +654,14 @@ export class LeagueService {
         `${playerIn.name} is in ${playerInDivision}, a higher division than the team's (${teamDivision})`,
       );
     }
+    const season = await this.repository.findRequestSeason(teamName);
     const [resolvedOut, resolvedIn] =
       await this.overstatService.resolvePlayerOverstatLinks(
         [playerOut, playerIn],
         { requireLinkFor: [playerOut.discordId] },
       );
     const result = await this.repository.writeSubRequest({
+      season,
       teamDivision,
       teamName,
       weekNumber,
@@ -682,6 +686,8 @@ export class LeagueService {
    * - `teamDivision` must be a VesaDivision name ("Division1", ...); anything
    *   else throws "Unknown division".
    * - The team must be in a real division, not "None".
+   * - A season must be open, and the only one the request can be for (see
+   *   findRequestSeason).
    * - Overstat links must be valid and match any stored link (see
    *   resolvePlayerOverstatLinks), and the player leaving needs a link, given
    *   or stored, unless the request says they have none.
@@ -697,12 +703,14 @@ export class LeagueService {
     additionalComments: string,
   ): Promise<LeagueChangeResult> {
     this.teamDivisionRank(teamName, teamDivision);
+    const season = await this.repository.findRequestSeason(teamName);
     const [resolvedOut, resolvedIn] =
       await this.overstatService.resolvePlayerOverstatLinks(
         [playerOut, playerIn],
         { requireLinkFor: [playerOut.discordId] },
       );
     const result = await this.repository.writeRosterChange({
+      season,
       teamDivision,
       teamName,
       playerOut: resolvedOut,
