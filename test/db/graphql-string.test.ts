@@ -309,9 +309,15 @@ describe("league season queries", () => {
   });
 
   it("updateLeagueSeason removes, changes and adds match days", async () => {
-    mockResponse = { data: { removedDay0: { id: "gone" } } };
+    mockResponse = {
+      data: {
+        removedDay0: { id: "gone" },
+        day0: { id: "w2" },
+        newDay1: { id: "from-nhost" },
+      },
+    };
     const FIRST = "2026-08-10T16:00:00Z";
-    await db.updateLeagueSeason("s15", {
+    const saved = await db.updateLeagueSeason("s15", {
       rules: { rosterChangeLimit: 0, reviewCutoff: "18:30" },
       schedule: {
         removeIds: ["gone"],
@@ -330,6 +336,7 @@ describe("league season queries", () => {
       "insert_league_match_day_starts",
       "insert_league_match_days_one",
     ]);
+    expect(saved).toEqual({ newMatchDayIds: ["from-nhost"] });
     expect(lastQuery).toContain("roster_change_limit: 0");
     expect(lastQuery).toContain('review_cutoff: "18:30"');
   });

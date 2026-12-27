@@ -223,7 +223,7 @@ export class LeagueSeasonService {
     );
     validateSchedule(schedule);
     validateSeasonSpan(input, schedule, false);
-    const rules = { ...DEFAULT_SEASON_RULES, ...input.rules };
+    const rules = mergeRules(DEFAULT_SEASON_RULES, input.rules);
     validateRules(rules);
     const spreadsheetIds = {} as Record<SeasonSpreadsheetKey, string>;
     for (const key of SPREADSHEET_KEYS) {
@@ -331,7 +331,7 @@ export class LeagueSeasonService {
     validateSchedule(schedule);
     validateSeasonSpan(dates, schedule, hasStarted);
     const scheduleUpdate = scheduleChanges(season.schedule, schedule);
-    const rules = { ...season.rules, ...changes.rules };
+    const rules = mergeRules(season.rules, changes.rules);
     validateRules(rules);
     const changedRules: Partial<LeagueSeasonRules> = {};
     if (rules.rosterChangeLimit !== season.rules.rosterChangeLimit) {
@@ -425,20 +425,17 @@ export class LeagueSeasonService {
       fields.push("applicationForm");
     }
     if (sheets.length) update.sheets = sheets;
-    if (Object.keys(update).length) {
-      await this.db.updateLeagueSeason(season.id, update);
-    }
-    // New match days get their ids from Nhost, so read the schedule back.
-    const savedSchedule = scheduleUpdate
-      ? ((await this.db.getLeagueSeasons()).find((s) => s.id === season.id)
-          ?.schedule ?? season.schedule)
-      : season.schedule;
+    const { newMatchDayIds } = Object.keys(update).length
+      ? await this.db.updateLeagueSeason(season.id, update)
+      : { newMatchDayIds: [] };
     return {
       season: {
         ...season,
         ...updatedSheets,
         rules,
-        schedule: savedSchedule,
+        schedule: scheduleUpdate
+          ? savedSchedule(schedule, newMatchDayIds)
+          : season.schedule,
         name,
         ...Object.fromEntries(
           Object.entries(changedDates).map(([key, date]) => [
@@ -640,6 +637,17 @@ function validateDates(dates: LeagueSeasonDates): void {
   }
 }
 
+/** A setting left out, or undefined, keeps its value from `base`. */
+function mergeRules(
+  base: LeagueSeasonRules,
+  changes: Partial<LeagueSeasonRules> | undefined,
+): LeagueSeasonRules {
+  return {
+    rosterChangeLimit: changes?.rosterChangeLimit ?? base.rosterChangeLimit,
+    reviewCutoff: changes?.reviewCutoff ?? base.reviewCutoff,
+  };
+}
+
 /** The season's schedule after an edit, or as stored when it isn't edited. */
 function editedSchedule(
   stored: LeagueMatchDay[],
@@ -685,6 +693,25 @@ function scheduleChanges(
     .filter((s) => !days.some((day) => day.id === s.id))
     .map((s) => s.id);
   return save.length || removeIds.length ? { save, removeIds } : null;
+}
+
+/** The schedule as stored after a save; new days take Nhost's ids in order. */
+function savedSchedule(
+  days: NumberedMatchDay[],
+  newIds: string[],
+): LeagueMatchDay[] {
+  const ids = [...newIds];
+  return days.map((day) => ({
+    id: day.id ?? (ids.shift() as string),
+    type: day.type,
+    number: day.number,
+    startTimes: Object.fromEntries(
+      LEAGUE_DIVISIONS.map((division) => [
+        division,
+        day.startTimes[division].toISOString(),
+      ]),
+    ) as LeagueMatchDay["startTimes"],
+  }));
 }
 
 function windowsOverlap(

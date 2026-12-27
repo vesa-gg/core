@@ -726,11 +726,12 @@ export abstract class DB {
    * runs as one transaction: if any field errors, none of the changes land.
    * An id that matches no row isn't an error to Hasura, so that is checked
    * afterwards (the other rows' changes have landed by then).
+   * Returns the ids Nhost gave the new match days, in the order of `save`.
    */
   async updateLeagueSeason(
     seasonId: string,
     update: LeagueSeasonUpdate,
-  ): Promise<void> {
+  ): Promise<{ newMatchDayIds: string[] }> {
     const columns: Record<keyof LeagueSeasonDates, string> = {
       signupStartDate: "signup_start_date",
       signupPrioEndDate: "signup_prio_end_date",
@@ -802,7 +803,7 @@ export abstract class DB {
         `sheet${i}: update_google_sheets_by_pk(pk_columns: { id: ${gqlLiteral(sheet.id)} }, _set: ${sheetSet}) { id }`,
       );
     });
-    if (!fields.length) return;
+    if (!fields.length) return { newMatchDayIds: [] };
     const result = (await this.customQuery(
       `mutation {\n${fields.join("\n")}\n}`,
     )) as Record<string, object | null>;
@@ -814,6 +815,13 @@ export abstract class DB {
         `League season update found no row for: ${missing.join(", ")}`,
       );
     }
+    return {
+      newMatchDayIds: save.flatMap((day, i) =>
+        day.id === undefined
+          ? [(result[`newDay${i}`] as { id: string }).id]
+          : [],
+      ),
+    };
   }
 
   async getScrimSignupsWithPlayers(
@@ -1759,41 +1767,54 @@ export abstract class DB {
     throwIfPlayersTaken(result.league_team_players, "");
   }
 
+  /**
+   * The team a typed name means in a season (see leagueTeamsNamed). Null when
+   * there's none, or several and not exactly one is spelled as typed.
+   */
   async getLeagueTeamIdByName(
     seasonId: string,
     teamName: string,
   ): Promise<string | null> {
-    const teams = await this.get(
-      DbTable.leagueTeams,
-      {
-        operator: "and",
-        expressions: [
-          { fieldName: "season_id", comparator: "eq", value: seasonId },
-          { fieldName: "team_name", comparator: "eq", value: teamName },
-        ],
-      },
-      ["id"],
-    );
-    return teams.length === 1 ? (teams[0].id as string) : null;
+    const teams = await this.leagueTeamsNamed(seasonId, teamName);
+    const matches =
+      teams.length > 1
+        ? teams.filter((team) => team.team_name.trim() === teamName.trim())
+        : teams;
+    return matches.length === 1 ? matches[0].id : null;
   }
 
-  /** Whether any team in the season has exactly this name. */
+  /** Whether a team in the season goes by this name (see leagueTeamsNamed). */
   async hasLeagueTeamNamed(
     seasonId: string,
     teamName: string,
   ): Promise<boolean> {
-    const teams = await this.get(
+    return (await this.leagueTeamsNamed(seasonId, teamName)).length > 0;
+  }
+
+  /**
+   * The season's teams that go by a typed name, ignoring case and spaces
+   * around it. Teams that dropped out don't count.
+   */
+  private async leagueTeamsNamed(
+    seasonId: string,
+    teamName: string,
+  ): Promise<{ id: string; team_name: string }[]> {
+    const teams = (await this.get(
       DbTable.leagueTeams,
       {
         operator: "and",
         expressions: [
           { fieldName: "season_id", comparator: "eq", value: seasonId },
-          { fieldName: "team_name", comparator: "eq", value: teamName },
+          { fieldName: "status", comparator: "neq", value: "dropped" },
         ],
       },
-      ["id"],
+      ["id", "team_name"],
+    )) as { id: string; team_name: string }[];
+    // Compared here rather than with _ilike, where % and _ in a name are wildcards.
+    const normalize = (name: string) => name.trim().toLowerCase();
+    return teams.filter(
+      (team) => normalize(team.team_name) === normalize(teamName),
     );
-    return teams.length > 0;
   }
 
   async insertLeagueSubRequest(data: LeagueSubRequestInsert): Promise<string> {

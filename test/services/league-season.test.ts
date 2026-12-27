@@ -204,7 +204,7 @@ describe("LeagueSeasonService", () => {
     db = {
       getLeagueSeasons: jest.fn().mockResolvedValue([S15]),
       insertLeagueSeason: jest.fn().mockResolvedValue("s16"),
-      updateLeagueSeason: jest.fn().mockResolvedValue(undefined),
+      updateLeagueSeason: jest.fn().mockResolvedValue({ newMatchDayIds: [] }),
     };
     forms = {
       getForm: jest.fn(async (id: string) =>
@@ -320,6 +320,14 @@ describe("LeagueSeasonService", () => {
         }),
       ).rejects.toThrow("That application form doesn't exist.");
       expect(db.insertLeagueSeason).not.toHaveBeenCalled();
+    });
+
+    it("uses the default for a rule setting passed as undefined", async () => {
+      const { rules } = await service.createSeason(HEAD_OF_LEAGUE, {
+        ...S16,
+        rules: { rosterChangeLimit: 4, reviewCutoff: undefined },
+      });
+      expect(rules).toEqual({ rosterChangeLimit: 4, reviewCutoff: "19:00" });
     });
 
     it("rejects a duplicate season name", async () => {
@@ -942,15 +950,28 @@ describe("LeagueSeasonService", () => {
       });
 
       it("returns the saved schedule, with new days' ids", async () => {
-        const added = [...days(), matchDay("match_point", FIRST, 63)];
-        const saved = storedSchedule(added);
-        db.getLeagueSeasons
-          .mockResolvedValueOnce([S15, S14])
-          .mockResolvedValueOnce([{ ...S15, schedule: saved }, S14]);
+        const added = days();
+        added.splice(10, 0, matchDay("regular", FIRST, 52));
+        added.push(matchDay("match_point", FIRST, 63));
+        db.updateLeagueSeason.mockResolvedValue({
+          newMatchDayIds: ["new-week", "new-match-point"],
+        });
         const { season } = await edit(added, DURING_S15, {
           endDate: new Date("2026-10-20T04:00:00Z"),
         });
-        expect(season.schedule).toEqual(saved);
+        const ids = added.map((day) => day.id);
+        ids[10] = "new-week";
+        ids[12] = "new-match-point";
+        expect(season.schedule.map((day) => day.id)).toEqual(ids);
+        expect(season.schedule[12]).toMatchObject({
+          type: "match_point",
+          number: 2,
+          startTimes: {
+            Division1: added[12].startTimes.Division1.toISOString(),
+          },
+        });
+        // Nothing is read after the save, so nothing can fail once it's in.
+        expect(db.getLeagueSeasons).toHaveBeenCalledTimes(1);
       });
 
       it("refuses an edit made from an older copy of the schedule", async () => {
@@ -1052,6 +1073,19 @@ describe("LeagueSeasonService", () => {
         await expect(edit(earlier, DURING_S15)).rejects.toThrow(
           "can't be before the season starts",
         );
+      });
+    });
+
+    it("keeps a rule setting passed as undefined", async () => {
+      const { season, changed } = await service.updateSeason(
+        HEAD_OF_LEAGUE,
+        "S15",
+        { rules: { rosterChangeLimit: 3, reviewCutoff: undefined } },
+      );
+      expect(changed).toEqual(["rosterChangeLimit"]);
+      expect(season.rules).toEqual({
+        rosterChangeLimit: 3,
+        reviewCutoff: "19:00",
       });
     });
 
