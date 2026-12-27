@@ -1,3 +1,8 @@
+import { provideMagickalMock } from "../mocks/magickal-mock";
+import { LeagueDbRepository } from "../../src/repositories/league-db.repository";
+import { OverstatService } from "../../src/services/overstat";
+import { LeagueTeamRoster } from "../../src/models/league-teams";
+import { Player } from "../../src/models/Player";
 import {
   findSignupRow,
   LeagueSheetRepository,
@@ -287,11 +292,10 @@ describe("DB.updateLeagueSignup", () => {
   const update = (
     db: DbMock,
     answers?: Record<string, string>,
-    options?: Parameters<DB["updateLeagueSignup"]>[6],
+    options?: Parameters<DB["updateLeagueSignup"]>[5],
   ) =>
     DB.prototype.updateLeagueSignup.apply(db, [
       "team-uuid",
-      "season-uuid",
       team,
       players,
       "loaded",
@@ -308,19 +312,14 @@ describe("DB.updateLeagueSignup", () => {
 
   it("claims the application first, and changes the rest only under that claim", async () => {
     const db = new DbMock();
-    const spy = jest
-      .spyOn(db, "customQuery")
-      .mockResolvedValueOnce({ league_team_players: [] })
-      .mockResolvedValueOnce({
-        claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
-      });
+    const spy = jest.spyOn(db, "customQuery").mockResolvedValueOnce({
+      claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
+    });
 
     const updatedAt = await update(db, { why: "fun" });
-    const stamp = claimStamp(spy.mock.calls[1][0] as string);
+    const stamp = claimStamp(spy.mock.calls[0][0] as string);
 
-    const check = spy.mock.calls[0][0] as string;
-    expect(check).toContain('id: { _neq: "team-uuid" }');
-    const mutation = spy.mock.calls[1][0] as string;
+    const mutation = spy.mock.calls[0][0] as string;
     expect(mutation.indexOf("claim:")).toBeLessThan(mutation.indexOf("team:"));
     expect(mutation).toContain('updated_at: { _eq: "loaded" }');
     // Any review status can be edited; the review is kept unless reset.
@@ -339,16 +338,13 @@ describe("DB.updateLeagueSignup", () => {
 
   it("approves a request first, and applies the change only if that took", async () => {
     const db = new DbMock();
-    const spy = jest
-      .spyOn(db, "customQuery")
-      .mockResolvedValueOnce({ league_team_players: [] })
-      .mockResolvedValueOnce({
-        claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
-      });
+    const spy = jest.spyOn(db, "customQuery").mockResolvedValueOnce({
+      claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
+    });
     await update(db, undefined, {
       approveRequest: { id: "req-1", decidedByPlayerId: "admin", note: "ok" },
     });
-    const mutation = spy.mock.calls[1][0] as string;
+    const mutation = spy.mock.calls[0][0] as string;
     const stamp = claimStamp(mutation);
     const approve = mutation.indexOf(
       "approve: update_league_signup_edit_requests",
@@ -369,27 +365,20 @@ describe("DB.updateLeagueSignup", () => {
 
   it("sets the review back to pending when asked", async () => {
     const db = new DbMock();
-    const spy = jest
-      .spyOn(db, "customQuery")
-      .mockResolvedValueOnce({ league_team_players: [] })
-      .mockResolvedValueOnce({
-        claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
-      });
+    const spy = jest.spyOn(db, "customQuery").mockResolvedValueOnce({
+      claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
+    });
     await update(db, undefined, { resetReview: true });
-    expect(spy.mock.calls[1][0]).toContain('review_status: "pending"');
+    expect(spy.mock.calls[0][0]).toContain('review_status: "pending"');
   });
 
   it("records history under the claim, and deletes it again if the claim didn't take", async () => {
     const db = new DbMock();
-    const spy = jest
-      .spyOn(db, "customQuery")
-      .mockResolvedValueOnce({ league_team_players: [] })
-      .mockResolvedValueOnce({
-        claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
-      });
+    const spy = jest.spyOn(db, "customQuery").mockResolvedValueOnce({
+      claim: { affected_rows: 1, returning: [{ updated_at: STORED }] },
+    });
     await DB.prototype.updateLeagueSignup.apply(db, [
       "team-uuid",
-      "season-uuid",
       team,
       players,
       "loaded",
@@ -408,7 +397,7 @@ describe("DB.updateLeagueSignup", () => {
         },
       },
     ]);
-    const mutation = spy.mock.calls[1][0] as string;
+    const mutation = spy.mock.calls[0][0] as string;
     const stamp = claimStamp(mutation);
     const claim = mutation.indexOf("claim:");
     const history = mutation.indexOf(
@@ -430,25 +419,53 @@ describe("DB.updateLeagueSignup", () => {
     const db = new DbMock();
     jest
       .spyOn(db, "customQuery")
-      .mockResolvedValueOnce({ league_team_players: [] })
       .mockResolvedValueOnce({ claim: { affected_rows: 0, returning: [] } });
     await expect(update(db)).resolves.toBeNull();
   });
+});
 
-  it("refuses players already on another team, before writing", async () => {
+describe("LeagueDbRepository.updateSignup", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const setUp = (rosters: LeagueTeamRoster[]) => {
     const db = new DbMock();
-    const spy = jest.spyOn(db, "customQuery").mockResolvedValueOnce({
-      league_team_players: [
-        {
-          player: { display_name: "Ace" },
-          league_team: { team_name: "Hawks" },
-        },
-      ],
-    });
-    await expect(update(db)).rejects.toThrow(
-      "Ace is already on Hawks this season.",
+    jest
+      .spyOn(db, "insertPlayers")
+      .mockResolvedValue([1, 2, 4].map((n) => ({ id: `p${n}` })) as Player[]);
+    jest.spyOn(db, "getLeagueTeamRosters").mockResolvedValue(rosters);
+    const save = jest
+      .spyOn(db, "updateLeagueSignup")
+      .mockResolvedValue("stored");
+    const repo = new LeagueDbRepository(
+      db,
+      provideMagickalMock(OverstatService),
     );
-    expect(spy).toHaveBeenCalledTimes(1);
+    return { repo, save };
+  };
+  const hawks = (...n: number[]): LeagueTeamRoster => ({
+    teamId: "hawks",
+    teamName: "Hawks",
+    reviewStatus: "accepted",
+    players: ids(...n).map((discordId) => ({ discordId, name: null })),
+  });
+
+  it("refuses the same three players as another active team, before writing", async () => {
+    const { repo, save } = setUp([hawks(4, 1, 2)]);
+    await expect(repo.updateSignup(editData)).rejects.toThrow(
+      "Hawks already has the same three players this season.",
+    );
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("saves a player who's on another team, and ignores the team's own row", async () => {
+    const { repo, save } = setUp([
+      hawks(4, 5, 6),
+      { ...hawks(1, 2, 4), teamId: "team-uuid" },
+    ]);
+    await expect(repo.updateSignup(editData)).resolves.toEqual({
+      updatedAt: "stored",
+    });
+    expect(save).toHaveBeenCalledTimes(1);
   });
 });
 

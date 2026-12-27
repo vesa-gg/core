@@ -11,7 +11,11 @@ import {
   SignupHistoryEntry,
   SignupSnapshot,
 } from "../models/league-signup-history";
-import { LeagueTeamRef } from "../models/league-teams";
+import {
+  LeagueTeamRef,
+  LeagueTeamRoster,
+  PlayerOnOtherTeam,
+} from "../models/league-teams";
 
 export interface SignupData {
   teamName: string;
@@ -29,6 +33,11 @@ export interface SignupData {
   application?: PreparedLeagueApplication;
   /** Discord ID of the signed-in player who submitted; must be one of the three. */
   submittedByDiscordId?: string;
+  /**
+   * The team was told which of its players are on another active team and is
+   * signing up anyway. Without it, such a signup throws PlayersOnOtherTeamsError.
+   */
+  confirmPlayersOnOtherTeams?: boolean;
 }
 
 export interface SignupResult {
@@ -39,6 +48,8 @@ export interface SignupResult {
    * when Nhost is the primary, as on the website.
    */
   teamId?: string;
+  /** Players who are now on another active team too; also from Nhost only. */
+  playersOnOtherTeams?: PlayerOnOtherTeam[];
   seasonInfo: {
     signupPrioEndDate: string;
     startDate: string;
@@ -166,6 +177,7 @@ export interface LeagueDataRepository {
   writeSignup(data: SignupData): Promise<SignupResult | null>;
   /** Null when there's no such team, or this repository can't look teams up by ID. */
   getTeamSignup(teamId: string): Promise<StoredTeamSignup | null>;
+  /** Throws when another active team this season has the same three players. */
   updateSignup(data: SignupEditData): Promise<SignupEditResult>;
   /** The season a request is for, by its team's name. Throws if there's no telling. */
   findRequestSeason(teamName: string): Promise<LeagueSeasonRecord>;
@@ -213,15 +225,8 @@ export interface SignupEditRequest {
 
 /** Where signup edit requests are kept (Nhost; the sheet has no place for them). */
 export interface SignupEditRequestStore {
-  /**
-   * Throws, naming them, when any of these players (by Discord ID) is on
-   * another team this season that hasn't dropped or been rejected in review.
-   */
-  refusePlayersOnOtherTeams(
-    seasonId: string,
-    discordIds: string[],
-    exceptTeamId: string,
-  ): Promise<void>;
+  /** Every team in a season that hasn't dropped, to find players on two of them. */
+  listTeamRosters(seasonId: string): Promise<LeagueTeamRoster[]>;
   /** Stores a request, marking the team's pending one, if any, replaced. Returns its ID. */
   createSignupEditRequest(request: {
     teamId: string;

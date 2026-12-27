@@ -6,10 +6,22 @@ import {
   VesaDivision,
 } from "../models/league-models";
 import {
+  LeagueSignupTiming,
   PreparedLeagueApplication,
+  signupTiming,
   validateLeagueApplication,
 } from "../models/league-application";
-import { LeagueTeamRef } from "../models/league-teams";
+import {
+  findPlayersOnOtherTeams,
+  findTeamWithSamePlayers,
+  LeagueTeamRef,
+  LeagueTeamRoster,
+  PlayerOnOtherTeam,
+  PlayerOnOtherTeamView,
+  PlayersOnOtherTeamsError,
+  sameTeamMessage,
+  toTeamPlayersOnOtherTeams,
+} from "../models/league-teams";
 import {
   changedSignupFields,
   signupSnapshot,
@@ -49,6 +61,8 @@ export interface TeamSignupView extends StoredTeamSignup {
    * website warns the team and asks them to confirm first.
    */
   editResetsReview: boolean;
+  /** Players on this team who are on another active team too. */
+  playersOnOtherTeams: PlayerOnOtherTeamView[];
   /** The team's request waiting on an admin, if any. */
   pendingEditRequest: SignupEditRequest | null;
   /** The team's decided and withdrawn requests, newest first. */
@@ -60,11 +74,13 @@ export type SignupEditOutcome =
   | {
       status: "saved";
       updatedAt: string;
+      playersOnOtherTeams: PlayerOnOtherTeamView[];
       players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
     }
   | {
       status: "requested";
       requestId: string;
+      playersOnOtherTeams: PlayerOnOtherTeamView[];
       players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
     };
 
@@ -74,6 +90,8 @@ export interface SignupEditRequestForReview extends SignupEditRequest {
   current: StoredTeamSignup | null;
   /** Pending, but the signup changed since it was made: it can only be denied. */
   stale: boolean;
+  /** For a pending request: its players who are on another active team now. */
+  playersOnOtherTeams: PlayerOnOtherTeam[];
 }
 
 /** Optional services for signup edit requests (the website passes them; the bot needn't). */
@@ -91,6 +109,11 @@ export interface TeamSignupEdit {
   additionalComments: string;
   /** Unchecked answers to the team's form; leave out to keep the saved ones. */
   answers?: unknown;
+  /**
+   * The team was told which players are on another active team, and wants the
+   * change anyway. Without it, such an edit throws PlayersOnOtherTeamsError.
+   */
+  confirmPlayersOnOtherTeams?: boolean;
 }
 
 const NOT_ON_TEAM = "Only the team's players can see or edit its signup";
@@ -102,16 +125,12 @@ const ALREADY_DECIDED = "This request has already been decided or withdrawn";
 const NO_OPEN_REQUEST = "This team has no open signup edit request";
 const NO_CHANGES = "Nothing changed, so there's nothing to save";
 
-/**
- * When a team signed up, relative to the season:
- * - "on_time": during the priority window
- * - "after_prio_window": after the priority window but before the season
- * - "season_started": the season has begun, so the team goes on the waitlist
- */
-export type LeagueSignupTiming =
-  "on_time" | "after_prio_window" | "season_started";
-
-export interface LeagueSignupResult extends SignupResult {
+export interface LeagueSignupResult extends Omit<
+  SignupResult,
+  "playersOnOtherTeams"
+> {
+  /** Players who are on another active team too, as the team confirmed. */
+  playersOnOtherTeams: PlayerOnOtherTeamView[];
   timing: LeagueSignupTiming;
   /** The players as written, with their overstat links resolved. */
   players: [SheetsPlayer, SheetsPlayer, SheetsPlayer];
@@ -145,6 +164,10 @@ export class LeagueService {
    * - Overstat links must be valid and match any stored link (see
    *   resolvePlayerOverstatLinks).
    *
+   * In Nhost, a team with the same three players as another active team is
+   * refused. A player on another active team throws PlayersOnOtherTeamsError
+   * until the signup is sent again with `confirmPlayersOnOtherTeams`.
+   *
    * Returns null when the sheet's response can't be read; otherwise the row,
    * the signup's timing and the players as written.
    */
@@ -160,6 +183,7 @@ export class LeagueService {
     // From the website: the team's application, checked with
     // LeagueApplicationService.prepareSignupApplication.
     application?: PreparedLeagueApplication,
+    options: { confirmPlayersOnOtherTeams?: boolean } = {},
   ): Promise<LeagueSignupResult | null> {
     if (
       ![player1, player2, player3].some(
@@ -186,13 +210,19 @@ export class LeagueService {
         application,
         submittedByDiscordId: signedUpBy.id,
       }),
+      ...(options.confirmPlayersOnOtherTeams && {
+        confirmPlayersOnOtherTeams: true,
+      }),
     });
     if (!result || result.rowNumber === null) {
       return null;
     }
     return {
       ...result,
-      timing: this.signupTiming(result.seasonInfo),
+      timing: signupTiming(new Date(), result.seasonInfo),
+      playersOnOtherTeams: toTeamPlayersOnOtherTeams(
+        result.playersOnOtherTeams ?? [],
+      ),
       players: [resolved1, resolved2, resolved3],
     };
   }
@@ -223,6 +253,16 @@ export class LeagueService {
         editMode.mode === "edit" &&
         !!team.application &&
         team.application.reviewStatus !== "pending",
+      playersOnOtherTeams:
+        this.editRequests && team.status !== "dropped"
+          ? toTeamPlayersOnOtherTeams(
+              findPlayersOnOtherTeams(
+                await this.editRequests.listTeamRosters(team.seasonId),
+                team.players.map((player) => player.discordId),
+                teamId,
+              ),
+            )
+          : [],
       pendingEditRequest,
       // Replaced versions are the team's own drafts; leave them out.
       pastEditRequests: editRequests.filter(
@@ -257,8 +297,11 @@ export class LeagueService {
    * - Answers are checked against the team's form.
    * - Overstat links must be valid and match any stored link (see
    *   resolvePlayerOverstatLinks).
-   * - No player may be on another team this season (checked as it saves or
-   *   the request is made, and again when a request is approved).
+   * - No other active team this season has the same three players (checked
+   *   as it saves or the request is made, and again when a request is
+   *   approved).
+   * - A player on another active team throws PlayersOnOtherTeamsError until
+   *   the edit is sent again with `confirmPlayersOnOtherTeams`.
    *
    * `loadedUpdatedAt` is the application's updatedAt as loaded: the change
    * is refused if a teammate saved since.
@@ -309,11 +352,16 @@ export class LeagueService {
       throw new LeagueApplicationStateError(NO_CHANGES);
     }
 
+    const onOtherTeams = await this.checkOtherTeams(
+      previous.seasonId,
+      ids,
+      teamId,
+      edit.confirmPlayersOnOtherTeams === true,
+    );
+    const playersOnOtherTeams = toTeamPlayersOnOtherTeams(onOtherTeams);
+
     if (editMode.mode === "request") {
       const requests = this.requireEditRequests();
-      // Checked again when it's approved; refused now so the team hears
-      // straight away rather than when an admin gets to it.
-      await requests.refusePlayersOnOtherTeams(previous.seasonId, ids, teamId);
       const requestId = await requests.createSignupEditRequest({
         teamId,
         requestedBy: editedBy,
@@ -321,7 +369,12 @@ export class LeagueService {
         proposed,
         baseUpdatedAt: loadedUpdatedAt,
       });
-      return { status: "requested", requestId, players };
+      return {
+        status: "requested",
+        requestId,
+        playersOnOtherTeams,
+        players,
+      };
     }
 
     const resetReview = application.reviewStatus !== "pending";
@@ -344,7 +397,7 @@ export class LeagueService {
       // Changed between the read above and the write.
       throw new LeagueApplicationStateError(STALE_SIGNUP_EDIT);
     }
-    return { status: "saved", updatedAt, players };
+    return { status: "saved", updatedAt, playersOnOtherTeams, players };
   }
 
   /** Withdraws the team's open edit request; one of its players can. */
@@ -371,8 +424,9 @@ export class LeagueService {
 
   /**
    * A season's signup edit requests, newest first (only pending ones by
-   * default; "all" for every status), each with the team's signup as it is now to compare against.
-   * For manage_signups_league.
+   * default; "all" for every status), each with the team's signup as it is now
+   * to compare against, and which of a pending request's players are on
+   * another active team. For manage_signups_league.
    */
   async listSignupEditRequests(
     actor: PermissionSubject,
@@ -384,6 +438,9 @@ export class LeagueService {
       seasonId,
       status === "all" ? undefined : status,
     );
+    const teams = requests.some((request) => request.status === "pending")
+      ? await this.requireEditRequests().listTeamRosters(seasonId)
+      : [];
     const current = new Map<string, StoredTeamSignup | null>();
     for (const teamId of new Set(requests.map((r) => r.teamId))) {
       current.set(teamId, await this.repository.getTeamSignup(teamId));
@@ -396,6 +453,10 @@ export class LeagueService {
         stale:
           request.status === "pending" &&
           !sameInstant(team?.application?.updatedAt, request.baseUpdatedAt),
+        playersOnOtherTeams:
+          request.status === "pending"
+            ? proposedPlayersOnOtherTeams(teams, request)
+            : [],
       };
     });
   }
@@ -404,8 +465,9 @@ export class LeagueService {
    * Applies a team's requested change. For manage_signups_league. The request must
    * still be pending, and the team's signup unchanged since it was made: a
    * request is never applied over a change it wasn't made against (deny it
-   * and the team can ask again). The roster rules are checked again as it
-   * saves. The application keeps its review status (an admin has looked at
+   * and the team can ask again). It's refused if another active team has the
+   * same three players; a player on another team is only a flag (see
+   * listSignupEditRequests). The application keeps its review status (an admin has looked at
    * the change); the change is recorded in the team's signup history, so
    * reviewers still see it. Requests can be decided after the season starts.
    */
@@ -491,6 +553,31 @@ export class LeagueService {
       throw new LeagueApplicationStateError(ALREADY_DECIDED);
     }
     return { requestId, status: "denied" };
+  }
+
+  /**
+   * Refuses the same three players as another active team, and players on
+   * another active team until the editor has confirmed. Returns those players.
+   */
+  private async checkOtherTeams(
+    seasonId: string,
+    discordIds: string[],
+    teamId: string,
+    confirmed: boolean,
+  ): Promise<PlayerOnOtherTeam[]> {
+    if (!this.editRequests) {
+      return [];
+    }
+    const teams = await this.editRequests.listTeamRosters(seasonId);
+    const sameTeam = findTeamWithSamePlayers(teams, discordIds, teamId);
+    if (sameTeam) {
+      throw new Error(sameTeamMessage(sameTeam));
+    }
+    const players = findPlayersOnOtherTeams(teams, discordIds, teamId);
+    if (players.length > 0 && !confirmed) {
+      throw new PlayersOnOtherTeamsError(players);
+    }
+    return players;
   }
 
   private editData(
@@ -607,19 +694,6 @@ export class LeagueService {
       reason:
         "The season has started, so roster changes go through a sub request or roster change in Discord.",
     };
-  }
-
-  private signupTiming(
-    seasonInfo: SignupResult["seasonInfo"],
-  ): LeagueSignupTiming {
-    const now = new Date();
-    if (new Date(seasonInfo.startDate) < now) {
-      return "season_started";
-    }
-    if (new Date(seasonInfo.signupPrioEndDate) < now) {
-      return "after_prio_window";
-    }
-    return "on_time";
   }
 
   /**
@@ -762,4 +836,16 @@ export class LeagueService {
 /** A stored signup as a history snapshot. */
 function storedSnapshot(team: StoredTeamSignup): SignupSnapshot {
   return signupSnapshot({ ...team, answers: team.application?.answers ?? {} });
+}
+
+/** A request's proposed players who are on another active team. */
+function proposedPlayersOnOtherTeams(
+  teams: LeagueTeamRoster[],
+  request: SignupEditRequest,
+): PlayerOnOtherTeam[] {
+  return findPlayersOnOtherTeams(
+    teams,
+    request.proposed.players.map((player) => player.discordId),
+    request.teamId,
+  );
 }

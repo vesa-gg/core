@@ -114,6 +114,7 @@ describe("League Service", () => {
         ...repoResult,
         timing: "season_started",
         players: [player1, player2, player3],
+        playersOnOtherTeams: [],
       });
     });
 

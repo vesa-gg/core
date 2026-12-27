@@ -251,9 +251,18 @@ describe("LeagueApplicationRepository", () => {
     });
     const saved = await repo.setReview(
       "team-uuid",
-      { reviewStatus: "accepted", vesaAffinityScore: 8, reviewNotes: null },
+      {
+        reviewStatus: "accepted",
+        vesaAffinityScore: 8,
+        reviewNotes: null,
+        revisitAfterPlacements: true,
+      },
       "reviewer-uuid",
-      { updatedAt: "2026-12-02T00:00:00+00:00", reviewedAt: null },
+      {
+        updatedAt: "2026-12-02T00:00:00+00:00",
+        reviewedAt: null,
+        revisitAfterPlacements: false,
+      },
     );
 
     const query = lastQuery();
@@ -267,6 +276,9 @@ describe("LeagueApplicationRepository", () => {
     expect(query).toContain('reviewed_by_player_id: "reviewer-uuid"');
     expect(query).toContain('updated_at: { _eq: "2026-12-02T00:00:00+00:00" }');
     expect(query).toContain("reviewed_at: { _is_null: true }");
+    expect(query).toContain("revisit_after_placements: { _eq: false }");
+    expect(query).toContain('league_team: { status: { _neq: "dropped" } }');
+    expect(query).toContain("revisit_after_placements: true");
     // The review moves updated_at on, and a pending request with it.
     const stamp = /updated_at: "([^"]+)"\s*}/.exec(query)![1];
     expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT/);
@@ -289,9 +301,14 @@ describe("LeagueApplicationRepository", () => {
           reviewStatus: "rejected",
           vesaAffinityScore: null,
           reviewNotes: null,
+          revisitAfterPlacements: false,
         },
         "reviewer-uuid",
-        { updatedAt: "u", reviewedAt: "2026-12-04T00:00:00+00:00" },
+        {
+          updatedAt: "u",
+          reviewedAt: "2026-12-04T00:00:00+00:00",
+          revisitAfterPlacements: false,
+        },
       ),
     ).toBeNull();
     expect(lastQuery()).toContain(
@@ -313,5 +330,96 @@ describe("LeagueApplicationRepository", () => {
       seasonId: "season-uuid",
       applicationFormId: "form-uuid",
     });
+  });
+
+  it("logs a flag change only if the flag can change, and changes it only if logged", async () => {
+    customQuerySpy.mockResolvedValue({ claim: { affected_rows: 1 } });
+    await expect(
+      repo.setRevisitFlag("team-uuid", true, "reviewer-uuid"),
+    ).resolves.toBe(true);
+    const query = lastQuery();
+    const order = ["lock:", "log:", "refused:", "claim:"].map((name) =>
+      query.indexOf(name),
+    );
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    const id = /object: \{id: "([^"]+)"/.exec(query)![1];
+    expect(query.slice(order[2], order[3])).toContain(
+      "revisit_after_placements: { _eq: false }",
+    );
+    expect(query.slice(order[3])).toContain(
+      `review_log: { id: { _eq: "${id}" } }`,
+    );
+    // Teams can't see the flag, so it mustn't make their edits stale.
+    expect(query).not.toContain("updated_at");
+    expect(query).not.toContain("reviewed_at");
+
+    customQuerySpy.mockResolvedValue({ claim: { affected_rows: 0 } });
+    await expect(
+      repo.setRevisitFlag("team-uuid", false, "reviewer-uuid"),
+    ).resolves.toBe(false);
+  });
+
+  it("reads the review log, with the backfilled first review", async () => {
+    const row = {
+      team_id: "team-uuid",
+      action: "review",
+      reviewer: { id: "p", discord_id: "d", display_name: "Alex" },
+      created_at: "2026-12-05T00:00:00Z",
+      status_before: null,
+      status_after: "waitlisted",
+      score_before: null,
+      score_after: "6.5",
+      notes_before: null,
+      notes_after: "Maybe",
+      revisit_before: null,
+      revisit_after: false,
+    };
+    customQuerySpy.mockResolvedValue({
+      league_application_review_log: [
+        { ...row, id: "1" },
+        {
+          ...row,
+          id: "2",
+          status_before: "pending",
+          status_after: "accepted",
+          score_before: "6.5",
+          notes_before: "Maybe",
+          notes_after: "Yes",
+          revisit_before: true,
+        },
+        {
+          ...row,
+          id: "3",
+          action: "flag",
+          status_after: null,
+          revisit_after: true,
+        },
+      ],
+    });
+    const [first, second, flag] = await repo.listReviewLog("team-uuid");
+    expect(first).toMatchObject({
+      action: "review",
+      reviewer: { name: "Alex" },
+      before: null,
+      after: { reviewStatus: "waitlisted", vesaAffinityScore: 6.5 },
+    });
+    expect(second).toMatchObject({
+      before: { reviewNotes: "Maybe", revisitAfterPlacements: true },
+      after: { reviewNotes: "Yes", revisitAfterPlacements: false },
+    });
+    expect(flag).toMatchObject({
+      action: "flag",
+      revisitAfterPlacements: true,
+    });
+  });
+
+  it("wipes a comment's text, only for its author and only once", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_application_comments: { returning: [] },
+    });
+    await expect(repo.deleteComment("c1", "p1")).resolves.toBeNull();
+    expect(lastQuery()).toContain('author_player_id: { _eq: "p1" }');
+    expect(lastQuery()).toContain("deleted_at: { _is_null: true }");
+    expect(lastQuery()).toContain('_set: { body: null, deleted_at: "now" }');
   });
 });

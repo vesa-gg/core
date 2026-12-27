@@ -27,9 +27,9 @@ export * from "./models/Role";
 export * from "./models/Scrims";
 export * from "./models/league-models";
 export * from "./models/league-schedule";
+export * from "./models/league-teams";
 export * from "./models/league-application";
 export * from "./models/league-signup-history";
-export * from "./models/league-teams";
 export * from "./models/overstatModels";
 
 // Services
@@ -54,6 +54,10 @@ export * from "./repositories/league-data.repository";
 export * from "./repositories/league-db.repository";
 export * from "./repositories/league-sheet.repository";
 export * from "./repositories/mirror-league.repository";
+export {
+  REVIEW_BOARD_SUBSCRIPTION,
+  toReviewBoardRows,
+} from "./repositories/review-board";
 
 // Utility
 export * from "./utility/time";

@@ -1,14 +1,14 @@
 # Players on two teams
 
-_Status: approved (2026-12-26), not built yet. Rules and details: [the spec](../specs/players-on-two-teams.md)._
+_Status: approved (2026-12-26) and built, except for roster changes, which add their own part. Rules and details: [the spec](../specs/players-on-two-teams.md)._
 
 _Depends on: [signup change requests](signup-change-requests.md) (built). It ships in parts, alongside [application review](application-review.md) and [roster changes](roster-changes.md)._
 
-## Problem
+## Problem (solved)
 
-Core refuses any signup, edit, request or approval that would put a player on two active teams in a season. When a player moves between teams, the new team can't even ask until the old one has let them go, so requests are refused over the order they were sent or approved in.
+Core refused any signup, edit, request or approval that would put a player on two active teams in a season. When a player moves between teams, the new team couldn't even ask until the old one had let them go, so requests were refused over the order they were sent or approved in.
 
-League scrim prio also assumes a player has one league team. Once a player can be on two, it could rank their scrim team too low.
+League scrim prio also assumed a player had one league team. Once a player could be on two, it could have ranked their scrim team too low.
 
 ## Users
 

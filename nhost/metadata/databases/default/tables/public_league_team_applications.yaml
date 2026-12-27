@@ -14,3 +14,18 @@ object_relationships:
   - name: submitted_by
     using:
       foreign_key_constraint_on: submitted_by_player_id
+array_relationships:
+  - name: comments
+    using:
+      foreign_key_constraint_on:
+        column: team_id
+        table:
+          name: league_application_comments
+          schema: public
+  - name: review_log
+    using:
+      foreign_key_constraint_on:
+        column: team_id
+        table:
+          name: league_application_review_log
+          schema: public

@@ -9,13 +9,13 @@ _Written 2026-12-18, last updated 2026-12-27, from core's code on `main` (plus t
 - `scrim_admin`: create scrims, scrim bans and prio. `scrim_staff`: compute and close scrims.
 - `manage_signups` (being renamed `manage_signups_scrims`, [ADR 0004](adr/0004-signup-permissions-are-split-into-scrims-and-league.md)): see scrim signups with MMR, change any team's scrim signup, sign up a player missing Overstat, ignore roster lock.
 - `manage_player_links`: see and set other players' Overstat links.
-- `league_admin`: league admin commands. `manage_seasons`: create and edit seasons. `manage_signups_league`: approve or deny signup change requests. `league_application_reviewer`: edit forms, read and review applications.
+- `league_admin`: league admin commands. `manage_seasons`: create and edit seasons. `manage_signups_league`: approve or deny signup change requests, read an application's signup history and review log. `league_application_reviewer`: edit forms, read, comment on and review applications.
 - `lobby_host` and `moderator` exist but no code checks them.
 - `manage_permissions`: grant and revoke. You can only grant or revoke a permission you hold yourself, and the last role holding `manage_permissions` can't lose it.
 
 ## Players
 
-- `players` is a directory of each Discord ID's latest name, Overstat ID and ELO. Signups, subs and bans refresh it. A signup or signup edit can refresh it even if it's then refused, for example because a player is on another team ([ADR 0005](adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md)). A sub request that fails core's checks writes nothing. Writing to it never puts anyone on a team.
+- `players` is a directory of each Discord ID's latest name, Overstat ID and ELO. Signups, subs and bans refresh it. A signup or signup edit can refresh it even if it's then refused, for example because another team has the same three players ([ADR 0005](adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md)). A sub request that fails core's checks writes nothing. Writing to it never puts anyone on a team.
 
 ## Scrims
 
@@ -44,9 +44,9 @@ _Written 2026-12-18, last updated 2026-12-27, from core's code on `main` (plus t
 
 See the [signup change requests spec](specs/signup-change-requests.md) for the full rules.
 
-- **Signing up:** three players, and whoever signs up must be one of them. All three must be in the League Discord (clients check). If the season has a form, the signup must include answers to that form, and the form must not have changed since the page loaded. A player can't be on another active team this season (dropped teams and rejected applications don't count). This is refused today, and [will become a flag, except when all three players match](specs/players-on-two-teams.md). Core tells the client when the team signed up (on time, after the prio window, or after the season started); it's worked out from the dates, not stored.
+- **Signing up:** three players, and whoever signs up must be one of them. All three must be in the League Discord (clients check). If the season has a form, the signup must include answers to that form, and the form must not have changed since the page loaded. A player can be on another active team this season (dropped teams and rejected applications don't count): the team is warned and has to confirm, and admins and reviewers see a flag. Two active teams with the same three players are refused. See [players on two teams](specs/players-on-two-teams.md). Core tells the client when the team signed up (on time, after the prio window, or after the season started); it's worked out from the dates, not stored.
 - **Forms:** questions live in Nhost. A form locks at its first submission; to change questions, copy it.
-- **Review:** reviewers set status (pending, accepted, waitlisted, rejected), one affinity score and notes. A review is refused if the application changed since it was loaded. Dropped teams can't be reviewed. Teams never see scores or notes.
+- **Review:** reviewers set status (pending, accepted, waitlisted, rejected), one affinity score (1 to 10, whole or half points) and notes, and can comment and flag a pending team to revisit after placements. A review is refused if the application changed since it was loaded, or if it changes nothing. Every review is kept in `league_application_review_log`. Dropped teams can't be reviewed. Teams only see their status. The rules are in the [application review spec](specs/application-review.md).
 - **Changing a signup:** before the prio deadline, players edit directly; from the deadline to season start, changes are requests for `manage_signups_league`; after the start, only existing requests can be edited or withdrawn. One open request per team. Every change goes in `league_team_signup_history`; a team's own edit to a reviewed application sends it back to pending. The sheet row is rewritten on each saved change.
 - **Dropping a team** is done by hand in the database (`league_teams.status = dropped`).
 

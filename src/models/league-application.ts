@@ -1,3 +1,5 @@
+import type { PlayerOnOtherTeam } from "./league-teams";
+
 /**
  * League applications: the questions a team answers when it signs up for a
  * season. Questions live in Nhost (league_application_forms and
@@ -91,6 +93,8 @@ export interface LeagueApplicationView {
 /** What reviewers see: the team's view plus the review. */
 export interface LeagueApplicationReviewView extends LeagueApplicationView {
   submittedByPlayerId: string;
+  /** Held to see how the team plays. Only a pending application can have it. */
+  revisitAfterPlacements: boolean;
   vesaAffinityScore: number | null;
   reviewNotes: string | null;
   reviewedByPlayerId: string | null;
@@ -101,6 +105,118 @@ export interface LeagueApplicationReview {
   reviewStatus: ApplicationReviewStatus;
   vesaAffinityScore: number | null;
   reviewNotes: string | null;
+  revisitAfterPlacements: boolean;
+}
+
+/** What a review is saved against: the application as the reviewer loaded it. */
+export interface LoadedApplicationVersion {
+  updatedAt: string;
+  reviewedAt: string | null;
+  revisitAfterPlacements: boolean;
+}
+
+/**
+ * When a team signed up, relative to the season:
+ * - "on_time": during the priority window
+ * - "after_prio_window": after the priority window but before the season
+ * - "season_started": the season has begun, so the team goes on the waitlist
+ */
+export type LeagueSignupTiming =
+  "on_time" | "after_prio_window" | "season_started";
+
+/** The one rule for whether a signup was late, at signup and in review. */
+export function signupTiming(
+  submittedAt: Date,
+  season: { signupPrioEndDate: string; startDate: string },
+): LeagueSignupTiming {
+  if (new Date(season.startDate) < submittedAt) {
+    return "season_started";
+  }
+  if (new Date(season.signupPrioEndDate) < submittedAt) {
+    return "after_prio_window";
+  }
+  return "on_time";
+}
+
+/** A player as the review page names them. */
+export interface ReviewerRef {
+  playerId: string;
+  discordId: string;
+  name: string | null;
+}
+
+/** A reviewer's comment on an application. Teams never see it. */
+export interface LeagueApplicationComment {
+  id: string;
+  teamId: string;
+  author: ReviewerRef;
+  /** Null once deleted. */
+  body: string | null;
+  createdAt: string;
+  deletedAt: string | null;
+}
+
+/** What a review log entry records of the application before or after a review. */
+export interface LoggedReview {
+  reviewStatus: ApplicationReviewStatus;
+  vesaAffinityScore: number | null;
+  reviewNotes: string | null;
+  revisitAfterPlacements: boolean;
+}
+
+/** One row of league_application_review_log. */
+export type ReviewLogEntry = {
+  id: string;
+  teamId: string;
+  /** Null for a review whose reviewer wasn't recorded. */
+  reviewer: ReviewerRef | null;
+  createdAt: string;
+} & (
+  | {
+      action: "review";
+      /** Null for the latest review from before the log was kept. */
+      before: LoggedReview | null;
+      after: LoggedReview;
+    }
+  /** The placements flag set or cleared on its own. */
+  | { action: "flag"; revisitAfterPlacements: boolean }
+);
+
+/** A season on the review page's picker. */
+export interface LeagueApplicationSeason {
+  id: string;
+  name: string;
+  signupEndDate: string;
+  /** Teams that have dropped aren't counted. */
+  applicationCount: number;
+}
+
+/**
+ * One row of the live review list: every flag and column the list shows, and
+ * enough to tell when an open application changed. Answers and notes aren't
+ * included; the page loads those itself.
+ */
+export interface ReviewBoardRow {
+  teamId: string;
+  teamName: string;
+  submittedAt: string;
+  updatedAt: string;
+  timing: LeagueSignupTiming;
+  reviewStatus: ApplicationReviewStatus;
+  vesaAffinityScore: number | null;
+  revisitAfterPlacements: boolean;
+  reviewedAt: string | null;
+  reviewedBy: ReviewerRef | null;
+  /** The signup changed after its last review. */
+  changedSinceReview: boolean;
+  /** When the signup last changed, and how; null if it never has. */
+  lastChange: { at: string; source: "team_edit" | "approved_request" } | null;
+  commentCount: number;
+  /** Moves when a comment is posted or deleted. */
+  commentsChangedAt: string | null;
+  /** The team's open signup change request, if any. */
+  openRequestId: string | null;
+  playersOnOtherTeams: PlayerOnOtherTeam[];
 }
 
 export class LeagueApplicationValidationError extends Error {

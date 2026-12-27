@@ -1,4 +1,8 @@
 import {
+  LeagueTeamRoster,
+  PlayersOnOtherTeamsError,
+} from "../../src/models/league-teams";
+import {
   applicationForm,
   validAnswers,
 } from "../mocks/league-application-form.mock";
@@ -99,7 +103,7 @@ describe("LeagueService signup edits", () => {
     overstat = provideMagickalMock(OverstatService);
     overstat.resolvePlayerOverstatLinks.mockImplementation(async (p) => p);
     requests = {
-      refusePlayersOnOtherTeams: jest.fn().mockResolvedValue(undefined),
+      listTeamRosters: jest.fn().mockResolvedValue([]),
       createSignupEditRequest: jest.fn().mockResolvedValue("req-1"),
       getSignupEditRequest: jest.fn(),
       listTeamSignupEditRequests: jest.fn().mockResolvedValue([]),
@@ -207,6 +211,7 @@ describe("LeagueService signup edits", () => {
       expect(result).toEqual({
         status: "saved",
         updatedAt: "new-stamp",
+        playersOnOtherTeams: [],
         players: edit().players,
       });
       expect(repository.updateSignup).toHaveBeenCalledWith(
@@ -374,6 +379,7 @@ describe("LeagueService signup edits", () => {
       expect(result).toEqual({
         status: "requested",
         requestId: "req-1",
+        playersOnOtherTeams: [],
         players: [player(1), player(2), player(4)],
       });
       expect(repository.updateSignup).not.toHaveBeenCalled();
@@ -389,27 +395,6 @@ describe("LeagueService signup edits", () => {
         }),
       });
       expect(overstat.resolvePlayerOverstatLinks).toHaveBeenCalled();
-      expect(requests.refusePlayersOnOtherTeams).toHaveBeenCalledWith(
-        stored().seasonId,
-        ["player1id", "player2id", "player4id"],
-        "team-uuid",
-      );
-    });
-
-    it("refuses a request naming a player on another team, without storing it", async () => {
-      requests.refusePlayersOnOtherTeams.mockRejectedValueOnce(
-        new Error("Player 4 is already on Early Birds this season."),
-      );
-      await expect(
-        service.editSignup(
-          "team-uuid",
-          edit({ players: [player(1), player(2), player(4)] }),
-          editor,
-          LOADED,
-          AFTER_PRIO,
-        ),
-      ).rejects.toThrow(/already on Early Birds/);
-      expect(requests.createSignupEditRequest).not.toHaveBeenCalled();
     });
 
     it("refuses a request that breaks a signup rule", async () => {
@@ -443,6 +428,79 @@ describe("LeagueService signup edits", () => {
       await expect(
         bare.editSignup("team-uuid", edit(), editor, LOADED, AFTER_PRIO),
       ).rejects.toThrow(/editRequests/);
+    });
+  });
+
+  describe("players on two teams", () => {
+    const hawks = (...n: number[]): LeagueTeamRoster => ({
+      teamId: "hawks",
+      teamName: "Hawks",
+      reviewStatus: "accepted",
+      players: n.map((i) => ({
+        discordId: player(i).discordId,
+        name: player(i).name,
+      })),
+    });
+    const withFour = { players: [player(1), player(2), player(4)] };
+    const flag = [
+      {
+        player: { discordId: "player4id", name: "Player 4" },
+        teamName: "Hawks",
+      },
+    ];
+
+    it.each([
+      ["edit", NOW],
+      ["request", AFTER_PRIO],
+    ])(
+      "warns the team before an %s, and goes ahead once confirmed",
+      async (_, now) => {
+        requests.listTeamRosters.mockResolvedValue([hawks(4, 5, 6)]);
+        await expect(
+          service.editSignup("team-uuid", edit(withFour), editor, LOADED, now),
+        ).rejects.toThrow(PlayersOnOtherTeamsError);
+        expect(repository.updateSignup).not.toHaveBeenCalled();
+        expect(requests.createSignupEditRequest).not.toHaveBeenCalled();
+
+        await expect(
+          service.editSignup(
+            "team-uuid",
+            edit({ ...withFour, confirmPlayersOnOtherTeams: true }),
+            editor,
+            LOADED,
+            now,
+          ),
+          // The other team's review status isn't theirs to see.
+        ).resolves.toMatchObject({ playersOnOtherTeams: flag });
+      },
+    );
+
+    it("refuses a change that copies another active team, even confirmed", async () => {
+      requests.listTeamRosters.mockResolvedValue([hawks(4, 2, 1)]);
+      for (const now of [NOW, AFTER_PRIO]) {
+        await expect(
+          service.editSignup(
+            "team-uuid",
+            edit({ ...withFour, confirmPlayersOnOtherTeams: true }),
+            editor,
+            LOADED,
+            now,
+          ),
+        ).rejects.toThrow("Hawks already has the same three players");
+      }
+      expect(requests.createSignupEditRequest).not.toHaveBeenCalled();
+      expect(repository.updateSignup).not.toHaveBeenCalled();
+    });
+
+    it("shows the team which of its players are on another team", async () => {
+      requests.listTeamRosters.mockResolvedValue([hawks(3, 5, 6)]);
+      const view = await service.getTeamSignup(editor, "team-uuid", NOW);
+      expect(view.playersOnOtherTeams).toEqual([
+        {
+          player: { discordId: "player3id", name: "Player 3" },
+          teamName: "Hawks",
+        },
+      ]);
     });
   });
 
@@ -538,6 +596,45 @@ describe("LeagueService signup edits", () => {
       ).rejects.toThrow(/changed after this request/);
       expect(requests.setSignupEditRequestStatus).not.toHaveBeenCalled();
       expect(repository.updateSignup).not.toHaveBeenCalled();
+    });
+
+    it("flags a pending request's players who are on another active team", async () => {
+      requests.listSignupEditRequests.mockResolvedValue([
+        request(),
+        request({ id: "req-0", status: "denied" }),
+      ]);
+      const teamOf = (
+        teamId: string,
+        reviewStatus: LeagueTeamRoster["reviewStatus"],
+      ): LeagueTeamRoster => ({
+        teamId,
+        teamName: teamId,
+        reviewStatus,
+        players: [{ discordId: "player4id", name: "Player 4" }],
+      });
+      requests.listTeamRosters.mockResolvedValue([
+        teamOf("hawks", "waitlisted"),
+        teamOf("jays", "rejected"),
+        teamOf("team-uuid", "pending"),
+      ]);
+      const listed = await service.listSignupEditRequests(
+        admin,
+        "season-uuid",
+        "all",
+      );
+      expect(listed.map((r) => r.playersOnOtherTeams)).toEqual([
+        [
+          {
+            player: { discordId: "player4id", name: "Player 4" },
+            team: {
+              teamId: "hawks",
+              teamName: "hawks",
+              reviewStatus: "waitlisted",
+            },
+          },
+        ],
+        [],
+      ]);
     });
 
     it("leaves the request pending when applying it fails, with the error", async () => {

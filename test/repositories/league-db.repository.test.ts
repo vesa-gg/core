@@ -1,4 +1,7 @@
-import { LeagueTeamRoster } from "../../src/models/league-teams";
+import {
+  LeagueTeamRoster,
+  PlayersOnOtherTeamsError,
+} from "../../src/models/league-teams";
 import { LeagueDbRepository } from "../../src/repositories/league-db.repository";
 import {
   RosterChangeData,
@@ -138,7 +141,7 @@ describe("LeagueDbRepository", () => {
 
     insertLeagueSignupSpy = jest
       .spyOn(mockDb, "insertLeagueSignup")
-      .mockResolvedValue({ teamId: "team-uuid", signupNumber: 1 });
+      .mockResolvedValue("team-uuid");
 
     getLeagueTeamIdByNameSpy = jest
       .spyOn(mockDb, "getLeagueTeamIdByName")
@@ -234,17 +237,77 @@ describe("LeagueDbRepository", () => {
       );
     });
 
-    it("Should return the signupNumber from insertLeagueSignup", async () => {
-      insertLeagueSignupSpy.mockResolvedValue({
-        teamId: "team-uuid",
-        signupNumber: 5,
-      });
+    const roster = (
+      teamName: string,
+      ids: string[],
+      reviewStatus: LeagueTeamRoster["reviewStatus"] = "pending",
+    ): LeagueTeamRoster => ({
+      teamId: `${teamName}-uuid`,
+      teamName,
+      reviewStatus,
+      players: ids.map((discordId) => ({ discordId, name: `${discordId}!` })),
+    });
+
+    it("Should number the signup after the active teams already in", async () => {
+      getLeagueTeamRostersSpy.mockResolvedValue([
+        roster("A", ["a1", "a2", "a3"]),
+        roster("B", ["b1", "b2", "b3"], null),
+        roster("C", ["c1", "c2", "c3"], "rejected"),
+      ]);
 
       const result = await repo.writeSignup(signupData);
 
-      expect(result?.rowNumber).toBe(5);
+      expect(result?.rowNumber).toBe(3);
       // So the website can link straight to the team's application.
       expect(result?.teamId).toBe("team-uuid");
+      expect(result?.playersOnOtherTeams).toEqual([]);
+    });
+
+    it("Should refuse the same three players as another active team, confirmed or not", async () => {
+      getLeagueTeamRostersSpy.mockResolvedValue([
+        roster("Hawks", ["player3id", "player1id", "player2id"], "accepted"),
+      ]);
+      await expect(
+        repo.writeSignup({ ...signupData, confirmPlayersOnOtherTeams: true }),
+      ).rejects.toThrow(
+        "Hawks already has the same three players this season. If that team is yours, it's already signed up.",
+      );
+      expect(insertLeagueSignupSpy).not.toHaveBeenCalled();
+    });
+
+    it("Should save a player who's on another active team only once confirmed", async () => {
+      getLeagueTeamRostersSpy.mockResolvedValue([
+        roster("Hawks", ["player1id", "x", "y"], "waitlisted"),
+      ]);
+      const error = await repo.writeSignup(signupData).catch((e) => e);
+      expect(error).toBeInstanceOf(PlayersOnOtherTeamsError);
+      expect(error.message).toBe("player1id! is already on Hawks this season.");
+      expect(insertLeagueSignupSpy).not.toHaveBeenCalled();
+
+      const saved = await repo.writeSignup({
+        ...signupData,
+        confirmPlayersOnOtherTeams: true,
+      });
+      expect(insertLeagueSignupSpy).toHaveBeenCalledTimes(1);
+      expect(saved?.playersOnOtherTeams).toEqual([
+        {
+          player: { discordId: "player1id", name: "player1id!" },
+          team: {
+            teamId: "Hawks-uuid",
+            teamName: "Hawks",
+            reviewStatus: "waitlisted",
+          },
+        },
+      ]);
+    });
+
+    it("Should let a rejected team's players sign up again", async () => {
+      getLeagueTeamRostersSpy.mockResolvedValue([
+        roster("Hawks", ["player1id", "player2id", "player3id"], "rejected"),
+      ]);
+      await expect(repo.writeSignup(signupData)).resolves.toMatchObject({
+        teamId: "team-uuid",
+      });
     });
 
     it("Should return correct seasonInfo", async () => {
@@ -654,22 +717,6 @@ describe("LeagueDbRepository", () => {
       ]);
       const request = await repo.getSignupEditRequest("req-1");
       expect(request?.proposed).toEqual(proposed);
-    });
-
-    it("checks a request's players by Discord ID", async () => {
-      const refuseSpy = jest
-        .spyOn(mockDb, "refuseDiscordIdsOnOtherTeams")
-        .mockResolvedValue(undefined);
-      await repo.refusePlayersOnOtherTeams(
-        "season-uuid",
-        ["player1id", "player2id", "player3id"],
-        "team-uuid",
-      );
-      expect(refuseSpy).toHaveBeenCalledWith(
-        "season-uuid",
-        ["player1id", "player2id", "player3id"],
-        "team-uuid",
-      );
     });
   });
 });

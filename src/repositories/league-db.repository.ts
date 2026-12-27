@@ -6,10 +6,7 @@ import {
   SheetsPlayer,
   VesaDivision,
 } from "../models/league-models";
-import {
-  LeagueSignupEditRequestRow,
-  LeagueTeamPlayerInsert,
-} from "../db/table.interfaces";
+import { LeagueTeamPlayerInsert } from "../db/table.interfaces";
 import {
   SignupHistoryEntry,
   SignupSnapshot,
@@ -22,7 +19,19 @@ import {
   signupHistoryInsert,
   toSignupHistoryEntry,
 } from "./signup-history";
-import { LeagueTeamRef } from "../models/league-teams";
+import {
+  enumFromName,
+  storedProposal,
+  toSignupEditRequest,
+} from "./signup-edit-request";
+import {
+  findPlayersOnOtherTeams,
+  findTeamWithSamePlayers,
+  LeagueTeamRef,
+  LeagueTeamRoster,
+  PlayersOnOtherTeamsError,
+  sameTeamMessage,
+} from "../models/league-teams";
 
 const FORM_CHANGED =
   "The application questions changed while you were filling them in. Reload the page and check your answers.";
@@ -104,12 +113,30 @@ export class LeagueDbRepository
       );
     }
 
+    // Checked just before saving, so a retried or repeated signup can't make
+    // a second team, and nothing that can fail runs after the team is saved.
+    const teams = await this.db.getLeagueTeamRosters(activeSeason.id);
+    const sameTeam = findTeamWithSamePlayers(teams, playerDiscordIds, null);
+    if (sameTeam) {
+      throw new Error(
+        `${sameTeamMessage(sameTeam)} If that team is yours, it's already signed up.`,
+      );
+    }
+    const playersOnOtherTeams = findPlayersOnOtherTeams(
+      teams,
+      playerDiscordIds,
+      null,
+    );
+    if (playersOnOtherTeams.length > 0 && !data.confirmPlayersOnOtherTeams) {
+      throw new PlayersOnOtherTeamsError(playersOnOtherTeams);
+    }
+
     const submitter = application
       ? [dbPlayer1, dbPlayer2, dbPlayer3][
           playerDiscordIds.indexOf(data.submittedByDiscordId!)
         ]
       : null;
-    const { teamId, signupNumber } = await this.db
+    const teamId = await this.db
       .insertLeagueSignup(
         activeSeason.id,
         {
@@ -174,8 +201,12 @@ export class LeagueDbRepository
       });
 
     return {
-      rowNumber: signupNumber,
+      // Teams signed up before this one, plus this one. Two signups at the
+      // same moment can share a number; it's only used in the signup reply.
+      rowNumber:
+        teams.filter((team) => team.reviewStatus !== "rejected").length + 1,
       teamId,
+      playersOnOtherTeams,
       seasonInfo: {
         signupPrioEndDate: activeSeason.signupPrioEndDate,
         startDate: activeSeason.startDate,
@@ -260,10 +291,14 @@ export class LeagueDbRepository
         "Failed to resolve all three players — each player must have a unique Discord ID.",
       );
     }
+    await this.refuseSameTeam(
+      data.previous.seasonId,
+      players.map((player) => player.discordId),
+      data.previous.teamId,
+    );
     const history = await signupHistoryInsert(this.db, data.history);
     const updatedAt = await this.db.updateLeagueSignup(
       data.previous.teamId,
-      data.previous.seasonId,
       {
         teamName: data.teamName,
         daysUnableToPlay: data.teamNoDays,
@@ -286,16 +321,21 @@ export class LeagueDbRepository
     return { updatedAt };
   }
 
-  async refusePlayersOnOtherTeams(
+  async listTeamRosters(seasonId: string): Promise<LeagueTeamRoster[]> {
+    return this.db.getLeagueTeamRosters(seasonId);
+  }
+
+  /** Throws when another active team this season has these same three players. */
+  private async refuseSameTeam(
     seasonId: string,
     discordIds: string[],
     exceptTeamId: string,
   ): Promise<void> {
-    await this.db.refuseDiscordIdsOnOtherTeams(
-      seasonId,
-      discordIds,
-      exceptTeamId,
-    );
+    const teams = await this.db.getLeagueTeamRosters(seasonId);
+    const sameTeam = findTeamWithSamePlayers(teams, discordIds, exceptTeamId);
+    if (sameTeam) {
+      throw new Error(sameTeamMessage(sameTeam));
+    }
   }
 
   async createSignupEditRequest(request: {
@@ -513,89 +553,5 @@ function teamPlayerRow(
     prevSeasonDivision: VesaDivision[player.previous_season_vesa_division],
     prevSeasonTeamName: player.previous_season_team_name?.trim() || null,
     elo: player.elo ?? null,
-  };
-}
-
-/** A numeric enum's value from its stored name ("Gold" -> PlayerRank.Gold). */
-function enumFromName<E extends Record<string, string | number>>(
-  enumObject: E,
-  name: string,
-  what: string,
-): E[keyof E] {
-  const value = Object.prototype.hasOwnProperty.call(enumObject, name)
-    ? enumObject[name as keyof E]
-    : undefined;
-  if (typeof value !== "number") {
-    throw new Error(`Unknown stored ${what}: ${name}`);
-  }
-  return value;
-}
-
-/**
- * A proposal as stored in league_signup_edit_requests.proposed: rank,
- * platform and division by name ("Gold", "pc", "Division2"), like
- * league_team_players, so reordering an enum can't change what an old
- * request says.
- */
-function storedProposal(proposal: SignupEditProposal): unknown {
-  return {
-    ...proposal,
-    players: proposal.players.map((player) => ({
-      ...player,
-      rank: PlayerRank[player.rank],
-      platform: Platform[player.platform],
-      previous_season_vesa_division:
-        VesaDivision[player.previous_season_vesa_division],
-    })),
-  };
-}
-
-/** A stored proposal back as the service uses it (see storedProposal). */
-function proposalFromStored(stored: unknown): SignupEditProposal {
-  const proposal = stored as Omit<SignupEditProposal, "players"> & {
-    players: (Omit<
-      SheetsPlayer,
-      "rank" | "platform" | "previous_season_vesa_division"
-    > & {
-      rank: string;
-      platform: string;
-      previous_season_vesa_division: string;
-    })[];
-  };
-  return {
-    ...proposal,
-    players: proposal.players.map((player) => ({
-      ...player,
-      rank: enumFromName(PlayerRank, player.rank, "rank"),
-      platform: enumFromName(Platform, player.platform, "platform"),
-      previous_season_vesa_division: enumFromName(
-        VesaDivision,
-        player.previous_season_vesa_division,
-        "division",
-      ),
-    })) as SignupEditProposal["players"],
-  };
-}
-
-function toSignupEditRequest(
-  row: LeagueSignupEditRequestRow,
-): SignupEditRequest {
-  return {
-    id: row.id,
-    teamId: row.teamId,
-    teamName: row.teamName,
-    seasonId: row.seasonId,
-    requestedBy: {
-      discordId: row.requestedByDiscordId,
-      name: row.requestedByName,
-    },
-    requestedAt: row.requestedAt,
-    previous: row.previous as SignupSnapshot,
-    proposed: proposalFromStored(row.proposed),
-    baseUpdatedAt: row.baseUpdatedAt,
-    status: row.status,
-    decidedBy: row.decidedByName,
-    decidedAt: row.decidedAt,
-    decisionNote: row.decisionNote,
   };
 }

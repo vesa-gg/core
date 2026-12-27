@@ -1,8 +1,8 @@
 # Spec: players on two teams
 
-_Status: approved (2026-12-26, decided by the Head of League), not built yet. Brief: [players on two teams](../features/players-on-two-teams.md). ADR: [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md)._
+_Status: approved (2026-12-26, decided by the Head of League) and built, except the [roster change part](#rollout-and-testing). Brief: [players on two teams](../features/players-on-two-teams.md). ADR: [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md)._
 
-Today core refuses any signup, edit, request or approval that would put a player on two active teams in a season. This becomes a flag, so a player can move between teams in quick succession without requests being refused over the order they arrive in.
+Core used to refuse any signup, edit, request or approval that would put a player on two active teams in a season. It's now a flag, so a player can move between teams in quick succession without requests being refused over the order they arrive in.
 
 ## What's allowed
 
@@ -28,12 +28,12 @@ Two active teams can't have the same three players. That's one team entered twic
 
 ## League scrim prio
 
-League scrims rank a team by how many of its players share a league team ([business rules](../business-rules.md#prio-and-bans)). The lookup keeps one team per player, so for a player on two teams it uses whichever was read last. Three teammates could drop from tier 5 to tier 4 because one of them is also joining another team.
+League scrims rank a team by how many of its players share a league team ([business rules](../business-rules.md#prio-and-bans)). The lookup used to keep one team per player, so for a player on two teams it used whichever was read last. Three teammates could drop from tier 5 to tier 4 because one of them is also joining another team.
 
-There are two versions of the lookup, and both have the problem:
+There are two versions of the lookup, and both had the problem:
 
-- **The roster sheet** (`LeagueSheetRepository.getRosterDiscordIds`), which the bot uses today. It only goes wrong if admins list the player under both teams.
-- **Nhost** (`getLeagueRosterMap` in `src/db/db.ts`). It also counts dropped and rejected teams, so a player who left one of those for a new team can already be counted for the old one. The bot starts using it with the [Nhost-first bot release](sub-requests.md#bot-release-nhost-first-shared), and counting those teams until this fix ships is accepted.
+- **The roster sheet** (`LeagueSheetRepository.getRosterDiscordIds`), which the bot uses today. It only went wrong if admins listed the player under both teams.
+- **Nhost** (`LeagueDbRepository.getRosterDiscordIds`). It also counted dropped and rejected teams, so a player who left one of those for a new team could be counted for the old one. The bot starts using it with the [Nhost-first bot release](sub-requests.md#bot-release-nhost-first-shared).
 
 The rule:
 
@@ -53,7 +53,7 @@ The rule:
 - If two different pairs share a team (one player with each of the other two), it's still tier 4. The reason shown names the team that comes first alphabetically, so it doesn't change between runs.
 - Low prio still drops the team to -1.
 
-It changes `getRosterDiscordIds` everywhere it's defined (the `LeagueDataRepository` interface, `LeagueDbRepository`, `LeagueSheetRepository`, `MirrorLeagueRepository` and `LeagueService`), `getLeagueRosterMap` in `src/db/db.ts`, and in `src/services/prio.ts` `getLeagueTierInfo` and the code that calls it. It needs a bot release, no migration.
+The tier is worked out in `getLeagueTierInfo` (`src/services/prio.ts`). It needs a bot release, no migration.
 
 ## Rollout and testing
 
@@ -63,14 +63,7 @@ It ships in three parts, with no migration:
 2. **The signup part** (signups, direct edits, change requests and reviews) ships together with [application review](application-review.md). If it shipped earlier, nobody would see the flag on new signups and direct edits. If it shipped later, taking back a rejection could leave two teams sharing a player, and today's check would refuse every edit that keeps that player.
 3. **The roster change part** ships with [roster changes](roster-changes.md), which must not ship before the signup part: approving a roster change can put a player on two teams, and today's check would then refuse every signup change that keeps that player.
 
-The signup part changes, in core:
-
-- **The checks in `src/db/db.ts`:** `insertLeagueSignup` (new signups), `updateLeagueSignup` (direct edits and approvals), and the helpers `refusePlayersOnOtherTeams`, `refuseDiscordIdsOnOtherTeams` (sending a change request, and answer edits by a rejected team), `refuseOnOtherTeams` and `throwIfPlayersTaken`.
-- **The repositories that pass them on:** `refusePlayersOnOtherTeams` in `LeagueDbRepository`, `LeagueApplicationRepository` and the `SignupEditRequestStore` interface.
-- **`LeagueService`:** `signup`, `getTeamSignup` and `editSignup` (the team's warning), `listSignupEditRequests` (the admin's flag) and `approveSignupEditRequest`.
-- **`LeagueApplicationService`:** `editTeamApplication`, `listApplicationsForReview` and `getApplicationForReview` (the reviewer's flag), and `reviewApplication`, which checks nothing about other teams today, so its refusal and warning are new.
-
-The website adds the warning and the flags.
+In core, `src/models/league-teams.ts` works out who's on two teams and which teams have the same three players, and `LeagueService` and `LeagueApplicationService` use it for every action above. A client gets `PlayersOnOtherTeamsError` (with the players) when a team or reviewer has to confirm, and sends the same action again with `confirmPlayersOnOtherTeams`.
 
 Tests:
 

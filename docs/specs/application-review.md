@@ -1,6 +1,6 @@
 # Spec: application review
 
-_Status: approved (2026-12-26), not built yet. Brief: [application review](../features/application-review.md). Builds on [signup change requests](signup-change-requests.md), which owns review status, `league_team_signup_history` and the "changed since review" flag. ADR: one in VESAWeb, for relaying the live list through the Worker (to be written)._
+_Status: approved (2026-12-26) and built. Brief: [application review](../features/application-review.md). Builds on [signup change requests](signup-change-requests.md), which owns review status, `league_team_signup_history` and the "changed since review" flag. ADR: one in VESAWeb, for relaying the live list through the Worker (to be written)._
 
 ## Who
 
@@ -47,7 +47,7 @@ Core checks the permission on every call. The website only decides what to show.
 - Reviewers can set or change the review of any team that hasn't dropped, whatever its current status.
 - Reviewing has no deadline. Reviewers can still change a review once signups have closed, and once placements have been played.
 - Dropped teams can't be reviewed, as [today](../business-rules.md). Dropped is the team's own status (`league_teams.status`), separate from the review status: the team has left the season.
-- The score is 1 to 10, whole or half points, or left empty. Core checks it; today it takes any number.
+- The score is 1 to 10, whole or half points, or left empty. Core checks it.
 - Taking back a rejection: rejecting a team frees its players to sign up on another team. If a reviewer changes a rejected team to any other status and one of its players is now on another active team this season, the page warns the reviewer, naming the player and the other team, and saves once they confirm. The team is then flagged (see [players on two teams](#players-on-two-teams)). If all three of its players are now together on another active team, core refuses the save instead: that would be the same team twice.
 - A change takes effect for the team straight away on My Application, as today.
 - Every saved review writes a review log entry (below), even when only the notes changed. A save that changes nothing is refused, unless the application changed since its last review: then the reviewer can confirm the review as it is, which clears the "changed since review" flag and is logged.
@@ -92,14 +92,12 @@ Entries are written in the same transaction as the change (a database trigger fo
 
 ## Data changes
 
-One migration, numbered after main's latest (for example `1797000000400`):
+One migration, `1797000000500_league_application_reviews`:
 
 - `league_team_applications.revisit_after_placements` (boolean, default false).
 - `league_application_review_log`, as above.
 - `league_application_comments`: team, author, body, `created_at`, `deleted_at`. A check keeps the two in step: a comment has text or a `deleted_at`, never both or neither.
 - Hasura metadata for the new columns, tables and relationships.
-
-The draft branch `feature/league-application-review` is reworked to this spec: its claim columns and its `answers_edited` events are dropped (the signup history covers team changes), and its migration is renumbered.
 
 ## Rules and edge cases
 
