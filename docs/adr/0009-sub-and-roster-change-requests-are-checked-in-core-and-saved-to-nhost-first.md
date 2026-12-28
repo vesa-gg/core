@@ -1,6 +1,6 @@
 # 0009. Sub and roster change requests are checked in core and saved to Nhost first
 
-_Status: accepted (proposed 2026-12-18, accepted 2026-12-25), not built yet. Features: [sub requests](../features/sub-requests.md) and [roster changes](../features/roster-changes.md)._
+_Status: accepted (proposed 2026-12-18, accepted 2026-12-25). Saving to Nhost first is live since bot v2.3.0, and the League Discord check since v2.3.1. The other new hard checks, and updating the sheet on each decision, come with sub requests and roster changes, which aren't built yet. Features: [sub requests](../features/sub-requests.md) and [roster changes](../features/roster-changes.md)._
 
 ## Context
 

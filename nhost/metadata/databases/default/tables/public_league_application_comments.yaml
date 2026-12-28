@@ -1,0 +1,10 @@
+table:
+  name: league_application_comments
+  schema: public
+object_relationships:
+  - name: application
+    using:
+      foreign_key_constraint_on: team_id
+  - name: author
+    using:
+      foreign_key_constraint_on: author_player_id

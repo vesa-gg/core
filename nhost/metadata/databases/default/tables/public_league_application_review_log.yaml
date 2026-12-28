@@ -1,0 +1,10 @@
+table:
+  name: league_application_review_log
+  schema: public
+object_relationships:
+  - name: application
+    using:
+      foreign_key_constraint_on: team_id
+  - name: reviewer
+    using:
+      foreign_key_constraint_on: reviewer_player_id

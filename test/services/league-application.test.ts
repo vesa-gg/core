@@ -8,7 +8,14 @@ import {
   LeagueApplicationRepository,
   StoredLeagueApplication,
 } from "../../src/repositories/league-application.repository";
-import { LeagueApplicationValidationError } from "../../src/models/league-application";
+import {
+  LeagueApplicationValidationError,
+  ReviewBoardRow,
+} from "../../src/models/league-application";
+import {
+  LeagueTeamRoster,
+  PlayersOnOtherTeamsError,
+} from "../../src/models/league-teams";
 import { Player } from "../../src/models/Player";
 import { SignupHistoryEntry } from "../../src/models/league-signup-history";
 import { DbMock } from "../mocks/db.mock";
@@ -35,7 +42,11 @@ describe("LeagueApplicationService", () => {
   const now = new Date("2026-12-10T00:00:00Z");
   // stored()'s updatedAt, as a player or reviewer would have loaded it.
   const loadedAt = "2026-12-01T00:00:00Z";
-  const loaded = { updatedAt: loadedAt, reviewedAt: null };
+  const loaded = {
+    updatedAt: loadedAt,
+    reviewedAt: null,
+    revisitAfterPlacements: false,
+  };
 
   function stored(
     overrides: Partial<StoredLeagueApplication> = {},
@@ -50,6 +61,7 @@ describe("LeagueApplicationService", () => {
       submittedByPlayerId: "p1",
       vesaAffinityScore: 7,
       reviewNotes: "Strong team",
+      revisitAfterPlacements: false,
       reviewedByPlayerId: null,
       reviewedAt: null,
       seasonId: "season-uuid",
@@ -58,9 +70,17 @@ describe("LeagueApplicationService", () => {
       teamName: "Night Owls",
       teamStatus: "pending",
       playerDiscordIds: ["d1", "d2", "d3"],
+      players: [],
       ...overrides,
     };
   }
+
+  const rosterOf = (teamName: string, ...ids: string[]): LeagueTeamRoster => ({
+    teamId: teamName,
+    teamName,
+    reviewStatus: "accepted",
+    players: ids.map((discordId) => ({ discordId, name: discordId })),
+  });
 
   beforeEach(() => {
     db = new DbMock();
@@ -324,13 +344,13 @@ describe("LeagueApplicationService", () => {
       expect(sheetSync.syncTeam).not.toHaveBeenCalled();
     });
 
-    it("checks a rejected team's players before putting it back in the season", async () => {
+    it("refuses to put a rejected team back while its players are all on another", async () => {
       jest
         .spyOn(repo, "getApplication")
         .mockResolvedValue(stored({ reviewStatus: "rejected" }));
-      const refuseSpy = jest
-        .spyOn(repo, "refusePlayersOnOtherTeams")
-        .mockRejectedValue(new Error("Ace is already on Hawks this season."));
+      jest
+        .spyOn(repo, "listTeamRosters")
+        .mockResolvedValue([rosterOf("Hawks", "d1", "d2", "d3")]);
       const updateSpy = jest.spyOn(repo, "updateAnswers");
       await expect(
         service.editTeamApplication(
@@ -339,29 +359,32 @@ describe("LeagueApplicationService", () => {
           { ...validAnswers(), howFoundVesa: "A friend" },
           loadedAt,
           now,
+          { confirmPlayersOnOtherTeams: true },
         ),
-      ).rejects.toThrow("already on Hawks");
-      expect(refuseSpy).toHaveBeenCalledWith(
-        stored().seasonId,
-        stored().playerDiscordIds,
-        "team-uuid",
-      );
+      ).rejects.toThrow("Hawks already has the same three players");
       expect(updateSpy).not.toHaveBeenCalled();
     });
 
-    it("doesn't check the roster again for a team that was never rejected", async () => {
-      const refuseSpy = jest.spyOn(repo, "refusePlayersOnOtherTeams");
+    it("saves an edit with a player on another team once the team confirms", async () => {
       jest
+        .spyOn(repo, "listTeamRosters")
+        .mockResolvedValue([rosterOf("Hawks", "d1", "x", "y")]);
+      const updateSpy = jest
         .spyOn(repo, "updateAnswers")
         .mockResolvedValue("2026-12-09T00:00:00Z");
-      await service.editTeamApplication(
-        player,
-        "team-uuid",
-        { ...validAnswers(), howFoundVesa: "A friend" },
-        loadedAt,
-        now,
-      );
-      expect(refuseSpy).not.toHaveBeenCalled();
+      const save = (options?: { confirmPlayersOnOtherTeams: boolean }) =>
+        service.editTeamApplication(
+          player,
+          "team-uuid",
+          { ...validAnswers(), howFoundVesa: "A friend" },
+          loadedAt,
+          now,
+          options,
+        );
+      await expect(save()).rejects.toThrow(PlayersOnOtherTeamsError);
+      expect(updateSpy).not.toHaveBeenCalled();
+      await save({ confirmPlayersOnOtherTeams: true });
+      expect(updateSpy).toHaveBeenCalledTimes(1);
     });
 
     it("refuses an edit that changes nothing", async () => {
@@ -423,6 +446,11 @@ describe("LeagueApplicationService", () => {
 
     it("flags applications changed since their last review, against the reviewed version", async () => {
       canSpy.mockResolvedValue(true);
+      jest.spyOn(repo, "getReviewBoard").mockResolvedValue(
+        ["team-uuid", "never-reviewed"].map((teamId) => ({
+          teamId,
+        })) as ReviewBoardRow[],
+      );
       jest.spyOn(repo, "listSeasonApplications").mockResolvedValue([
         stored({
           reviewedAt: "2026-12-05T00:00:00Z",
@@ -493,6 +521,7 @@ describe("LeagueApplicationService", () => {
         reviewStatus: "accepted" as const,
         vesaAffinityScore: 9,
         reviewNotes: "Great fit",
+        revisitAfterPlacements: false,
       };
 
       const result = await service.reviewApplication(
@@ -528,7 +557,12 @@ describe("LeagueApplicationService", () => {
         service.reviewApplication(
           reviewer,
           "team-uuid",
-          { reviewStatus: "accepted", vesaAffinityScore: 9, reviewNotes: null },
+          {
+            reviewStatus: "accepted",
+            vesaAffinityScore: 9,
+            reviewNotes: null,
+            revisitAfterPlacements: false,
+          },
           loaded,
         ),
       ).rejects.toThrow("dropped out");
@@ -542,6 +576,7 @@ describe("LeagueApplicationService", () => {
         reviewStatus: "accepted" as const,
         vesaAffinityScore: 9,
         reviewNotes: null,
+        revisitAfterPlacements: false,
       };
 
       // The team edited after the reviewer opened it.
@@ -579,6 +614,7 @@ describe("LeagueApplicationService", () => {
             reviewStatus: "maybe" as never,
             vesaAffinityScore: NaN,
             reviewNotes: null,
+            revisitAfterPlacements: false,
           },
           loaded,
         ),

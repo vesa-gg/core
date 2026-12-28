@@ -13,7 +13,7 @@
 | 3. Worker routes | Done, same VESAWeb branch. Needs a core release and the `@vesa-gg/core` bump before `worker:check` and the build see the new types |
 | 4. End-to-end dry run on local Nhost | Done, 13 December 2026 (below) |
 | 5. First season's form in production | Not started. A SQL insert of the admins' questions, closer to launch |
-| 6. Admin review page | Not started. Reviews and form edits are covered by unit tests only |
+| 6. Admin review page | Built, on `feature/league-application-review` in core and VESAWeb |
 | 7. Form editor page | Deferred. The first season uses a SQL insert; core already has the service methods |
 | 8. Discord bot `/league-signup` → link to the website | Not started; needed before a production season gets a form |
 
@@ -91,7 +91,7 @@ All but the first need the user's Nhost token. The Worker checks it with Nhost A
 1. Core release with this work, then bump VESAWeb's `@vesa-gg/core` (the local run used a packed build of the branch). The end-to-end run is done; reviews still need the admin page to be run for real.
 2. Production form: a SQL insert of the admins' final questions (wording still being revised in their sheet), then set the season's `application_form_id`.
 3. ~~Map `league_application_reviewer` to roles~~ Done: the league applications migration gives it to every role holding `league_admin` (League Admin, Head of League, CEO, Head of Tech, Head of Operations).
-4. Admin review page: list a season's applications, filter by answers and status, read one, set `review_status`, `vesa_affinity_score` and notes.
+4. ~~Admin review page~~ Built: see the [application review spec](docs/specs/application-review.md).
 5. Discord bot: `/league-signup` replies with a link to the website. Optionally pre-fill the three players later.
 6. Form editor page: list forms (draft or locked, with the seasons using them); add, edit, reorder and remove questions; option and "show only if" editors; live preview with the same component teams see; "Copy to edit" on locked forms; an "Application form" picker on season settings with "copy last season's form".
 7. Next season: decide whether returning teams fill in a shorter form.

@@ -11,6 +11,24 @@ object_relationships:
   - name: reviewed_by
     using:
       foreign_key_constraint_on: reviewed_by_player_id
+  - name: revisit_changed_by
+    using:
+      foreign_key_constraint_on: revisit_changed_by_player_id
   - name: submitted_by
     using:
       foreign_key_constraint_on: submitted_by_player_id
+array_relationships:
+  - name: comments
+    using:
+      foreign_key_constraint_on:
+        column: team_id
+        table:
+          name: league_application_comments
+          schema: public
+  - name: review_log
+    using:
+      foreign_key_constraint_on:
+        column: team_id
+        table:
+          name: league_application_review_log
+          schema: public

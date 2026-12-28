@@ -5,7 +5,7 @@ import {
   LeagueApplicationAnswers,
   leagueApplicationSheetCells,
 } from "../models/league-application";
-import { LeagueRosterTeam } from "../models/league-teams";
+import { LeagueTeamRef } from "../models/league-teams";
 import { SheetHelper } from "../utility/sheet-helper";
 import { DB, LeagueSeasonRecord } from "../db/db";
 import { findRequestSeason } from "./request-season";
@@ -327,7 +327,7 @@ export class LeagueSheetRepository implements LeagueDataRepository {
     };
   }
 
-  async getRosterDiscordIds(): Promise<Map<string, LeagueRosterTeam[]>> {
+  async getRosterDiscordIds(): Promise<Map<string, LeagueTeamRef[]>> {
     const activeSeason = await this.db.getActiveLeagueSeason();
     if (!activeSeason?.rosterSheet) {
       return new Map();
@@ -338,7 +338,7 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       (title) => /^DIV \d+$/.test(title),
     );
 
-    const rosterMap = new Map<string, LeagueRosterTeam[]>();
+    const rosterMap = new Map<string, LeagueTeamRef[]>();
 
     for (const tab of divTabs) {
       const rows = await this.sheets.getValues(spreadsheetId, `${tab}!A2:J`);

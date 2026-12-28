@@ -212,8 +212,8 @@ export class DbMock extends DB {
       answers: Record<string, string | string[]>;
       submittedByPlayerId: string;
     },
-  ): Promise<{ teamId: string; signupNumber: number }> {
-    return Promise.resolve({ teamId: "team-id", signupNumber: 1 });
+  ): Promise<string> {
+    return Promise.resolve("team-id");
   }
 
   async getLeagueTeamIdByName(

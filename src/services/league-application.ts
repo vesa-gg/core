@@ -6,12 +6,17 @@ import {
   APPLICATION_REVIEW_STATUSES,
   findQuestionProblems,
   normalizeQuestions,
+  LeagueApplicationComment,
   LeagueApplicationForm,
   LeagueApplicationReview,
   LeagueApplicationReviewView,
+  LeagueApplicationSeason,
   LeagueApplicationValidationError,
   LeagueApplicationView,
+  LoadedApplicationVersion,
   PreparedLeagueApplication,
+  ReviewBoardRow,
+  ReviewLogEntry,
   validateLeagueApplication,
 } from "../models/league-application";
 import {
@@ -24,7 +29,16 @@ import {
   SignupChangesSinceReview,
   signupChangesSinceReview,
   SignupHistoryEntry,
+  signupSnapshot,
+  SignupSnapshot,
 } from "../models/league-signup-history";
+import {
+  findPlayersOnOtherTeams,
+  findTeamWithSamePlayers,
+  PlayersOnOtherTeamsError,
+  sameTeamMessage,
+} from "../models/league-teams";
+import { Permission } from "../models/Permission";
 import { AuthService, PermissionSubject } from "./auth";
 
 /** The caller may not do this (not on the team, or not a reviewer). */
@@ -44,10 +58,33 @@ export class LeagueApplicationStateError extends Error {
 }
 
 const MAX_NOTES_LENGTH = 5000;
+const MAX_COMMENT_LENGTH = 2000;
+const MIN_SCORE = 1;
+const MAX_SCORE = 10;
 
 /** An application as reviewers see it, flagged when it changed since its last review. */
 export interface ApplicationForReview extends StoredLeagueApplication {
   changesSinceReview: SignupChangesSinceReview | null;
+  /** Its row in the review list: when it signed up, and its flags. */
+  board: ReviewBoardRow;
+}
+
+/** A team's open signup change request, for reviewers to read. League admins decide it. */
+export interface OpenSignupRequest {
+  id: string;
+  requestedBy: { discordId: string; name: string | null };
+  requestedAt: string;
+  /** The signup changed since it was made, so it can only be denied. */
+  stale: boolean;
+  /** Fields it changes, from `previous` to `proposed`. */
+  changedFields: string[];
+  previous: SignupSnapshot;
+  proposed: SignupSnapshot;
+}
+
+/** One application, opened. */
+export interface OpenedApplication extends ApplicationForReview {
+  openRequest: OpenSignupRequest | null;
 }
 
 /** A new team's application as the website sends it. */
@@ -87,6 +124,9 @@ const LOCKED_FORM =
   "Teams have already applied with this form, so it can't be changed. Copy it and edit the copy.";
 const STALE_REVIEW =
   "This application changed since you opened it (the team edited it, or another reviewer saved). Reload and review it again.";
+const NO_APPLICATION = "No application for this team";
+const TEAM_DROPPED =
+  "This team has dropped out, so its application can't be reviewed";
 
 /**
  * League application rules:
@@ -96,8 +136,10 @@ const STALE_REVIEW =
  *   signup_prio_end_date, whatever its review status (an edit sends it back
  *   to pending). After that, changes go through LeagueService.editSignup as
  *   requests a League admin approves.
- * - league_application_reviewer can edit forms, read every application and
- *   record a review.
+ * - league_application_reviewer can edit forms, read every application,
+ *   record a review, set the placements flag and comment. Teams that have
+ *   dropped can't be reviewed (docs/specs/application-review.md).
+ * - manage_signups_league can also read an application's history and review log.
  * - A form locks at its first submission; to change questions, copy it.
  */
 export class LeagueApplicationService {
@@ -217,7 +259,9 @@ export class LeagueApplicationService {
   /**
    * Replaces a team's answers. `loadedUpdatedAt` is the application's
    * updatedAt as the player loaded it, passed back unchanged: if a teammate
-   * saved since then, the edit is refused instead of overwriting theirs.
+   * saved since then, the edit is refused instead of overwriting theirs. A
+   * player on another active team throws PlayersOnOtherTeamsError until the
+   * edit is sent again with `confirmPlayersOnOtherTeams`.
    */
   async editTeamApplication(
     actor: DiscordUserRef,
@@ -225,6 +269,7 @@ export class LeagueApplicationService {
     rawAnswers: unknown,
     loadedUpdatedAt: string,
     now: Date = new Date(),
+    options: { confirmPlayersOnOtherTeams?: boolean } = {},
   ): Promise<LeagueApplicationView> {
     const application = await this.requireTeamApplication(actor, teamId);
     if (application.teamStatus === "dropped") {
@@ -253,15 +298,12 @@ export class LeagueApplicationService {
         "Nothing changed, so there's nothing to save",
       );
     }
-    if (application.reviewStatus === "rejected") {
-      // The edit sends it back to pending, which puts the team back in the
-      // season: its players mustn't have joined another team since.
-      await this.repository.refusePlayersOnOtherTeams(
-        application.seasonId,
-        application.playerDiscordIds,
-        teamId,
-      );
-    }
+    // An edit sends a rejected application back to pending, which puts the
+    // team back in the season.
+    await this.checkOtherTeams(
+      application,
+      options.confirmPlayersOnOtherTeams === true,
+    );
     const updatedAt = await this.repository.updateAnswers(
       teamId,
       answers,
@@ -292,44 +334,192 @@ export class LeagueApplicationService {
     };
   }
 
+  /** Seasons with a form or applications, newest first, for the review page's picker. */
+  async listReviewSeasons(
+    actor: PermissionSubject,
+  ): Promise<LeagueApplicationSeason[]> {
+    await this.requireReviewer(actor);
+    return this.repository.listApplicationSeasons();
+  }
+
   /**
-   * A season's applications, each flagged with what changed since it was
-   * last reviewed (null when nothing has, or it hasn't been reviewed).
+   * A season's applications, without teams that have dropped, each with its
+   * review list row and what changed since it was last reviewed (null when
+   * nothing has, or it hasn't been reviewed).
    */
   async listApplicationsForReview(
     actor: PermissionSubject,
     seasonId: string,
   ): Promise<ApplicationForReview[]> {
     await this.requireReviewer(actor);
+    // The board first: if a team saves an edit in between, the list looks out
+    // of date and the page reloads it. The other way round, old answers would
+    // carry the new time and the page would never notice.
+    const board = await this.repository.getReviewBoard(seasonId);
     const applications = await this.repository.listSeasonApplications(seasonId);
-    return this.withChangesSinceReview(applications);
+    return this.forReview(applications, board);
   }
 
   async getApplicationForReview(
     actor: PermissionSubject,
     teamId: string,
-  ): Promise<ApplicationForReview> {
+  ): Promise<OpenedApplication> {
     await this.requireReviewer(actor);
-    const application = await this.repository.getApplication(teamId);
-    if (!application) {
-      throw new LeagueApplicationStateError("No application for this team");
+    // Read again after the board, for the same reason as the list. The first
+    // read says which season's board to get.
+    const { seasonId } = await this.requireReviewableApplication(teamId);
+    const board = await this.repository.getReviewBoard(seasonId);
+    const application = await this.requireReviewableApplication(teamId);
+    const [[flagged], request] = await Promise.all([
+      this.forReview([application], board),
+      this.repository.getOpenSignupRequest(teamId),
+    ]);
+    if (!flagged) {
+      throw new LeagueApplicationStateError(TEAM_DROPPED);
     }
-    const [flagged] = await this.withChangesSinceReview([application]);
-    return flagged;
+    if (!request) {
+      return { ...flagged, openRequest: null };
+    }
+    const proposed = signupSnapshot(request.proposed);
+    return {
+      ...flagged,
+      openRequest: {
+        id: request.id,
+        requestedBy: request.requestedBy,
+        requestedAt: request.requestedAt,
+        stale: !sameInstant(application.updatedAt, request.baseUpdatedAt),
+        changedFields: changedSignupFields(request.previous, proposed),
+        previous: request.previous,
+        proposed,
+      },
+    };
   }
 
-  /** A team's whole signup change history, oldest first. For reviewers. */
+  /** A team's whole signup change history, oldest first. For reviewers and League admins. */
   async getSignupHistory(
     actor: PermissionSubject,
     teamId: string,
   ): Promise<SignupHistoryEntry[]> {
-    await this.requireReviewer(actor);
+    await this.requireHistoryReader(actor);
     return this.repository.listSignupHistory([teamId]);
+  }
+
+  /** Every review of an application, oldest first. For reviewers and League admins. */
+  async getReviewLog(
+    actor: PermissionSubject,
+    teamId: string,
+  ): Promise<ReviewLogEntry[]> {
+    await this.requireHistoryReader(actor);
+    return this.repository.listReviewLog(teamId);
+  }
+
+  /** An application's comments, oldest first; deleted ones have no text. */
+  async listComments(
+    actor: PermissionSubject,
+    teamId: string,
+  ): Promise<LeagueApplicationComment[]> {
+    await this.requireReviewer(actor);
+    return this.repository.listComments(teamId);
+  }
+
+  async addComment(
+    actor: Actor,
+    teamId: string,
+    body: string,
+  ): Promise<LeagueApplicationComment> {
+    await this.requireReviewer(actor);
+    const text = body.trim();
+    if (!text) {
+      throw new LeagueApplicationValidationError(["The comment is empty"]);
+    }
+    if (text.length > MAX_COMMENT_LENGTH) {
+      throw new LeagueApplicationValidationError([
+        `Comments can be at most ${MAX_COMMENT_LENGTH} characters`,
+      ]);
+    }
+    await this.requireReviewableApplication(teamId);
+    const author = await this.db.insertPlayerIfNotExists(
+      actor.id,
+      actor.displayName,
+    );
+    return this.repository.addComment(teamId, author.id, text);
+  }
+
+  /**
+   * Deletes one of the actor's own comments: its text goes, and the comment
+   * stays in the thread as deleted. Returns it as it is now.
+   */
+  async deleteComment(
+    actor: Actor,
+    commentId: string,
+  ): Promise<LeagueApplicationComment> {
+    await this.requireReviewer(actor);
+    const author = await this.db.insertPlayerIfNotExists(
+      actor.id,
+      actor.displayName,
+    );
+    const deleted = await this.repository.deleteComment(commentId, author.id);
+    if (!deleted) {
+      throw new LeagueApplicationStateError(
+        "That comment isn't yours, or it's already deleted",
+      );
+    }
+    return deleted;
+  }
+
+  /**
+   * Sets or clears "revisit after placements" on a pending application,
+   * without a review. Refused when another reviewer got there first.
+   */
+  async setRevisitAfterPlacements(
+    actor: Actor,
+    teamId: string,
+    revisit: boolean,
+  ): Promise<{ teamId: string; revisitAfterPlacements: boolean }> {
+    await this.requireReviewer(actor);
+    const application = await this.requireReviewableApplication(teamId);
+    if (application.reviewStatus !== "pending") {
+      throw new LeagueApplicationStateError(
+        "Only a pending application can be marked to revisit after placements",
+      );
+    }
+    const reviewer = await this.db.insertPlayerIfNotExists(
+      actor.id,
+      actor.displayName,
+    );
+    const changed = await this.repository.setRevisitFlag(
+      teamId,
+      revisit,
+      reviewer.id,
+    );
+    if (!changed) {
+      throw new LeagueApplicationStateError(
+        "This application changed since you opened it. Reload to see where it stands.",
+      );
+    }
+    return { teamId, revisitAfterPlacements: revisit };
+  }
+
+  private async forReview(
+    applications: StoredLeagueApplication[],
+    board: ReviewBoardRow[],
+  ): Promise<ApplicationForReview[]> {
+    const flagged = await this.withChangesSinceReview(applications);
+    const rows = new Map(board.map((row) => [row.teamId, row]));
+    // No row: the team signed up between the two reads. The live list has it,
+    // so the page loads the list again.
+    return flagged.flatMap((application) => {
+      const row = rows.get(application.teamId);
+      return row ? [{ ...application, board: row }] : [];
+    });
   }
 
   private async withChangesSinceReview(
     applications: StoredLeagueApplication[],
-  ): Promise<ApplicationForReview[]> {
+  ): Promise<
+    (StoredLeagueApplication &
+      Pick<ApplicationForReview, "changesSinceReview">)[]
+  > {
     const reviewed = applications.filter((a) => a.reviewedAt);
     const history =
       reviewed.length > 0
@@ -350,33 +540,61 @@ export class LeagueApplicationService {
   }
 
   /**
-   * Records a review. `loaded` is the application's updatedAt and reviewedAt
-   * as the reviewer loaded it, passed back unchanged: if the team edited
-   * their answers or another reviewer saved since then, the review is
-   * refused, so nobody accepts answers they haven't read.
+   * Records a review. `loaded` is the application's updatedAt, reviewedAt and
+   * placements flag as the reviewer loaded it, passed back unchanged: if the
+   * team edited their answers or another reviewer saved since then, the
+   * review is refused, so nobody accepts answers they haven't read.
+   *
+   * A review that changes nothing is refused, unless the signup changed since
+   * the last one: then it confirms the review as it is.
+   *
+   * Taking back a rejection puts the team back in the season. It's refused if
+   * another active team has the same three players, and throws
+   * PlayersOnOtherTeamsError if some of them are on another active team,
+   * until it's sent again with `confirmPlayersOnOtherTeams`.
    */
   async reviewApplication(
     actor: Actor,
     teamId: string,
-    review: LeagueApplicationReview,
-    loaded: { updatedAt: string; reviewedAt: string | null },
+    input: LeagueApplicationReview,
+    loaded: LoadedApplicationVersion,
+    options: { confirmPlayersOnOtherTeams?: boolean } = {},
   ): Promise<LeagueApplicationReviewView> {
     await this.requireReviewer(actor);
-    checkReview(review);
-    const application = await this.repository.getApplication(teamId);
-    if (!application) {
-      throw new LeagueApplicationStateError("No application for this team");
-    }
-    if (application.teamStatus === "dropped") {
-      throw new LeagueApplicationStateError(
-        "This team has dropped out, so its application can't be reviewed",
-      );
-    }
+    checkReview(input);
+    const review: LeagueApplicationReview = {
+      ...input,
+      reviewNotes: input.reviewNotes?.trim() || null,
+      // Deciding an application clears its placements flag.
+      revisitAfterPlacements:
+        input.reviewStatus === "pending" && input.revisitAfterPlacements,
+    };
+    const application = await this.requireReviewableApplication(teamId);
     if (
       !sameInstant(application.updatedAt, loaded.updatedAt) ||
-      application.reviewedAt !== loaded.reviewedAt
+      application.reviewedAt !== loaded.reviewedAt ||
+      application.revisitAfterPlacements !== loaded.revisitAfterPlacements
     ) {
       throw new LeagueApplicationStateError(STALE_REVIEW);
+    }
+    if (sameReview(application, review)) {
+      const [{ changesSinceReview }] = await this.withChangesSinceReview([
+        application,
+      ]);
+      if (!changesSinceReview) {
+        throw new LeagueApplicationStateError(
+          "Nothing changed, so there's no review to save",
+        );
+      }
+    }
+    if (
+      application.reviewStatus === "rejected" &&
+      review.reviewStatus !== "rejected"
+    ) {
+      await this.checkOtherTeams(
+        application,
+        options.confirmPlayersOnOtherTeams === true,
+      );
     }
     const reviewer = await this.db.insertPlayerIfNotExists(
       actor.id,
@@ -502,6 +720,55 @@ export class LeagueApplicationService {
     }
   }
 
+  private async requireHistoryReader(actor: PermissionSubject): Promise<void> {
+    const readers: Permission[] = [
+      "league_application_reviewer",
+      "manage_signups_league",
+    ];
+    for (const permission of readers) {
+      if (await this.authService.can(actor, permission)) {
+        return;
+      }
+    }
+    throw new LeagueApplicationAccessError(
+      "Only league application reviewers and League admins can do this",
+    );
+  }
+
+  private async requireReviewableApplication(
+    teamId: string,
+  ): Promise<StoredLeagueApplication> {
+    const application = await this.repository.getApplication(teamId);
+    if (!application) {
+      throw new LeagueApplicationStateError(NO_APPLICATION);
+    }
+    if (application.teamStatus === "dropped") {
+      throw new LeagueApplicationStateError(TEAM_DROPPED);
+    }
+    return application;
+  }
+
+  /**
+   * Before a team is put back in the season, or changes while in it: refuses
+   * the same three players as another active team, and players on another
+   * active team until whoever is saving has confirmed.
+   */
+  private async checkOtherTeams(
+    application: StoredLeagueApplication,
+    confirmed: boolean,
+  ): Promise<void> {
+    const { seasonId, playerDiscordIds, teamId } = application;
+    const teams = await this.repository.listTeamRosters(seasonId);
+    const sameTeam = findTeamWithSamePlayers(teams, playerDiscordIds, teamId);
+    if (sameTeam) {
+      throw new LeagueApplicationStateError(sameTeamMessage(sameTeam));
+    }
+    const players = findPlayersOnOtherTeams(teams, playerDiscordIds, teamId);
+    if (players.length > 0 && !confirmed) {
+      throw new PlayersOnOtherTeamsError(players);
+    }
+  }
+
   private async requireTeamApplication(
     actor: DiscordUserRef,
     teamId: string,
@@ -573,9 +840,11 @@ function checkReview(review: LeagueApplicationReview): void {
   }
   if (
     review.vesaAffinityScore !== null &&
-    !Number.isFinite(review.vesaAffinityScore)
+    !isValidScore(review.vesaAffinityScore)
   ) {
-    problems.push("The VESA affinity score must be a number");
+    problems.push(
+      `The VESA affinity score must be from ${MIN_SCORE} to ${MAX_SCORE}, in whole or half points`,
+    );
   }
   if ((review.reviewNotes?.length ?? 0) > MAX_NOTES_LENGTH) {
     problems.push(
@@ -585,4 +854,26 @@ function checkReview(review: LeagueApplicationReview): void {
   if (problems.length > 0) {
     throw new LeagueApplicationValidationError(problems);
   }
+}
+
+/** 1 to 10, in whole or half points. */
+function isValidScore(score: number): boolean {
+  return (
+    typeof score === "number" &&
+    score >= MIN_SCORE &&
+    score <= MAX_SCORE &&
+    Number.isInteger(score * 2)
+  );
+}
+
+function sameReview(
+  a: LeagueApplicationReview,
+  b: LeagueApplicationReview,
+): boolean {
+  return (
+    a.reviewStatus === b.reviewStatus &&
+    a.vesaAffinityScore === b.vesaAffinityScore &&
+    a.reviewNotes === b.reviewNotes &&
+    a.revisitAfterPlacements === b.revisitAfterPlacements
+  );
 }

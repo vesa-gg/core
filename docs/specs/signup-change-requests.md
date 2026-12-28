@@ -1,6 +1,6 @@
 # Spec: signup change requests
 
-_Status: approved (2026-12-16) and built, except [edits after the season starts](#approved-change-edits-after-the-season-starts) (approved 2026-12-24, not built yet, waiting for the lobby board), the review queue page (core flags changed applications, but reviewers have no page to see them on until [application review](application-review.md) is built), the roster change limit and [future work](#future-work). Brief: [signup change requests](../features/signup-change-requests.md). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md), [0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md)._
+_Status: approved (2026-12-16) and built, except [edits after the season starts](#approved-change-edits-after-the-season-starts) (approved 2026-12-24, not built yet, waiting for the lobby board), the roster change limit and [future work](#future-work). Brief: [signup change requests](../features/signup-change-requests.md). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md), [0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md)._
 
 ## Changing a signup
 
@@ -35,7 +35,7 @@ Why it works this way is in [ADR 0002](../adr/0002-changed-applications-go-back-
 - In the review queue, a changed application is flagged with its previous status and everything that changed since the last review, compared against the version that was last reviewed.
 - An application changed by an **approved request** keeps its review status, because an admin has already looked at the change. It is still flagged for reviewers with what changed.
 - An approved [roster change](roster-changes.md#approving-a-roster-change) keeps the review status too, and doesn't raise the flag. If another change raises it, the roster change is included in what changed.
-- League admins and reviewers can see the full history. Core only lets reviewers read it today; [application review](application-review.md#permissions) opens it to League admins. Teams see their own requests and their outcomes, but not reviewers' scores or notes.
+- League admins and reviewers can see the full history. Who can read it is in [application review](application-review.md#permissions). Teams see their own requests and their outcomes, but not reviewers' scores or notes.
 
 ## League Discord membership
 
@@ -46,7 +46,7 @@ Core doesn't look up the League Discord, so each client applies these rules befo
 - **Open requests:** a player the request adds isn't on the team yet, so they count as new. If they leave the Discord before an admin decides, updating the request is refused until they rejoin or are taken out.
 - **Approving a request** doesn't check. Clients flag a pending request's new players who aren't in the Discord, and the admin decides.
 - **Showing it:** a client that edits a team marks each player who isn't in the Discord: on the saved team, "they can stay"; added by the request, "they need to rejoin". If Discord can't be asked, the page or command still works without the marks.
-- **Who follows it today:** the website (VESAWeb `fillNames` and the signup edit routes). The Discord bot doesn't yet: it no longer takes signups (`/league-signup` links to the website), but `/roster-change` adds a player to a team and needs to check them. It's only available in the League Discord, but Discord also accepts the ID of someone who isn't in the server.
+- **Who follows it today:** the website (VESAWeb `fillNames` and the signup edit routes), and the Discord bot since v2.3.1. The bot no longer takes signups (`/league-signup` links to the website), but `/roster-change` adds a player to a team, so it checks them. Being available only in the League Discord isn't enough, because Discord also accepts the ID of someone who isn't in the server.
 
 ## Rules and edge cases
 
@@ -58,12 +58,12 @@ Core doesn't look up the League Discord, so each client applies these rules befo
 - The public teams list only changes once a change is saved or approved. Pending requests don't show there.
 - **The league's roster change limit:** (not built yet) approved requests that change an accepted team's players count toward it, and direct edits before the priority deadline don't. The full rules are in [Counting roster changes](roster-changes.md#counting-roster-changes).
 - A player's ELO isn't treated as a signup change. A save may update it, but it isn't recorded in the history or shown in a request's diff, and an edit that changes only ELO counts as no change.
-- **A player on another active team:** today core refuses the signup, edit, request or approval. [Players on two teams](players-on-two-teams.md) (approved, not built yet) turns this into a flag.
+- **A player on another active team:** it's a flag, not a refusal, unless all three players match. The rules are in [players on two teams](players-on-two-teams.md).
 
 ## Rollout and testing
 
-- Core, the Nhost migration and the website (the team's edit page with its warning and request state, and the admin request queue) shipped together. The review queue isn't built: core already works out the flag, and [application review](application-review.md) adds the page that shows it. The bot needs no changes.
-- Testing: unit tests in core, plus one full run on local Nhost with a season whose deadlines are moved around the current time. The run covers edit, request, replace, withdraw, approve, deny, a stale request, and the review flag (from core, since it has no page yet).
+- Core, the Nhost migration and the website (the team's edit page with its warning and request state, and the admin request queue) shipped together. [Application review](application-review.md) added the page that shows reviewers the flag. The bot needs no changes.
+- Testing: unit tests in core, plus one full run on local Nhost with a season whose deadlines are moved around the current time. The run covers edit, request, replace, withdraw, approve, deny, a stale request, and the review flag.
 
 ## Approved change: edits after the season starts
 

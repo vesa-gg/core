@@ -4,7 +4,7 @@ import { Actor, DiscordUserRef } from "../types/discord-ref";
 import { Scrim, ScrimSignup, ScrimType } from "../models/Scrims";
 import { ExpungedPlayerPrio, PlayerMap, PlayerPrio } from "../models/Prio";
 import { Player } from "../models/Player";
-import { LeagueRosterTeam } from "../models/league-teams";
+import { LeagueTeamRef } from "../models/league-teams";
 import { LeagueService } from "./league";
 import { AlertSink } from "../types/notifications";
 import { AuthService } from "./auth";
@@ -238,7 +238,7 @@ export class PrioService {
  */
 function getLeagueTierInfo(
   players: Player[],
-  rosterMap: Map<string, LeagueRosterTeam[]>,
+  rosterMap: Map<string, LeagueTeamRef[]>,
 ): { tier: number; reason: string } {
   // In name order, so the team a reason names doesn't change between runs.
   const teamsOf = players.map((player) =>
@@ -247,7 +247,7 @@ function getLeagueTierInfo(
   const teams = [
     ...new Map(teamsOf.flat().map((team) => [team.id, team])).values(),
   ].sort(byNameThenId);
-  const isOn = (playerTeams: LeagueRosterTeam[], team: LeagueRosterTeam) =>
+  const isOn = (playerTeams: LeagueTeamRef[], team: LeagueTeamRef) =>
     playerTeams.some(({ id }) => id === team.id);
 
   let best: { tier: number; reason: string } | null = null;
@@ -283,6 +283,6 @@ function getLeagueTierInfo(
   return { tier: 1, reason: "fewer than 2 players from same league team" };
 }
 
-function byNameThenId(a: LeagueRosterTeam, b: LeagueRosterTeam): number {
+function byNameThenId(a: LeagueTeamRef, b: LeagueTeamRef): number {
   return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }

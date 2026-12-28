@@ -55,7 +55,7 @@ These refuse the request.
 - The team isn't dropped.
 - Each player out is on the team.
 - The season's end date hasn't passed.
-- Each incoming player is in the League Discord. Core can't check this, so clients do ([ADR 0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)): the website checks it, and the bot needs to as well. Its commands are only available in the League Discord, but Discord also accepts the ID of someone who isn't in the server. The bot doesn't check this yet, in `/sub-request` or `/roster-change`.
+- Each incoming player is in the League Discord. Core can't check this, so clients do ([ADR 0009](../adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)): the website checks it, and so does the bot since v2.3.1, in `/sub-request` and `/roster-change`. Its commands are only available in the League Discord, but Discord also accepts the ID of someone who isn't in the server.
 - Overstat links are always checked, with the same rules as today: a link that's given must be a valid Overstat player link and match the one stored for that player, and each player out needs a link, given or stored, unless the request says they have none.
 
 **Subs**
