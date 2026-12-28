@@ -46,7 +46,7 @@ Core doesn't look up the League Discord, so each client applies these rules befo
 - **Open requests:** a player the request adds isn't on the team yet, so they count as new. If they leave the Discord before an admin decides, updating the request is refused until they rejoin or are taken out.
 - **Approving a request** doesn't check. Clients flag a pending request's new players who aren't in the Discord, and the admin decides.
 - **Showing it:** a client that edits a team marks each player who isn't in the Discord: on the saved team, "they can stay"; added by the request, "they need to rejoin". If Discord can't be asked, the page or command still works without the marks.
-- **Who follows it today:** the website (VESAWeb `fillNames` and the signup edit routes). The Discord bot doesn't yet: it no longer takes signups (`/league-signup` links to the website), but `/roster-change` adds a player to a team and needs to check them. It's only available in the League Discord, but Discord also accepts the ID of someone who isn't in the server.
+- **Who follows it today:** the website (VESAWeb `fillNames` and the signup edit routes), and the Discord bot since v2.3.1. The bot no longer takes signups (`/league-signup` links to the website), but `/roster-change` adds a player to a team, so it checks them. Being available only in the League Discord isn't enough, because Discord also accepts the ID of someone who isn't in the server.
 
 ## Rules and edge cases
 
