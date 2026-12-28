@@ -60,7 +60,7 @@ See the [signup change requests spec](specs/signup-change-requests.md) for the f
 ## Lobby board
 
 - League admins (`league_admin`) sort a season's teams into lobbies together, on a live board, strongest lobby first. Accepted, waitlisted and pending teams can be placed; rejected and dropped ones can't. A team someone is dragging is held for 30 seconds, every move is logged, and a move can be undone once.
-- Each season has a round per placement day in its schedule, then one for the final divisions, each a copy of the one before. A placement day with a round can't be removed from the schedule.
+- Each season has a round per placement day, in schedule order, then one for the final divisions, each a copy of the one before. A placement day added late still gets its round in its place, and the final divisions still decide each team's division. A placement day with a round can't be removed from the schedule.
 - Head of League (`manage_seasons`) sets each round's lobbies (how many, their names, and the division each counts as), publishes, reopens and starts rounds. Publishing freezes the round and saves a record of every placed team.
 - `LobbyBoardService.getTeamDivision` gives a team's division and `hasBeenPlaced` whether it's been placed, both from those records. Nothing uses them yet: they're for sub requests and signup changes after the season starts.
 - The board shows review status but doesn't set it. Brief: [lobby board](features/lobby-board.md); spec: [lobby board](specs/lobby-board.md); ADR: [0012](adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md).

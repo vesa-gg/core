@@ -10,7 +10,8 @@ Lobbies aren't only numbers either. Head of League names them, says which divisi
 
 ## Decision
 
-- **Each round is its own board.** Its row belongs to a placement day in the season's schedule, or is the final divisions. The next round copies the last one's lobbies and placements into new rows. The database allows one round per placement day and one final round per season.
+- **Each round is its own board.** Its row belongs to a placement day in the season's schedule, or is the final divisions. A round copies the lobbies and placements of the round before it into new rows. The database allows one round per placement day and one final round per season.
+- **Rounds are in schedule order, not the order they were started,** with the final divisions always last. So a placement day added late gets its round in its place, and the final divisions still decide each team's division.
 - **A round's name isn't stored.** It comes from the placement day's number, so it follows the schedule. A placement day with a round can't be removed: core refuses it, and a foreign key backs that up.
 - **Lobbies are rows** with a fractional rank, a name and a division. A placement names its lobby by id and has a fractional rank of its own. Moving a team writes one placement, and adding or moving a lobby writes one lobby and no placements.
 - **Publishing writes a record,** in a database trigger, in the same transaction as the publish: every placed team with its lobby's name and division as text. Records are never changed, and reopening keeps them. A team's division and whether it's been placed are read only from records.
@@ -23,10 +24,11 @@ Lobbies aren't only numbers either. Head of League names them, says which divisi
 - **Read a team's division from the published board itself:** no extra tables, but a reopened round has no answer, or a half-changed one, and a pending team moved out of its lobby would look as if it had never been placed.
 - **Write the record from core:** no trigger to maintain, but the record and the publish could disagree if a move landed between reading the placements and saving them.
 - **Store the round's name when it's made:** it would go wrong when an earlier placement day is removed and the later ones are renumbered.
+- **Put a late placement day after the final divisions,** with a second final round after it: the newest sorting would always count, but the added day's lobbies would stand in for divisions until the second final round was published, and a season could have several final rounds.
 
 ## Consequences
 
-- A change to an earlier round doesn't reach the later ones that were copied from it. The page warns about this.
+- A change to an earlier round doesn't reach the later ones that were copied from it. The page warns about this. If a late placement day changes the divisions, the final round is reopened and changed by hand.
 - A reopened round keeps counting as it was last published, until it's published again.
 - The records grow by one row per placed team at every publish: a few hundred rows each time, which is small.
 - Seasons that predate the board have no rounds, so their teams have no division from it.

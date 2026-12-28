@@ -19,7 +19,7 @@ Sorting teams into lobbies by skill is the slowest part of setting up a season. 
 
 **Must have**
 
-- One live board per round: placement day 1, 2 and so on, then the final divisions. Each round starts as a copy of the one before.
+- One live board per round: placement day 1, 2 and so on, then the final divisions. Each round starts as a copy of the one before. A placement day added late still gets its round, before the final divisions.
 - Lobby 1 is the strongest. Drag a team into a lobby, between two teams, or back out. A team someone is moving can't be moved by anyone else.
 - Accepted, waitlisted and pending teams can all be placed. The board shows each team's review status and opens its review page, but can't change it.
 - Lists of teams not in a lobby, in signup order, grouped by review status.

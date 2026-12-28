@@ -1,6 +1,6 @@
 # Spec: lobby board
 
-_Status: approved (2026-12-28), built (2026-12-28). Brief: [lobby board](../features/lobby-board.md). ADRs: [0012](../adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (proposed), a board per round with publish records; and 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), live updates relayed through the Worker._
+_Status: approved and built (2026-12-28), except the rule for a placement day added after a later round has started, which isn't built yet. Brief: [lobby board](../features/lobby-board.md). ADRs: [0012](../adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (proposed), a board per round with publish records; and 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), live updates relayed through the Worker._
 
 ## Who can do what
 
@@ -11,18 +11,22 @@ _Status: approved (2026-12-28), built (2026-12-28). Brief: [lobby board](../feat
 
 ## Rounds
 
-- A season is sorted in rounds: placement days, then the final divisions. Each round is its own board, and earlier rounds stay as a record.
-- **Each placement round belongs to a placement day in the [season schedule](season-schedule-and-settings.md)** and takes its name ("Placement Day 2"). The final divisions come after the last placement day.
-- The first round is made when someone first opens the board for the season: Placement Day 1, or Final divisions if the schedule has no placement days. Head of League starts the next one, once the latest round has been published, as a copy of it: the same teams in the same places, the same lobbies. Admins then move teams by that day's results. The next round is the next placement day that has no round yet, or Final divisions after the last one.
-- There are as many placement rounds as the schedule has placement days, so the schedule is the cap. A placement day can be added to the schedule at any time. A placement day that has a round can't be removed from the schedule, only postponed, and its round follows the new date. Nothing comes after the final divisions.
-- Any round can be reopened at any time. A change to an earlier round doesn't flow into later ones, so an earlier round shows a warning banner. A round is "earlier" once a later round has been started.
+- A season is sorted in rounds: one for each placement day, in schedule order, then the final divisions, which are always last. Each round is its own board, and earlier rounds stay as a record.
+- **Each placement round belongs to a placement day in the [season schedule](season-schedule-and-settings.md)** and takes its name ("Placement Day 2").
+- The first round is made when someone first opens the board for the season: Placement Day 1, or Final divisions if the schedule has no placement days. Head of League starts the others, in order: the next round is always the first placement day that has no round yet, or Final divisions once they all have one.
+- A round starts as a copy of the round before it in that order, which has to be published: the same teams in the same places, the same lobbies. Admins then move teams by that day's results.
+- There are as many placement rounds as the schedule has placement days, so the schedule is the cap. A placement day can be added to the schedule at any time. A placement day that has a round can't be removed from the schedule, only postponed, and its round follows the new date.
+- **A placement day added after a later round has started**, even Final divisions, still gets its own round, in its place in schedule order. If there's no round before it to copy, it copies the round after it. Starting it doesn't change the later rounds or need them published. Final divisions stays the latest round and still decides each team's division. If the added day changes the divisions, Head of League reopens Final divisions, admins move the teams by hand, and it's published again.
+- Any round can be reopened at any time. A change to an earlier round doesn't flow into later ones, so an earlier round shows a warning banner. A round is "earlier" when a round after it in order has been started, so an added day's round can show the banner from the start.
 
 ## Lobbies
 
 - Each round has its own lobby count, which carries over to the next round. Head of League sets it. The board suggests one lobby per 20 accepted teams, and shows a table of counts with spots and teams left waiting (counting teams that signed up, except dropped and rejected ones). The real count is usually lower, to keep a healthy waitlist.
 - A lobby holds 20 teams. A fuller lobby shows a red count but isn't blocked.
 - Lobbies are in order, the strongest first. Each lobby has a **name** and the **division it counts as** ([sub requests](sub-requests.md#sending-a-request-shared) use it). Head of League can set both. By default, placement lobbies are named "Lobby N" and final ones "Division N", and the Nth lobby counts as Division N, capped at Division 8, core's lowest.
+- When a round is copied, default names change to suit it: "Lobby 2" becomes "Division 2" in Final divisions, and "Division 2" becomes "Lobby 2" if a placement round is copied from it. Names Head of League chose stay, and so do the divisions lobbies count as.
 - A name is free text, so a lobby mixing teams from two others can be named for players to see, for example "Lobby 1.5a" and "Lobby 1.5b" between Lobby 1 and Lobby 2. Head of League sets their division (by the league's rule, the lower one: Division 2). There's no separate "1.5" lobby number: the order on the board is what counts.
+- A lobby added between others counts as the division of its position. It's named for its position too or, if that name is taken, with the next free number; the other lobbies keep their names. Two lobbies can have the same name.
 - Lobbies can be added anywhere and moved up or down. A lobby with teams in it can't be removed.
 
 ## Who is on the board
@@ -31,6 +35,7 @@ _Status: approved (2026-12-28), built (2026-12-28). Brief: [lobby board](../feat
 - Accepted, waitlisted and pending teams can be placed. Rejected and dropped teams can't.
 - A placed team keeps its review status badge. If its status changes (on the review page) or it drops, it stays where it is, flagged, until an admin moves it. A dropped or rejected team goes back to its list when the next round is copied.
 - A season with no application form has no review statuses: every team that hasn't dropped is Unsorted.
+- In a season with a form, a team that has no application is Unsorted too, with a "No application" badge.
 - Each card shows the team, its combined ELO (`~` when a player has none), its players, their previous divisions and the reviewers' score, and links to its review. Review status updates on the board without a reload after a review is saved.
 
 ## Sorting
@@ -43,6 +48,7 @@ _Status: approved (2026-12-28), built (2026-12-28). Brief: [lobby board](../feat
 
 - Re-sorts the round by combined ELO, strongest in Lobby 1, after asking. Teams already in a lobby keep a place, but may move within their lobby or to another one. They never go back to a list.
 - Unsorted (accepted) teams then fill the spots left, strongest first. Teams that don't fit stay unsorted. Waitlisted and pending teams are only seeded if they're already placed.
+- A placed team that has dropped or been rejected is re-sorted like the others, and stays flagged until an admin moves it.
 - A placed team with no ELO stays in its lobby; the others are sorted around it.
 - Refused while someone else is holding a team.
 
@@ -50,7 +56,7 @@ _Status: approved (2026-12-28), built (2026-12-28). Brief: [lobby board](../feat
 
 - Publishing freezes the round. It says how many accepted teams are still unsorted, and doesn't block on it.
 - Each publish saves a **record**: every placed team, its lobby, the lobby's name and its division. Reopening and republishing adds a new record and keeps the old ones.
-- A team's division is its lobby's division in the latest record of the latest round it's in; a pending team has been placed once it's in any record this season. Those rules belong to [sub requests](sub-requests.md#sending-a-request-shared) and [signup change requests](signup-change-requests.md#pending-teams-in-a-lobby); core gives them one method for each.
+- A team's division is its lobby's division in the latest round, in round order, whose latest record has the team in it. So if a round is published again without a team, its division comes from the latest earlier round it was in. A pending team has been placed once it's in any record this season, even one that was later replaced. Those rules belong to [sub requests](sub-requests.md#sending-a-request-shared) and [signup change requests](signup-change-requests.md#pending-teams-in-a-lobby); core gives them one method for each.
 
 ## Export
 
