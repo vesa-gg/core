@@ -332,32 +332,57 @@ describe("LeagueApplicationRepository", () => {
     });
   });
 
-  it("logs a flag change only if the flag can change, and changes it only if logged", async () => {
-    customQuerySpy.mockResolvedValue({ claim: { affected_rows: 1 } });
+  it("changes the flag in one update that says who, only where it can change", async () => {
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: { affected_rows: 1 },
+    });
     await expect(
       repo.setRevisitFlag("team-uuid", true, "reviewer-uuid"),
     ).resolves.toBe(true);
     const query = lastQuery();
-    const order = ["lock:", "log:", "refused:", "claim:"].map((name) =>
-      query.indexOf(name),
-    );
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-    const id = /object: \{id: "([^"]+)"/.exec(query)![1];
-    expect(query.slice(order[2], order[3])).toContain(
-      "revisit_after_placements: { _eq: false }",
-    );
-    expect(query.slice(order[3])).toContain(
-      `review_log: { id: { _eq: "${id}" } }`,
-    );
+    const [where, set] = query.split("_set:");
+    expect(where).toContain('review_status: { _eq: "pending" }');
+    expect(where).toContain("revisit_after_placements: { _eq: false }");
+    expect(where).toContain('league_team: { status: { _neq: "dropped" } }');
+    expect(set).toContain("revisit_after_placements: true");
+    expect(set).toContain('revisit_changed_by_player_id: "reviewer-uuid"');
+    // The database writes the log entry.
+    expect(query).not.toContain("review_log");
     // Teams can't see the flag, so it mustn't make their edits stale.
     expect(query).not.toContain("updated_at");
     expect(query).not.toContain("reviewed_at");
 
-    customQuerySpy.mockResolvedValue({ claim: { affected_rows: 0 } });
+    customQuerySpy.mockResolvedValue({
+      update_league_team_applications: { affected_rows: 0 },
+    });
     await expect(
       repo.setRevisitFlag("team-uuid", false, "reviewer-uuid"),
     ).resolves.toBe(false);
   });
+
+  it.each([
+    [true, false, true],
+    [false, false, false],
+  ])(
+    "records who changed the flag in a review only if it did (%s to %s)",
+    async (before, after, recorded) => {
+      customQuerySpy.mockResolvedValue({ claim: { returning: [] } });
+      await repo.setReview(
+        "team-uuid",
+        {
+          reviewStatus: "accepted",
+          vesaAffinityScore: null,
+          reviewNotes: null,
+          revisitAfterPlacements: after,
+        },
+        "reviewer-uuid",
+        { updatedAt: "u", reviewedAt: null, revisitAfterPlacements: before },
+      );
+      expect(
+        lastQuery().includes('revisit_changed_by_player_id: "reviewer-uuid"'),
+      ).toBe(recorded);
+    },
+  );
 
   it("reads the review log, with the backfilled first review", async () => {
     const row = {

@@ -463,6 +463,8 @@ export class LeagueApplicationRepository {
       loaded.reviewedAt === null
         ? "{ _is_null: true }"
         : `{ _eq: ${gqlLiteral(loaded.reviewedAt)} }`;
+    const flagChanged =
+      review.revisitAfterPlacements !== loaded.revisitAfterPlacements;
     const stamp = new Date().toISOString();
     const result = (await this.db.customQuery(`
       mutation SetLeagueApplicationReview {
@@ -479,6 +481,7 @@ export class LeagueApplicationRepository {
             vesa_affinity_score: ${gqlLiteral(review.vesaAffinityScore)}
             review_notes: ${gqlLiteral(review.reviewNotes)}
             revisit_after_placements: ${gqlLiteral(review.revisitAfterPlacements)}
+            ${flagChanged ? `revisit_changed_by_player_id: ${gqlLiteral(reviewedByPlayerId)}` : ""}
             reviewed_by_player_id: ${gqlLiteral(reviewedByPlayerId)}
             reviewed_at: "now"
             updated_at: ${gqlLiteral(stamp)}
@@ -511,71 +514,39 @@ export class LeagueApplicationRepository {
   }
 
   /**
-   * Sets or clears the placements flag on a pending application and logs it,
-   * without moving updated_at or reviewed_at: teams can't see the flag, so it
-   * mustn't refuse their unsaved edit or make their open request stale.
-   * Returns false, changing nothing, when the application isn't pending, the
-   * team has dropped, or the flag already is what's asked for.
-   *
-   * GraphQL can't stop a mutation halfway, so the steps guard each other:
-   * 1. `lock` writes the status it already has, which holds the row until
-   *    commit: two reviewers at once take turns.
-   * 2. The log entry goes in, and out again unless the flag can change now.
-   * 3. The flag changes only if the log entry is still there.
+   * Sets or clears the placements flag on a pending application, without
+   * moving updated_at or reviewed_at: teams can't see the flag, so it mustn't
+   * refuse their unsaved edit or make their open request stale. A database
+   * trigger writes the log entry. Returns false, changing nothing, when the
+   * application isn't pending, the team has dropped, or the flag already is
+   * what's asked for.
    */
   async setRevisitFlag(
     teamId: string,
     revisit: boolean,
     reviewerPlayerId: string,
   ): Promise<boolean> {
-    const id = crypto.randomUUID();
-    const entry = `id: { _eq: ${gqlLiteral(id)} }`;
     const result = (await this.db.customQuery(`
       mutation SetLeagueApplicationRevisitFlag {
-        lock: update_league_team_applications(
-          where: { team_id: { _eq: ${gqlLiteral(teamId)} }, review_status: { _eq: "pending" } }
-          _set: { review_status: "pending" }
-        ) {
-          affected_rows
-        }
-        log: insert_league_application_review_log_one(
-          object: ${gqlLiteral({
-            id,
-            team_id: teamId,
-            action: "flag",
-            reviewer_player_id: reviewerPlayerId,
-            revisit_before: !revisit,
-            revisit_after: revisit,
-          })}
-        ) {
-          id
-        }
-        refused: delete_league_application_review_log(
-          where: {
-            ${entry}
-            _not: {
-              application: {
-                review_status: { _eq: "pending" }
-                revisit_after_placements: { _eq: ${gqlLiteral(!revisit)} }
-                league_team: { status: { _neq: "dropped" } }
-              }
-            }
-          }
-        ) {
-          affected_rows
-        }
-        claim: update_league_team_applications(
+        update_league_team_applications(
           where: {
             team_id: { _eq: ${gqlLiteral(teamId)} }
-            review_log: { ${entry} }
+            review_status: { _eq: "pending" }
+            revisit_after_placements: { _eq: ${gqlLiteral(!revisit)} }
+            league_team: { status: { _neq: "dropped" } }
           }
-          _set: { revisit_after_placements: ${gqlLiteral(revisit)} }
+          _set: {
+            revisit_after_placements: ${gqlLiteral(revisit)}
+            revisit_changed_by_player_id: ${gqlLiteral(reviewerPlayerId)}
+          }
         ) {
           affected_rows
         }
       }
-    `)) as unknown as { claim: { affected_rows: number } };
-    return result.claim.affected_rows > 0;
+    `)) as unknown as {
+      update_league_team_applications: { affected_rows: number };
+    };
+    return result.update_league_team_applications.affected_rows > 0;
   }
 
   /** An application's review log, oldest first. */

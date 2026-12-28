@@ -1,6 +1,6 @@
 # Spec: application review
 
-_Status: approved (2026-12-26) and built. Brief: [application review](../features/application-review.md). Builds on [signup change requests](signup-change-requests.md), which owns review status, `league_team_signup_history` and the "changed since review" flag. ADR: one in VESAWeb, for relaying the live list through the Worker (to be written)._
+_Status: approved (2026-12-26) and built. Brief: [application review](../features/application-review.md). Builds on [signup change requests](signup-change-requests.md), which owns review status, `league_team_signup_history` and the "changed since review" flag. ADR: 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), for relaying the live list through the Worker._
 
 ## Who
 
@@ -82,7 +82,7 @@ A new table, separate from `league_team_signup_history`. One entry per:
 | Review saved | Reviewer; status, score and the full notes text before and after, so replaced notes can still be read; the placements flag before and after, whether the reviewer changed it or it cleared itself |
 | Flag set or cleared on its own, without a review | Reviewer; whether it was set or cleared |
 
-Entries are written in the same transaction as the change (a database trigger for reviews). The trigger logs a review only when `reviewed_at` changes. A team's own edit sets a reviewed application back to pending without touching `reviewed_at`, so it's recorded in the signup history and never logged as a review. Anyone changing a review with hand-run SQL must set `reviewed_at` and `reviewed_by_player_id` too, or it isn't logged. Existing applications get one backfilled entry for their latest review. The log is never edited or deleted, except with its application.
+Entries are written in the same transaction as the change by database triggers. A review is logged only when `reviewed_at` changes, and a flag change on its own only when it doesn't. A team's own edit sets a reviewed application back to pending without touching `reviewed_at`, so it's recorded in the signup history and never logged as a review. Anyone changing a review with hand-run SQL must set `reviewed_at` and `reviewed_by_player_id` too, or it isn't logged; anyone changing the flag that way must set `revisit_changed_by_player_id`, or the log blames whoever changed it last. Existing applications get one backfilled entry for their latest review. The log is never edited or deleted, except with its application.
 
 ## Permissions
 
@@ -94,7 +94,7 @@ Entries are written in the same transaction as the change (a database trigger fo
 
 One migration, `1797000000500_league_application_reviews`:
 
-- `league_team_applications.revisit_after_placements` (boolean, default false).
+- `league_team_applications.revisit_after_placements` (boolean, default false) and `revisit_changed_by_player_id`, who last set or cleared it, for the log entry.
 - `league_application_review_log`, as above.
 - `league_application_comments`: team, author, body, `created_at`, `deleted_at`. A check keeps the two in step: a comment has text or a `deleted_at`, never both or neither.
 - Hasura metadata for the new columns, tables and relationships.
