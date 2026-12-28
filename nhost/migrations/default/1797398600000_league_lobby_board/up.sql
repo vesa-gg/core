@@ -10,7 +10,8 @@ CREATE TABLE public.league_lobby_boards (
     id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
     season_id uuid NOT NULL REFERENCES public.league_seasons (id)
         ON UPDATE CASCADE ON DELETE CASCADE,
-    -- The order the rounds were started in.
+    -- Counts the rounds as they were started. Their order is their placement
+    -- day's, with the final divisions last.
     round integer NOT NULL CHECK (round >= 1),
     kind text NOT NULL CHECK (kind IN ('placement', 'divisions')),
     -- The placement day a placement round is for; the round takes its name.

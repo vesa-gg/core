@@ -380,6 +380,10 @@ describe("LobbyBoardRepository", () => {
         roundLabel: "Final divisions",
         publishedAt: "publish-0",
       });
+      // By round order, the final divisions first, not by when it started.
+      expect(customQuerySpy.mock.calls[0][0]).toContain(
+        "order_by: { match_day: { number: desc_nulls_first } }",
+      );
     });
 
     it("passes over rounds not published yet, or without the team", async () => {

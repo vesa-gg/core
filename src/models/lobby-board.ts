@@ -151,6 +151,11 @@ export interface LobbyBoardLogEntry {
 /** One round of a season's sorting. */
 export interface LobbyRound {
   boardId: string;
+  /**
+   * Identifies the round within its season, counting them as they were
+   * started. Not their order: a placement day added late comes before rounds
+   * started earlier.
+   */
   round: number;
   kind: LobbyRoundKind;
   /** The placement day a placement round is for. */
@@ -161,7 +166,15 @@ export interface LobbyRound {
 }
 
 /** The round Head of League can start next. */
-export type NextLobbyRound = Pick<LobbyRound, "kind" | "matchDayId" | "label">;
+export interface NextLobbyRound extends Pick<
+  LobbyRound,
+  "kind" | "matchDayId" | "label"
+> {
+  /** The round it starts as a copy of, once published. Null for a season's first round. */
+  copies: Pick<LobbyRound, "boardId" | "round" | "label" | "status"> | null;
+  /** A round after it has started: its placement day was added to the schedule late. */
+  late: boolean;
+}
 
 /** One round's board as it stands. */
 export interface LobbyBoardState extends LobbyRound {
@@ -177,7 +190,7 @@ export interface LobbyBoardState extends LobbyRound {
 
 /** The parts of the page that change while admins sort, sent live. */
 export interface LobbyBoardLive extends LobbyBoardState {
-  /** Every round of the season, in the order they were started. */
+  /** Every round of the season, in order: by placement day, then the final divisions. */
   rounds: LobbyRound[];
   /** What comes after the last round; null after the final divisions. */
   nextRound: NextLobbyRound | null;
@@ -222,28 +235,41 @@ export function roundLabel(
 }
 
 /**
- * The round that comes after `rounds`: the first placement day in the
- * schedule that has no round yet, else the final divisions. Null once those
- * have a round.
+ * The round to start next: the first placement day in the schedule that has
+ * no round yet, else the final divisions. Null once they all have one.
+ * `rounds` are in order: by placement day, then the final divisions.
+ *
+ * A round copies the one before it. A placement day added late comes before
+ * rounds that have started; with none before it, it copies the one after it.
  */
 export function nextLobbyRound(
-  rounds: Pick<LobbyRound, "kind" | "matchDayId">[],
+  rounds: LobbyRound[],
   placementDays: { id: string; number: number }[],
 ): NextLobbyRound | null {
-  if (rounds.some((round) => round.kind === "divisions")) {
-    return null;
+  const days = [...placementDays].sort((a, b) => a.number - b.number);
+  const day = days.find(
+    ({ id }) => !rounds.some((round) => round.matchDayId === id),
+  );
+  if (!day) {
+    return rounds.some((round) => round.kind === "divisions")
+      ? null
+      : {
+          kind: "divisions",
+          matchDayId: null,
+          label: FINAL_DIVISIONS,
+          copies: rounds.at(-1) ?? null,
+          late: false,
+        };
   }
-  const started = new Set(rounds.map((round) => round.matchDayId));
-  const [day] = placementDays
-    .filter(({ id }) => !started.has(id))
-    .sort((a, b) => a.number - b.number);
-  return day
-    ? {
-        kind: "placement",
-        matchDayId: day.id,
-        label: roundLabel("placement", day.number),
-      }
-    : { kind: "divisions", matchDayId: null, label: FINAL_DIVISIONS };
+  // Every day before this one has a round, since this is the first without.
+  const before = days.indexOf(day);
+  return {
+    kind: "placement",
+    matchDayId: day.id,
+    label: roundLabel("placement", day.number),
+    copies: rounds[before - 1] ?? rounds[0] ?? null,
+    late: rounds.length > before,
+  };
 }
 
 /** The Nth lobby counts as Division N, and any past the lowest as the lowest. */
@@ -274,12 +300,18 @@ export function defaultLobbyName(
 }
 
 /**
- * A lobby's name in a round copied from the one before. In the final
- * divisions "Lobby 2" becomes "Division 2"; a name Head of League chose stays.
+ * A lobby's name in a round copied from another. "Lobby 2" becomes
+ * "Division 2" in the final divisions, and the other way round when a
+ * placement round copies those; a name Head of League chose stays.
  */
-export function copiedLobbyName(name: string, kind: LobbyRoundKind): string {
-  return kind === "divisions"
-    ? name.replace(/^Lobby (\d+)$/, "Division $1")
+export function copiedLobbyName(
+  name: string,
+  from: LobbyRoundKind,
+  to: LobbyRoundKind,
+): string {
+  const [word, number, ...rest] = name.split(" ");
+  return word === LOBBY_WORD[from] && /^\d+$/.test(number) && !rest.length
+    ? `${LOBBY_WORD[to]} ${number}`
     : name;
 }
 

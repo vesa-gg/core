@@ -108,7 +108,7 @@ class FakeRepo extends LobbyBoardRepository {
     return {
       rounds: this.boards
         .filter((b) => b.seasonId === seasonId)
-        .sort((a, b) => a.round - b.round)
+        .sort((a, b) => this.dayNumber(a) - this.dayNumber(b))
         .map((b) => this.toRound(b)),
       placementDays: this.placementDays,
     };
@@ -275,7 +275,7 @@ class FakeRepo extends LobbyBoardRepository {
     return true;
   }
 
-  /** The latest round. */
+  /** The round started last. */
   get board(): FakeBoard {
     return this.boards[this.boards.length - 1];
   }
@@ -300,6 +300,13 @@ class FakeRepo extends LobbyBoardRepository {
 
   names(board = this.board) {
     return sortLobbies(board.lobbies).map((l) => l.name);
+  }
+
+  /** Orders the rounds: by placement day, then the final divisions. */
+  private dayNumber({ matchDayId }: FakeBoard) {
+    return (
+      this.placementDays.find((d) => d.id === matchDayId)?.number ?? Infinity
+    );
   }
 
   private toRound(board: FakeBoard): LobbyRound {
@@ -1002,7 +1009,7 @@ describe("LobbyBoardService", () => {
       expect(repo.names()).toEqual(["Division 1", "Division 2"]);
       await service.publish(alice, final.boardId);
       await expect(service.startRound(alice, SEASON)).rejects.toThrow(
-        "last round",
+        "Every placement day and the final divisions have a round",
       );
     });
 
@@ -1015,6 +1022,59 @@ describe("LobbyBoardService", () => {
       repo.placementDays.push({ id: "extra", number: 2 });
       await service.startRound(alice, SEASON);
       expect(repo.board.matchDayId).toBe("extra");
+    });
+
+    describe("for a placement day added after the final divisions started", () => {
+      let second: string;
+      let final: string;
+      beforeEach(async () => {
+        await service.publish(alice, BOARD);
+        second = (await service.startRound(alice, SEASON)).boardId;
+        await service.publish(alice, second);
+        final = (await service.startRound(alice, SEASON)).boardId;
+        await service.moveTeam(alice, {
+          boardId: final,
+          teamId: "b",
+          lobbyId: repo.lobbyId(1),
+          afterTeamId: "a",
+        });
+        repo.placementDays.push({ id: "extra", number: 3 });
+      });
+
+      it("copies the placement round before it, and leaves the final divisions alone", async () => {
+        const before = structuredClone(repo.board.placements);
+        // The final divisions are still a draft: it doesn't matter.
+        expect(await service.startRound(alice, SEASON)).toMatchObject({
+          round: 4,
+          label: "Placement Day 3",
+        });
+        const extra = repo.board;
+        expect(repo.names(extra)).toEqual(["Lobby 1", "Lobby 2"]);
+        expect(repo.lobby(2, extra)).toEqual(["b"]);
+        expect(
+          repo.boards.find((b) => b.boardId === final)!.placements,
+        ).toEqual(before);
+        const view = await service.getBoard(bob, SEASON);
+        expect(view.boardId).toBe(final);
+        expect(view.rounds.map((r) => r.round)).toEqual([1, 2, 4, 3]);
+        expect(view.nextRound).toBeNull();
+      });
+
+      it("needs the round it copies to be published", async () => {
+        await service.reopen(alice, second);
+        await expect(service.startRound(alice, SEASON)).rejects.toThrow(
+          "Publish Placement Day 2 before starting Placement Day 3",
+        );
+      });
+
+      it("copies the final divisions when no placement round comes before it", async () => {
+        repo.boards = repo.boards.filter((b) => b.boardId === final);
+        repo.placementDays = [{ id: "extra", number: 1 }];
+        await service.publish(alice, final);
+        await service.startRound(alice, SEASON);
+        expect(repo.names()).toEqual(["Lobby 1", "Lobby 2"]);
+        expect(repo.lobby(1)).toEqual(["a", "b"]);
+      });
     });
 
     it("lets one of two admins starting it at once win", async () => {

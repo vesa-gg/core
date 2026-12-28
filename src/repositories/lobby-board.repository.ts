@@ -159,9 +159,12 @@ const LOG_LIMIT = 50;
 
 const ROUND_FIELDS = `id round kind match_day_id match_day { number } status`;
 
-/** A season's rounds, and the placement days they can be for. */
+/**
+ * A season's rounds, in order, and the placement days they can be for. The
+ * final divisions have no placement day, so they sort last.
+ */
 const ROUNDS = `
-  lobby_boards(order_by: { round: asc }) { ${ROUND_FIELDS} }
+  lobby_boards(order_by: { match_day: { number: asc_nulls_last } }) { ${ROUND_FIELDS} }
   match_days(where: { type: { _eq: "placement" } }, order_by: { number: asc }) { id number }
 `;
 
@@ -668,14 +671,14 @@ export class LobbyBoardRepository {
   /**
    * The lobby a team is in by the publish records: the latest record of each
    * round is what counts for that round, and the latest round with the team
-   * in it wins.
+   * in it wins, by round order and not by when it was published.
    */
   async getTeamDivision(teamId: string): Promise<TeamLobbyDivision | null> {
     const result = (await this.db.customQuery(`
       query GetTeamLobbyDivision {
         league_teams_by_pk(id: ${gqlLiteral(teamId)}) {
           league_season {
-            lobby_boards(order_by: { round: desc }) {
+            lobby_boards(order_by: { match_day: { number: desc_nulls_first } }) {
               kind match_day { number }
               publications(order_by: { published_at: desc }, limit: 1) {
                 published_at

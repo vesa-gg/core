@@ -1,3 +1,4 @@
+import type { LobbyRound } from "../../src/models/lobby-board";
 import { LEAGUE_DIVISIONS } from "../../src/models/league-schedule";
 import {
   BoardLobby,
@@ -80,39 +81,71 @@ describe("rounds", () => {
     { id: "day-2", number: 2 },
     { id: "day-1", number: 1 },
   ];
-  const placement = (matchDayId: string) => ({
-    kind: "placement" as const,
-    matchDayId,
+  /** A round for placement day N, or with 0 the final divisions. */
+  const round = (day: number): LobbyRound => ({
+    boardId: `board-${day}`,
+    round: 9 - day,
+    kind: day ? "placement" : "divisions",
+    matchDayId: day ? `day-${day}` : null,
+    label: roundLabel(day ? "placement" : "divisions", day || null),
+    status: "published",
   });
 
-  it("goes through the placement days in order, then the final divisions", () => {
+  it("goes through the placement days in order, then the final divisions, each copying the one before", () => {
     expect(nextLobbyRound([], days)).toEqual({
       kind: "placement",
       matchDayId: "day-1",
       label: "Placement Day 1",
+      copies: null,
+      late: false,
     });
-    expect(nextLobbyRound([placement("day-1")], days)?.matchDayId).toBe(
-      "day-2",
-    );
-    const all = [placement("day-1"), placement("day-2")];
-    expect(nextLobbyRound(all, days)).toEqual({
+    expect(nextLobbyRound([round(1)], days)).toMatchObject({
+      matchDayId: "day-2",
+      copies: { boardId: "board-1" },
+      late: false,
+    });
+    const all = [round(1), round(2)];
+    expect(nextLobbyRound(all, days)).toMatchObject({
       kind: "divisions",
       matchDayId: null,
       label: "Final divisions",
+      copies: { boardId: "board-2" },
+      late: false,
     });
-    expect(
-      nextLobbyRound([...all, { kind: "divisions", matchDayId: null }], days),
-    ).toBeNull();
+    expect(nextLobbyRound([...all, round(0)], days)).toBeNull();
   });
 
   it("starts with the final divisions when the schedule has no placement days", () => {
-    expect(nextLobbyRound([], [])?.kind).toBe("divisions");
+    expect(nextLobbyRound([], [])).toMatchObject({
+      kind: "divisions",
+      copies: null,
+    });
   });
 
-  it("has nothing after the final divisions, even with a day added since", () => {
-    expect(
-      nextLobbyRound([{ kind: "divisions", matchDayId: null }], days),
-    ).toBeNull();
+  it("gives a day added late the round in its place, copying the one before it", () => {
+    const three = [...days, { id: "day-3", number: 3 }];
+    expect(nextLobbyRound([round(1), round(2), round(0)], three)).toMatchObject(
+      {
+        matchDayId: "day-3",
+        copies: { boardId: "board-2" },
+        late: true,
+      },
+    );
+    expect(nextLobbyRound([round(1), round(3)], three)).toMatchObject({
+      matchDayId: "day-2",
+      copies: { boardId: "board-1" },
+      late: true,
+    });
+  });
+
+  it("copies the round after a late day that has none before it", () => {
+    for (const later of [round(0), round(2)]) {
+      expect(nextLobbyRound([later], days)).toMatchObject({
+        matchDayId: "day-1",
+        copies: { boardId: later.boardId },
+        late: true,
+      });
+    }
   });
 
   it("names a round after its placement day", () => {
@@ -136,10 +169,19 @@ describe("lobby defaults", () => {
     ).toBe("Lobby 4");
   });
 
-  it("turns default names into divisions for the final round, and keeps the others", () => {
-    expect(copiedLobbyName("Lobby 2", "divisions")).toBe("Division 2");
-    expect(copiedLobbyName("Lobby 1.5a", "divisions")).toBe("Lobby 1.5a");
-    expect(copiedLobbyName("Lobby 2", "placement")).toBe("Lobby 2");
+  it("suits default names to the kind of round, and keeps the others", () => {
+    const final = (name: string) =>
+      copiedLobbyName(name, "placement", "divisions");
+    expect(final("Lobby 2")).toBe("Division 2");
+    expect(final("Lobby 1.5a")).toBe("Lobby 1.5a");
+    expect(final("Lobby 2 b")).toBe("Lobby 2 b");
+    expect(final("Pros")).toBe("Pros");
+    expect(copiedLobbyName("Division 2", "divisions", "placement")).toBe(
+      "Lobby 2",
+    );
+    expect(copiedLobbyName("Division 2", "placement", "placement")).toBe(
+      "Division 2",
+    );
   });
 
   it("orders lobbies by rank, then id", () => {

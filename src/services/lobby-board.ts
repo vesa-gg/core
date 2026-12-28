@@ -192,38 +192,40 @@ export class LobbyBoardService {
   }
 
   /**
-   * Starts the season's next round as a copy of the latest one, which must be
-   * published: the same lobbies, with the same teams in the same places,
-   * except teams that dropped or were rejected since. It's for the next
-   * placement day in the schedule without a round, else the final divisions;
-   * nothing comes after those. Head of League only.
+   * Starts the season's next round (nextLobbyRound) as a copy of the round
+   * before it, which must be published: the same lobbies, with the same teams
+   * in the same places, except teams that dropped or were rejected since.
+   * Rounds after it, for a placement day added late, don't change. Head of
+   * League only.
    */
   async startRound(actor: Actor, seasonId: string): Promise<StartRoundResult> {
     await this.requireHead(actor);
     const { rounds, placementDays } = await this.repo.getRounds(seasonId);
-    const latest = rounds[rounds.length - 1];
-    if (!latest) {
+    if (rounds.length === 0) {
       throw new LobbyBoardValidationError(
         "This season has no lobby board yet; load it first",
       );
     }
     const next = nextLobbyRound(rounds, placementDays);
     if (!next) {
-      throw new LobbyBoardStateError("The final divisions are the last round");
+      throw new LobbyBoardStateError(
+        "Every placement day and the final divisions have a round",
+      );
     }
+    const source = next.copies!;
     const [previous, season] = await Promise.all([
-      this.repo.getBoard(latest.boardId),
+      this.repo.getBoard(source.boardId),
       this.repo.getSeasonTeams(seasonId),
     ]);
     if (!previous || !season) {
-      throw new Error(`Lobby board ${latest.boardId} disappeared`);
+      throw new Error(`Lobby board ${source.boardId} disappeared`);
     }
     if (previous.status !== "published") {
       throw new LobbyBoardStateError(
-        `Publish ${latest.label} before starting the next round`,
+        `Publish ${source.label} before starting ${next.label}`,
       );
     }
-    const round = latest.round + 1;
+    const round = Math.max(...rounds.map((r) => r.round)) + 1;
     const { kind, matchDayId, label } = next;
     const copies = new Map(
       previous.lobbies.map((lobby) => [
@@ -231,7 +233,7 @@ export class LobbyBoardService {
         {
           ...lobby,
           lobbyId: crypto.randomUUID() as string,
-          name: copiedLobbyName(lobby.name, kind),
+          name: copiedLobbyName(lobby.name, previous.kind, kind),
         },
       ]),
     );
@@ -268,7 +270,7 @@ export class LobbyBoardService {
         details: {
           round,
           kind,
-          from: latest.label,
+          from: source.label,
           copied: placements.length,
           leftOut,
         },
@@ -731,7 +733,8 @@ export class LobbyBoardService {
 
   /**
    * A team's division for the rules that need one: the division of its lobby
-   * in the latest publish record of the latest round it's in. Null when it's
+   * in the latest publish record of the latest round it's in, by round order
+   * and not by when it was published. Null when it's
    * in none. Takes no actor: it's for core's own checks (sub requests, roster
    * changes), not for showing to teams, who can't see the board.
    */

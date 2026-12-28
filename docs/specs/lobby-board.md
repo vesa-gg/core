@@ -1,6 +1,6 @@
 # Spec: lobby board
 
-_Status: approved and built (2026-12-28), except the rule for a placement day added after a later round has started, which isn't built yet. Brief: [lobby board](../features/lobby-board.md). ADRs: [0012](../adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (proposed), a board per round with publish records; and 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), live updates relayed through the Worker._
+_Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby-board.md). ADRs: [0012](../adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (proposed), a board per round with publish records; and 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), live updates relayed through the Worker._
 
 ## Who can do what
 
