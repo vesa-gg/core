@@ -1,0 +1,87 @@
+# Spec: lobby board
+
+_Status: approved (2026-12-28), built (2026-12-28). Brief: [lobby board](../features/lobby-board.md). ADRs: [0012](../adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (proposed), a board per round with publish records; and 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), live updates relayed through the Worker._
+
+## Who can do what
+
+- **League admins (`league_admin`):** open the board, move teams, undo moves, seed by ELO, export.
+- **Head of League (`manage_seasons`):** also sets each round's lobby count, lobby names and divisions, publishes, reopens and starts the next round.
+- The link to a team's review shows only to someone with `league_application_reviewer`, as the [review spec](application-review.md#opening-a-review-from-the-lobby-board) says.
+- Teams and players can't see the board, and publishing makes nothing public.
+
+## Rounds
+
+- A season is sorted in rounds: placement days, then the final divisions. Each round is its own board, and earlier rounds stay as a record.
+- **Each placement round belongs to a placement day in the [season schedule](season-schedule-and-settings.md)** and takes its name ("Placement Day 2"). The final divisions come after the last placement day.
+- The first round is made when someone first opens the board for the season: Placement Day 1, or Final divisions if the schedule has no placement days. Head of League starts the next one, once the latest round has been published, as a copy of it: the same teams in the same places, the same lobbies. Admins then move teams by that day's results. The next round is the next placement day that has no round yet, or Final divisions after the last one.
+- There are as many placement rounds as the schedule has placement days, so the schedule is the cap. A placement day can be added to the schedule at any time. A placement day that has a round can't be removed from the schedule, only postponed, and its round follows the new date. Nothing comes after the final divisions.
+- Any round can be reopened at any time. A change to an earlier round doesn't flow into later ones, so an earlier round shows a warning banner. A round is "earlier" once a later round has been started.
+
+## Lobbies
+
+- Each round has its own lobby count, which carries over to the next round. Head of League sets it. The board suggests one lobby per 20 accepted teams, and shows a table of counts with spots and teams left waiting (counting teams that signed up, except dropped and rejected ones). The real count is usually lower, to keep a healthy waitlist.
+- A lobby holds 20 teams. A fuller lobby shows a red count but isn't blocked.
+- Lobbies are in order, the strongest first. Each lobby has a **name** and the **division it counts as** ([sub requests](sub-requests.md#sending-a-request-shared) use it). Head of League can set both. By default, placement lobbies are named "Lobby N" and final ones "Division N", and the Nth lobby counts as Division N, capped at Division 8, core's lowest.
+- A name is free text, so a lobby mixing teams from two others can be named for players to see, for example "Lobby 1.5a" and "Lobby 1.5b" between Lobby 1 and Lobby 2. Head of League sets their division (by the league's rule, the lower one: Division 2). There's no separate "1.5" lobby number: the order on the board is what counts.
+- Lobbies can be added anywhere and moved up or down. A lobby with teams in it can't be removed.
+
+## Who is on the board
+
+- Every team that signed up for the season is on the board. Teams not in a lobby are listed in signup order, not by ELO, since ELO is often missing when sorting starts. They're grouped as **Unsorted** (accepted), **Waitlist**, **Pending**, **Rejected** and **Dropped**.
+- Accepted, waitlisted and pending teams can be placed. Rejected and dropped teams can't.
+- A placed team keeps its review status badge. If its status changes (on the review page) or it drops, it stays where it is, flagged, until an admin moves it. A dropped or rejected team goes back to its list when the next round is copied.
+- A season with no application form has no review statuses: every team that hasn't dropped is Unsorted.
+- Each card shows the team, its combined ELO (`~` when a player has none), its players, their previous divisions and the reviewers' score, and links to its review. Review status updates on the board without a reload after a review is saved.
+
+## Sorting
+
+- Drag a card into a lobby, between two cards or back to its list, or use the card's move menu (keyboard and touch).
+- A team is held for 30 seconds while someone drags it. Everyone else sees who is moving it and can't move it. A hold from a closed tab lapses on its own.
+- Every move is logged. A move can be undone while the team is still where that move put it, once.
+
+## Seed by ELO
+
+- Re-sorts the round by combined ELO, strongest in Lobby 1, after asking. Teams already in a lobby keep a place, but may move within their lobby or to another one. They never go back to a list.
+- Unsorted (accepted) teams then fill the spots left, strongest first. Teams that don't fit stay unsorted. Waitlisted and pending teams are only seeded if they're already placed.
+- A placed team with no ELO stays in its lobby; the others are sorted around it.
+- Refused while someone else is holding a team.
+
+## Publish and reopen
+
+- Publishing freezes the round. It says how many accepted teams are still unsorted, and doesn't block on it.
+- Each publish saves a **record**: every placed team, its lobby, the lobby's name and its division. Reopening and republishing adds a new record and keeps the old ones.
+- A team's division is its lobby's division in the latest record of the latest round it's in; a pending team has been placed once it's in any record this season. Those rules belong to [sub requests](sub-requests.md#sending-a-request-shared) and [signup change requests](signup-change-requests.md#pending-teams-in-a-lobby); core gives them one method for each.
+
+## Export
+
+- Copies one lobby or all of them, from the round on screen, as rows for Google Sheets (lobby, place, team, ELO, players and Discord IDs), or downloads a CSV. Cells that a spreadsheet would read as a formula are made safe.
+- **Copy for /role-assign:** on a published round, each lobby (and "all lobbies") has a button that copies its players' Discord IDs, separated by spaces, for the bot's `/role-assign` command, which takes IDs split by spaces or commas. Discord limits a command's text to 6,000 characters (about 300 IDs), so a longer list is copied in parts, each under the limit, with a note saying how many parts there are. Players with no Discord ID are left out and listed. The same how-to as the [season Discord ID lists](../features/season-discord-id-lists.md) shows beside the button.
+
+## Live updates and failures
+
+- Live updates are relayed through the Worker, as on the [application review](application-review.md) page: the browser never subscribes to Hasura itself, the Worker rechecks Discord roles every 5 minutes, and heartbeats catch a connection that dies silently.
+- The board updates within a few seconds for everyone when anyone moves, holds, publishes, starts a round or saves a review. If the connection drops, the page says so and keeps retrying; every write is checked by core, so nothing is lost.
+- Two admins grab one team: one wins, and the other is told who has it. Two moves at once: each writes only its own team. A move racing a publish: a database trigger refuses it. Two "start next round" at once: one wins.
+- Someone who loses `league_admin` mid-session: writes are refused at once, and the live board stops within 5 minutes, at the Worker's next role check.
+
+## Data
+
+- New tables for rounds, placements (team, lobby, fractional rank, so a move writes one row), holds, lobbies (name, division), publish records and the change log. Only adds tables.
+- Writes go only through the Worker and core's lobby board service.
+
+## Rollout and testing
+
+- Core, the migration and the website ship together, behind a feature flag (on in dev). Try it on dev.vesa.gg, then turn it on in prod.
+- It must be live before [sub requests](sub-requests.md#rollout-and-testing), which go live before Season 16's first placement day (January 4, 2027).
+- Unit tests in core and the website; end to end against a local Hasura with two admins in Chrome.
+
+## Future work
+
+- Writing the Rosters sheet "DIV n" tabs from a published round, or assigning Discord roles straight from the board instead of through `/role-assign`.
+- Scrim MMR as another skill signal.
+- Sub requests on a placement day taking the division from that day's round (on the sub requests branch).
+- Roster changes not depending on the board for a team's division.
+
+## Open questions
+
+None.
