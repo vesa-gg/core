@@ -10,7 +10,7 @@ export interface LeagueTeamRoster {
 }
 
 /** A league team as scrim prio tells them apart. Names aren't unique, so match by id. */
-export interface LeagueRosterTeam {
+export interface LeagueTeamRef {
   id: string;
   name: string;
 }

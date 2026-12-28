@@ -22,7 +22,7 @@ import {
   signupHistoryInsert,
   toSignupHistoryEntry,
 } from "./signup-history";
-import { LeagueRosterTeam } from "../models/league-teams";
+import { LeagueTeamRef } from "../models/league-teams";
 
 const FORM_CHANGED =
   "The application questions changed while you were filling them in. Reload the page and check your answers.";
@@ -469,9 +469,9 @@ export class LeagueDbRepository
     return { rowNumber: null, url: null, tabName: null };
   }
 
-  async getRosterDiscordIds(): Promise<Map<string, LeagueRosterTeam[]>> {
+  async getRosterDiscordIds(): Promise<Map<string, LeagueTeamRef[]>> {
     const activeSeason = await this.db.getActiveLeagueSeason();
-    const roster = new Map<string, LeagueRosterTeam[]>();
+    const roster = new Map<string, LeagueTeamRef[]>();
     if (!activeSeason) {
       return roster;
     }

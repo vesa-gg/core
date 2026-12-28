@@ -11,7 +11,7 @@ import {
   SignupHistoryEntry,
   SignupSnapshot,
 } from "../models/league-signup-history";
-import { LeagueRosterTeam } from "../models/league-teams";
+import { LeagueTeamRef } from "../models/league-teams";
 
 export interface SignupData {
   teamName: string;
@@ -162,7 +162,7 @@ export interface LeagueDataRepository {
    * Every active league team each player is on, by Discord ID. A player is on
    * more than one while moving between teams.
    */
-  getRosterDiscordIds(): Promise<Map<string, LeagueRosterTeam[]>>;
+  getRosterDiscordIds(): Promise<Map<string, LeagueTeamRef[]>>;
   writeSignup(data: SignupData): Promise<SignupResult | null>;
   /** Null when there's no such team, or this repository can't look teams up by ID. */
   getTeamSignup(teamId: string): Promise<StoredTeamSignup | null>;

@@ -1,5 +1,5 @@
 import { LeagueSeasonRecord } from "../db/db";
-import { LeagueRosterTeam } from "../models/league-teams";
+import { LeagueTeamRef } from "../models/league-teams";
 import { AlertSink } from "../types/notifications";
 import {
   LeagueDataRepository,
@@ -75,7 +75,7 @@ export class MirrorLeagueRepository implements LeagueDataRepository {
     return this.primary.getTeamSignup(teamId);
   }
 
-  async getRosterDiscordIds(): Promise<Map<string, LeagueRosterTeam[]>> {
+  async getRosterDiscordIds(): Promise<Map<string, LeagueTeamRef[]>> {
     return this.primary.getRosterDiscordIds();
   }
 

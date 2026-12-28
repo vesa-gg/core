@@ -1,5 +1,5 @@
 import { LeagueSeasonRecord } from "../../src/db/db";
-import { LeagueRosterTeam } from "../../src/models/league-teams";
+import { LeagueTeamRef } from "../../src/models/league-teams";
 import { seasonRecord } from "./league-season.mock";
 import {
   LeagueDataRepository,
@@ -14,7 +14,7 @@ import {
 } from "../../src/repositories/league-data.repository";
 
 export class LeagueDataRepositoryMock implements LeagueDataRepository {
-  getRosterDiscordIdsResponse: Map<string, LeagueRosterTeam[]> = new Map();
+  getRosterDiscordIdsResponse: Map<string, LeagueTeamRef[]> = new Map();
   writeSignupResponse: SignupResult | null = {
     rowNumber: 1,
     seasonInfo: { signupPrioEndDate: "2025-01-01", startDate: "2025-01-15" },
@@ -30,7 +30,7 @@ export class LeagueDataRepositoryMock implements LeagueDataRepository {
     tabName: "Roster Changes",
   };
 
-  async getRosterDiscordIds(): Promise<Map<string, LeagueRosterTeam[]>> {
+  async getRosterDiscordIds(): Promise<Map<string, LeagueTeamRef[]>> {
     return this.getRosterDiscordIdsResponse;
   }
 
