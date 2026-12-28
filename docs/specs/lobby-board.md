@@ -1,6 +1,6 @@
 # Spec: lobby board
 
-_Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby-board.md). ADRs: [0012](../adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (proposed), a board per round with publish records; and 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), live updates relayed through the Worker._
+_Status: approved and built (2026-12-28), except two rules still to be approved and built: where an undo puts a team whose lobby has changed order, and what seeding does when the board changes under it. Brief: [lobby board](../features/lobby-board.md). ADRs: [0012](../adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (proposed), a board per round with publish records; and 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), live updates relayed through the Worker._
 
 ## Who can do what
 
@@ -43,6 +43,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 - Drag a card into a lobby, between two cards or back to its list, or use the card's move menu (keyboard and touch).
 - A team is held for 30 seconds while someone drags it. Everyone else sees who is moving it and can't move it. A hold from a closed tab lapses on its own.
 - Every move is logged. A move can be undone while the team is still where that move put it, once.
+- Undoing a move puts the team back in the lobby it came from, or on its list. If that lobby's order has changed since, the team goes straight below the team it was below. If that team has left the lobby, it goes straight above the team it was above. If both have left, it goes to the bottom. A team that was first goes back to the top. If the lobby has been removed, the undo is refused.
 
 ## Seed by ELO
 
@@ -51,6 +52,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 - A placed team that has dropped or been rejected is re-sorted like the others, and stays flagged until an admin moves it.
 - A placed team with no ELO stays in its lobby; the others are sorted around it.
 - Refused while someone else is holding a team.
+- If someone moves a team or changes the lobbies while the seed is running, it saves nothing, reads the board again and re-sorts it, so their change counts. If that happens three times in a row, the seed stops, leaves the board as it is and says "The board changed, try again".
 
 ## Publish and reopen
 
