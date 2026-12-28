@@ -366,6 +366,82 @@ describe("Application review", () => {
     });
   });
 
+  describe("when something changes while the review list or an application loads", () => {
+    type State = {
+      application: StoredLeagueApplication | null;
+      row: ReviewBoardRow | null;
+    };
+    const at = (changedAt: string, answer: string): State => ({
+      application: stored({ updatedAt: changedAt, answers: { why: answer } }),
+      row: {
+        teamId: "owls",
+        updatedAt: changedAt,
+        lastChange: { at: changedAt, source: "team_edit" },
+      } as ReviewBoardRow,
+    });
+    const before = at("2026-12-05T00:00:00Z", "old");
+    const after = at("2026-12-06T00:00:00Z", "new");
+
+    /** The change lands right after the `n`th read. */
+    const changeAfterRead = (n: number, from: State, to: State) => {
+      let reads = 0;
+      const read = () => (reads++ < n ? from : to);
+      application.mockImplementation(async () => read().application);
+      jest
+        .spyOn(repo, "listSeasonApplications")
+        .mockImplementation(async () => {
+          const { application: found } = read();
+          return found ? [found] : [];
+        });
+      jest.spyOn(repo, "getReviewBoard").mockImplementation(async () => {
+        const { row } = read();
+        return row ? [row] : [];
+      });
+      jest.spyOn(repo, "listSignupHistory").mockResolvedValue([]);
+      jest.spyOn(repo, "getOpenSignupRequest").mockResolvedValue(null);
+    };
+
+    // The page reloads when the live board's lastChange isn't the loaded one,
+    // so old answers must never come with the new time.
+    it("never pairs old answers with the new time in the list", async () => {
+      changeAfterRead(1, before, after);
+      const [listed] = await service.listApplicationsForReview(reviewer, "s");
+      expect(listed.answers).toEqual({ why: "new" });
+      expect(listed.board.lastChange?.at).toBe("2026-12-05T00:00:00Z");
+    });
+
+    it.each([1, 2])(
+      "never pairs old answers with the new time when opening one (read %i)",
+      async (n) => {
+        changeAfterRead(n, before, after);
+        const opened = await service.getApplicationForReview(reviewer, "owls");
+        expect(opened.answers).toEqual({ why: "new" });
+      },
+    );
+
+    it("leaves out a team that signs up or drops in between", async () => {
+      const none: State = { application: null, row: null };
+      changeAfterRead(1, none, after);
+      await expect(
+        service.listApplicationsForReview(reviewer, "s"),
+      ).resolves.toEqual([]);
+      changeAfterRead(1, before, none);
+      await expect(
+        service.listApplicationsForReview(reviewer, "s"),
+      ).resolves.toEqual([]);
+    });
+
+    it("says a team dropped while its application was opening", async () => {
+      changeAfterRead(1, before, {
+        application: stored({ teamStatus: "dropped" }),
+        row: null,
+      });
+      await expect(
+        service.getApplicationForReview(reviewer, "owls"),
+      ).rejects.toThrow("dropped out");
+    });
+  });
+
   describe("permissions", () => {
     const admin: PermissionSubject = { roleIds: ["league-admin"] };
 

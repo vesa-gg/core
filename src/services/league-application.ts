@@ -352,8 +352,12 @@ export class LeagueApplicationService {
     seasonId: string,
   ): Promise<ApplicationForReview[]> {
     await this.requireReviewer(actor);
+    // The board first: if a team saves an edit in between, the list looks out
+    // of date and the page reloads it. The other way round, old answers would
+    // carry the new time and the page would never notice.
+    const board = await this.repository.getReviewBoard(seasonId);
     const applications = await this.repository.listSeasonApplications(seasonId);
-    return this.forReview(seasonId, applications);
+    return this.forReview(applications, board);
   }
 
   async getApplicationForReview(
@@ -361,9 +365,13 @@ export class LeagueApplicationService {
     teamId: string,
   ): Promise<OpenedApplication> {
     await this.requireReviewer(actor);
+    // Read again after the board, for the same reason as the list. The first
+    // read says which season's board to get.
+    const { seasonId } = await this.requireReviewableApplication(teamId);
+    const board = await this.repository.getReviewBoard(seasonId);
     const application = await this.requireReviewableApplication(teamId);
     const [[flagged], request] = await Promise.all([
-      this.forReview(application.seasonId, [application]),
+      this.forReview([application], board),
       this.repository.getOpenSignupRequest(teamId),
     ]);
     if (!flagged) {
@@ -493,15 +501,13 @@ export class LeagueApplicationService {
   }
 
   private async forReview(
-    seasonId: string,
     applications: StoredLeagueApplication[],
+    board: ReviewBoardRow[],
   ): Promise<ApplicationForReview[]> {
-    const [flagged, board] = await Promise.all([
-      this.withChangesSinceReview(applications),
-      this.repository.getReviewBoard(seasonId),
-    ]);
+    const flagged = await this.withChangesSinceReview(applications);
     const rows = new Map(board.map((row) => [row.teamId, row]));
-    // No row: the team dropped between the two reads.
+    // No row: the team signed up between the two reads. The live list has it,
+    // so the page loads the list again.
     return flagged.flatMap((application) => {
       const row = rows.get(application.teamId);
       return row ? [{ ...application, board: row }] : [];
