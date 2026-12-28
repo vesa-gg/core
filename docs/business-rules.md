@@ -1,6 +1,6 @@
 # Business rules already in core
 
-_Written 2026-12-18, last updated 2026-12-27, from core's code on `main` (plus the lobby board branch, which isn't merged). This is a map of what's built, so new feature briefs can build on it. Where a spec or ADR covers an area in depth, it's linked; the code is the final word._
+_Written 2026-12-18, last updated 2026-12-28, from core's code. This is a map of what's built, so new feature briefs can build on it. Where a spec or ADR covers an area in depth, it's linked; the code is the final word._
 
 ## Who can do what (permissions)
 
@@ -57,9 +57,13 @@ See the [signup change requests spec](specs/signup-change-requests.md) for the f
 - **Which season:** both go to the open season (signups have opened and the end date hasn't passed). If two are open, it's the only one with a team by the typed name (ignoring case and spaces around it, and teams that dropped out), or else the only one that has started; otherwise the request is refused and nothing is saved ([spec](specs/season-schedule-and-settings.md#which-season-something-belongs-to)).
 - **Not built** (planned in the [sub requests](specs/sub-requests.md) and [roster changes](specs/roster-changes.md) specs): nothing moves a sub request or roster change out of `pending`, and nothing checks that the requester is on the team, that the incoming player isn't on another team, or that the team exists (the team is matched by name; `team_id` can be empty). Admins handle them from the sheets.
 
-## Lobby board (branch `feature/lobby-sorting-board`, not merged)
+## Lobby board
 
-- Admins sort accepted and waitlisted teams into lobbies together on a live board, with short-lived holds while dragging, rounds, and waitlist as a status. Only Head of League sets the lobby count and publishes or reopens lobbies. Its brief and ADRs are in VESAWeb, on the branch of the same name (`docs/features/lobby-sorting-board.md`, and ADRs 0001 to 0006). Where they differ from the specs here, the specs win. Six decisions the branch doesn't follow yet: it must also be able to place pending teams, since some play placements before they're accepted ([ADR 0011](adr/0011-edits-after-the-season-starts-depend-on-review-status.md)), it must record the teams in each published round, with their lobbies and the divisions those count as, and keep that when the round is reopened ([pending teams in a lobby](specs/signup-change-requests.md#pending-teams-in-a-lobby)), each lobby needs a name and a division Head of League can set, since a lobby can sit between two divisions, like 1.5 ([sub requests](specs/sub-requests.md#sending-a-request-shared)), it won't change review status, each team on it links to its review, and it shows a newly saved review status without a reload (all three in [application review](specs/application-review.md#opening-a-review-from-the-lobby-board)).
+- League admins (`league_admin`) sort a season's teams into lobbies together, on a live board, strongest lobby first. Accepted, waitlisted and pending teams can be placed; rejected and dropped ones can't. A team someone is dragging is held for 30 seconds, every move is logged, and a move can be undone once.
+- Each season has a round per placement day in its schedule, then one for the final divisions, each a copy of the one before. A placement day with a round can't be removed from the schedule.
+- Head of League (`manage_seasons`) sets each round's lobbies (how many, their names, and the division each counts as), publishes, reopens and starts rounds. Publishing freezes the round and saves a record of every placed team.
+- `LobbyBoardService.getTeamDivision` gives a team's division and `hasBeenPlaced` whether it's been placed, both from those records. Nothing uses them yet: they're for sub requests and signup changes after the season starts.
+- The board shows review status but doesn't set it. Brief: [lobby board](features/lobby-board.md); spec: [lobby board](specs/lobby-board.md); ADR: [0012](adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md).
 
 ## Backups and alerts
 
