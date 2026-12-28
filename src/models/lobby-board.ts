@@ -373,6 +373,7 @@ export function comparePlacements(
  * Where a team lands: in `lobby`, straight after `afterTeamId` (null for the
  * top). Falls back to straight before `beforeTeamId`, then to the bottom of
  * the lobby, when the neighbour the admin dropped next to has moved since.
+ * `oldRank` is reused when it's still right for that spot.
  *
  * Returns the moved team's rank, plus new ranks for the whole lobby when it
  * had to be renumbered (`renumbered`, in order, including the moved team).
@@ -382,6 +383,7 @@ export function placeInLobby(
   movingTeamId: string,
   afterTeamId: string | null,
   beforeTeamId: string | null = null,
+  oldRank: number | null = null,
 ): { rank: number; renumbered: { teamId: string; rank: number }[] | null } {
   const order = [...lobbyTeams]
     .filter((team) => team.teamId !== movingTeamId)
@@ -406,7 +408,11 @@ export function placeInLobby(
   }
   const before = index > 0 ? order[index - 1].rank : null;
   const after = index < order.length ? order[index].rank : null;
-  const rank = rankBetween(before, after);
+  const oldRankFits =
+    oldRank !== null &&
+    (before === null || before < oldRank) &&
+    (after === null || oldRank < after);
+  const rank = oldRankFits ? oldRank : rankBetween(before, after);
   if (rank !== null) {
     return { rank, renumbered: null };
   }

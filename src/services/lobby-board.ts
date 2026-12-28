@@ -386,6 +386,7 @@ export class LobbyBoardService {
           toLobbyId: target?.lobbyId ?? null,
           toLobbyName: target?.name ?? null,
           toRank: rank,
+          details: current && neighbours(board, current),
         },
       ),
     );
@@ -393,7 +394,8 @@ export class LobbyBoardService {
   }
 
   /**
-   * Puts a move (or an undo) back, if the team is still where it put it.
+   * Puts a move (or an undo) back, if the team is still where it put it: next
+   * to the teams it was between, as far as they're still in that lobby.
    * Logged as an "undo" pointing at the entry; an entry can be undone once.
    */
   async undo(
@@ -425,6 +427,7 @@ export class LobbyBoardService {
       );
     }
     let back: PlacementWrite | null = null;
+    let upserts: PlacementWrite[] = [];
     if (entry.fromLobbyId !== null && entry.fromRank !== null) {
       requirePlaceable(team);
       const lobby = board.lobbies.find((l) => l.lobbyId === entry.fromLobbyId);
@@ -433,7 +436,19 @@ export class LobbyBoardService {
           `${entry.fromLobbyName} has been removed since; move ${team.teamName} by hand instead`,
         );
       }
-      back = { teamId, lobbyId: lobby.lobbyId, rank: entry.fromRank };
+      const { above, below } = (entry.details ?? {}) as Partial<Neighbours>;
+      const placed = placeInLobby(
+        lobbyOrder(board.placements, lobby.lobbyId),
+        teamId,
+        above ?? null,
+        below ?? null,
+        entry.fromRank,
+      );
+      back = { teamId, lobbyId: lobby.lobbyId, rank: placed.rank };
+      upserts = (placed.renumbered ?? [back]).map((p) => ({
+        ...p,
+        lobbyId: lobby.lobbyId,
+      }));
     }
     this.refuseIfHeldByOther(board, teamId, actor);
 
@@ -443,7 +458,7 @@ export class LobbyBoardService {
         boardActor(actor),
         this.now(),
         {
-          upserts: back ? [back] : [],
+          upserts,
           removeTeamId: back ? null : teamId,
           releaseTeamId: teamId,
         },
@@ -458,6 +473,7 @@ export class LobbyBoardService {
           toLobbyName: back && lobbyName(board, back.lobbyId),
           toRank: back?.rank ?? null,
           undoesId: entry.id,
+          details: current && neighbours(board, current),
         },
       ),
     );
@@ -634,40 +650,45 @@ export class LobbyBoardService {
   /**
    * Re-sorts the round by combined ELO and fills the spots left with accepted
    * teams (rules: seedByElo in the models). Refused while anyone else holds a
-   * team.
+   * team. When the board changes meanwhile, it sorts again from the new board.
    */
   async seedByElo(actor: Actor, boardId: string): Promise<SeedResult> {
     await this.requireAdmin(actor);
-    const board = await this.draftBoard(boardId);
-    const now = this.now();
-    const holder = board.claims.find(
-      (claim) =>
-        claimIsLive(claim, now) && claim.claimedByDiscordId !== actor.id,
-    );
-    if (holder) {
-      throw new LobbyBoardStateError(
-        `${holder.claimedByName} is moving a team; try again in a moment`,
+    for (let tries = 0; tries < SEED_TRIES; tries++) {
+      const board = await this.draftBoard(boardId);
+      const now = this.now();
+      const holder = board.claims.find(
+        (claim) =>
+          claimIsLive(claim, now) && claim.claimedByDiscordId !== actor.id,
       );
+      if (holder) {
+        throw new LobbyBoardStateError(
+          `${holder.claimedByName} is moving a team; try again in a moment`,
+        );
+      }
+      const teams = await this.seasonTeams(board.seasonId);
+      const { placements, added, left } = seedByElo(
+        teams,
+        board.lobbies,
+        board.placements,
+      );
+      const result = {
+        placed: placements.length,
+        added,
+        left,
+        lobbyCount: board.lobbies.length,
+      };
+      const saved = await this.write(() =>
+        this.repo.writeSeed(board, boardActor(actor), now, placements, {
+          action: "seed",
+          details: result,
+        }),
+      );
+      if (saved) {
+        return result;
+      }
     }
-    const teams = await this.seasonTeams(board.seasonId);
-    const { placements, added, left } = seedByElo(
-      teams,
-      board.lobbies,
-      board.placements,
-    );
-    const result = {
-      placed: placements.length,
-      added,
-      left,
-      lobbyCount: board.lobbies.length,
-    };
-    await this.write(() =>
-      this.repo.writeSeed(boardId, boardActor(actor), now, placements, {
-        action: "seed",
-        details: result,
-      }),
-    );
-    return result;
+    throw new LobbyBoardStateError("The board changed, try again");
   }
 
   /**
@@ -873,6 +894,8 @@ export class LobbyBoardService {
   }
 }
 
+/** How often a seed sorts again when the board changes under it. */
+const SEED_TRIES = 3;
 const ALREADY_UNDONE = "That change was already undone";
 
 function boardActor(actor: Actor): BoardActor {
@@ -889,6 +912,18 @@ function findLobby(board: LobbyBoardState, lobbyId: string): BoardLobby {
 
 function lobbyName(board: LobbyBoardState, lobbyId: string): string {
   return findLobby(board, lobbyId).name;
+}
+
+/** The teams a placed team is between, kept with a move for its undo. */
+type Neighbours = { above: string | null; below: string | null };
+
+function neighbours(
+  board: LobbyBoardState,
+  { teamId, lobbyId }: { teamId: string; lobbyId: string },
+): Neighbours {
+  const order = lobbyOrder(board.placements, lobbyId).map((p) => p.teamId);
+  const index = order.indexOf(teamId);
+  return { above: order[index - 1] ?? null, below: order[index + 1] ?? null };
 }
 
 function requirePlaceable(team: BoardTeamRef): void {

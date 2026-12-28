@@ -65,6 +65,12 @@ export interface NewRound {
   lobbies: (NewLobby & { teams: { teamId: string; rank: number }[] })[];
 }
 
+/** What a board's row can't do without. */
+type BoardRef = Pick<
+  LobbyBoardState,
+  "boardId" | "seasonId" | "round" | "kind" | "matchDayId"
+>;
+
 export type PlacementDay = { id: string; number: number };
 
 /** A team as a move needs it: which season it's in, and whether it can be placed. */
@@ -576,24 +582,25 @@ export class LobbyBoardRepository {
   }
 
   /**
-   * Saves a seeded board. It only writes places, never takes a team off: a
-   * team someone placed since the board was read keeps its spot.
+   * Saves a seeded board, only if nothing on it has changed since it was
+   * read: every write to a board sets its updated_at. False when something
+   * has.
    */
   async writeSeed(
-    boardId: string,
+    board: BoardRef & Pick<LobbyBoardState, "updatedAt">,
     actor: BoardActor,
     now: Date,
     placements: PlacementWrite[],
     log: LogWrite,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const stamp = now.toISOString();
-    await this.db.customQuery(`
-      mutation SeedLobbyBoard {
-        ${touchBoard(boardId, stamp)}
-        ${upsertPlacements(boardId, placements, actor, stamp)}
-        ${insertLog(boardId, actor, log)}
-      }
-    `);
+    return this.changeBoard(
+      board,
+      { updated_at: stamp },
+      `updated_at: { _eq: ${gqlLiteral(board.updatedAt)} }`,
+      upsertPlacements(board.boardId, placements, actor, stamp),
+      logFields(actor, log),
+    );
   }
 
   /**
@@ -653,19 +660,11 @@ export class LobbyBoardRepository {
   /**
    * Publishes or reopens the board, only if its status is still the one read,
    * with the log entry. A database trigger saves the publish record. Clears
-   * claims (nobody can move a team on a published board). One transaction.
-   * Returns false when the status had changed, e.g. two admins publishing at
-   * once.
-   *
-   * It's an upsert of a board that exists, so that the log entry can be
-   * nested in it: Hasura refuses the whole mutation when the board's `where`
-   * doesn't match, and the entry isn't written either.
+   * claims (nobody can move a team on a published board). Returns false when
+   * the status had changed, e.g. two admins publishing at once.
    */
   async setStatus(
-    board: Pick<
-      LobbyBoardState,
-      "boardId" | "seasonId" | "round" | "kind" | "matchDayId" | "status"
-    >,
+    board: BoardRef & Pick<LobbyBoardState, "status">,
     actor: BoardActor,
     now: Date,
     to: LobbyBoardStatus,
@@ -673,33 +672,60 @@ export class LobbyBoardRepository {
   ): Promise<boolean> {
     const stamp = now.toISOString();
     const published = to === "published";
+    return this.changeBoard(
+      board,
+      {
+        status: to,
+        updated_at: stamp,
+        published_at: published ? stamp : null,
+        published_by_discord_id: published ? actor.discordId : null,
+        published_by_name: published ? actor.name : null,
+      },
+      `status: { _eq: ${gqlLiteral(board.status)} }`,
+      `claims: delete_league_lobby_claims(
+        where: { board_id: { _eq: ${gqlLiteral(board.boardId)} } }
+      ) { affected_rows }`,
+      logFields(actor, log),
+    );
+  }
+
+  /**
+   * Sets a board's columns only if it still matches `where`, with a log entry
+   * and `writes` (mutation fields), in one transaction. False, with nothing
+   * written, when it no longer matches.
+   *
+   * It's an upsert of a board that exists, so that the log entry can be
+   * nested in it: Hasura refuses the whole mutation when the board's `where`
+   * doesn't match.
+   */
+  private async changeBoard(
+    board: BoardRef,
+    set: { [key: string]: GqlInput },
+    where: string,
+    writes: string,
+    log: { [key: string]: GqlInput },
+  ): Promise<boolean> {
     const object = {
       id: board.boardId,
       season_id: board.seasonId,
       round: board.round,
       kind: board.kind,
       match_day_id: board.matchDayId,
-      status: to,
-      updated_at: stamp,
-      published_at: published ? stamp : null,
-      published_by_discord_id: published ? actor.discordId : null,
-      published_by_name: published ? actor.name : null,
-      log: { data: [logFields(actor, log)] },
+      ...set,
+      log: { data: [log] },
     };
     try {
       await this.db.customQuery(`
-        mutation SetLobbyBoardStatus {
+        mutation ChangeLobbyBoard {
           board: insert_league_lobby_boards_one(
             object: ${gqlLiteral(object)}
             on_conflict: {
               constraint: league_lobby_boards_pkey
-              update_columns: [status, updated_at, published_at, published_by_discord_id, published_by_name]
-              where: { status: { _eq: ${gqlLiteral(board.status)} } }
+              update_columns: [${Object.keys(set).join(", ")}]
+              where: { ${where} }
             }
           ) { id }
-          claims: delete_league_lobby_claims(
-            where: { board_id: { _eq: ${gqlLiteral(board.boardId)} } }
-          ) { affected_rows }
+          ${writes}
         }
       `);
       return true;

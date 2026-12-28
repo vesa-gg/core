@@ -154,7 +154,7 @@ class FakeRepo extends LobbyBoardRepository {
           seasonId: board.seasonId,
           publishedAt: null,
           publishedByName: board.publishedByName,
-          updatedAt: "2026-12-16T00:00:00Z",
+          updatedAt: this.updatedAt,
           lobbies: sortLobbies(board.lobbies),
           placements: board.placements.map((p) => ({
             ...p,
@@ -242,15 +242,26 @@ class FakeRepo extends LobbyBoardRepository {
     return this.addLog(boardId, actor, log);
   }
 
+  /** Runs just before a seed is saved: another admin's change. */
+  beforeSeed: (() => Promise<unknown>) | null = null;
+
   override async writeSeed(
-    boardId: string,
+    { boardId, updatedAt }: Pick<LobbyBoardState, "boardId" | "updatedAt">,
     actor: BoardActor,
     _now: Date,
     placements: PlacementWrite[],
     log: LogWrite,
   ) {
+    await this.beforeSeed?.();
+    if (updatedAt !== this.updatedAt) return false;
     this.upsert(this.writable(boardId), placements);
     this.addLog(boardId, actor, log);
+    return true;
+  }
+
+  /** Every write to a board adds to the log. */
+  private get updatedAt() {
+    return `write-${this.log.length}`;
   }
 
   override async writeLobbies(
@@ -731,6 +742,61 @@ describe("LobbyBoardService", () => {
       });
     });
 
+    describe("in a lobby that changed since", () => {
+      /** Lobby 1 is a, b, c, d; then b goes to its list. */
+      let logId: string;
+      beforeEach(async () => {
+        await move(alice, "a", 1);
+        await move(alice, "b", 1, "a");
+        await move(alice, "c", 1, "b");
+        await move(alice, "d", 1, "c");
+        logId = (await move(alice, "b", null)).logId!;
+      });
+      const undone = async () => {
+        await service.undo(alice, BOARD, logId);
+        return repo.lobby(1);
+      };
+
+      it("goes below the team it was below", async () => {
+        await move(alice, "a", 1, "d");
+        expect(await undone()).toEqual(["c", "d", "a", "b"]);
+      });
+
+      it("goes above the team it was above when that one has left", async () => {
+        await move(alice, "a", null);
+        await move(alice, "c", 1, "d");
+        expect(await undone()).toEqual(["d", "b", "c"]);
+      });
+
+      it("goes to the bottom when both have left", async () => {
+        await move(alice, "a", null);
+        await move(alice, "c", null);
+        expect(await undone()).toEqual(["d", "b"]);
+      });
+
+      it("goes back to the top when it was first", async () => {
+        logId = (await move(alice, "a", null)).logId!;
+        await move(alice, "d", 1);
+        expect(await undone()).toEqual(["a", "d", "c"]);
+      });
+
+      it("isn't thrown off by new numbers for the same order", async () => {
+        const { placements } = repo.board;
+        placements.sort((x, y) => x.rank - y.rank);
+        placements.forEach((p, i) => (p.rank = (i + 10) * RANK_STEP));
+        expect(await undone()).toEqual(["a", "b", "c", "d"]);
+      });
+
+      it("keeps the move before it undoable", async () => {
+        const earlier = repo.log.find(
+          (e) => e.teamId === "b" && e.action === "move",
+        )!;
+        await undone();
+        await service.undo(alice, BOARD, earlier.id);
+        expect(repo.where("b")).toBeNull();
+      });
+    });
+
     it("takes a newly placed team back to its list", async () => {
       const { logId } = await move(alice, "a", 1);
       await service.undo(alice, BOARD, logId!);
@@ -973,6 +1039,32 @@ describe("LobbyBoardService", () => {
   });
 
   describe("seedByElo", () => {
+    it("sorts again when a team moves meanwhile, so the move counts", async () => {
+      await move(alice, "a", 1);
+      await move(alice, "b", 1);
+      setTeam("b", { reviewStatus: "waitlisted" });
+      repo.beforeSeed = async () => {
+        repo.beforeSeed = null;
+        await move(bob, "b", null);
+      };
+      const result = await service.seedByElo(alice, BOARD);
+      expect(result).toMatchObject({ placed: 3, added: 2 });
+      expect(repo.where("b")).toBeNull();
+      expect(repo.lobby(1)).toEqual(["a", "c", "d"]);
+      expect(repo.log.filter((e) => e.action === "seed")).toHaveLength(1);
+    });
+
+    it("gives up after three tries, leaving the board alone", async () => {
+      let tries = 0;
+      repo.beforeSeed = () => move(bob, "a", ++tries % 2 ? 1 : null);
+      await expect(service.seedByElo(alice, BOARD)).rejects.toThrow(
+        "The board changed, try again",
+      );
+      expect(tries).toBe(3);
+      expect(repo.board.placements.map((p) => p.teamId)).toEqual(["a"]);
+      expect(repo.log.some((e) => e.action === "seed")).toBe(false);
+    });
+
     it("fills the lobbies with accepted teams by ELO, keeping placed teams placed", async () => {
       repo.teams.push(
         team("gone", 99999, { teamStatus: "dropped" }),

@@ -313,17 +313,39 @@ describe("LobbyBoardRepository", () => {
     await expect(create()).rejects.toThrow("timeout");
   });
 
-  it("seeds without taking any team off the board", async () => {
-    customQuerySpy.mockResolvedValue({});
-    await repo.writeSeed(
-      "b1",
-      actor,
-      now,
-      [{ teamId: "t1", lobbyId: "l1", rank: 1024 }],
-      { action: "seed" },
-    );
+  it("seeds only the board it read, without taking any team off it", async () => {
+    const board = {
+      boardId: "b1",
+      seasonId: "s1",
+      round: 1,
+      kind: "divisions",
+      matchDayId: null,
+      updatedAt: "2026-12-16T05:00:00.123456+00:00",
+    } as const;
+    const seed = () =>
+      repo.writeSeed(
+        board,
+        actor,
+        now,
+        [{ teamId: "t1", lobbyId: "l1", rank: 1024 }],
+        { action: "seed" },
+      );
+    customQuerySpy.mockResolvedValue({ board: { id: "b1" } });
+    expect(await seed()).toBe(true);
+    expect(customQuerySpy).toHaveBeenCalledTimes(1);
     expect(lastQuery()).toContain("upsert: insert_league_lobby_placements(");
+    expect(lastQuery()).toContain("update_columns: [updated_at]");
+    expect(lastQuery()).toContain(
+      'where: { updated_at: { _eq: "2026-12-16T05:00:00.123456+00:00" } }',
+    );
     expect(lastQuery()).not.toContain("delete_");
+
+    customQuerySpy.mockRejectedValue(
+      new Error(
+        'Graph ql error: cannot proceed to insert array relations since insert to table "league_lobby_boards" affects zero rows',
+      ),
+    );
+    expect(await seed()).toBe(false);
   });
 
   it("saves and removes lobbies in one mutation, on that board only", async () => {
