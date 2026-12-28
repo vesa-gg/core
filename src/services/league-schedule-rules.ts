@@ -157,6 +157,25 @@ export function validateScheduleEdit(
   }
 }
 
+/**
+ * A placement day with a round on the lobby board can't be removed: the round
+ * belongs to it (docs/specs/lobby-board.md). `withRounds` are the ids of the
+ * stored days that have one.
+ */
+export function refuseRemovingDaysWithRounds(
+  stored: LeagueMatchDay[],
+  withRounds: string[],
+): void {
+  const names = stored
+    .filter((day) => withRounds.includes(day.id))
+    .map((day) => matchDayName(day, stored));
+  if (names.length) {
+    throw new SeasonSetupError(
+      `${names.join(" and ")} can't be removed: ${names.length === 1 ? "it has a round" : "they have rounds"} on the lobby board. ${names.length === 1 ? "It" : "They"} can still be postponed.`,
+    );
+  }
+}
+
 export function validateRules(rules: LeagueSeasonRules): void {
   if (
     !Number.isInteger(rules.rosterChangeLimit) ||

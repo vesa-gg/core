@@ -1,4 +1,7 @@
-import { LobbyBoardRepository } from "../../src/repositories/lobby-board.repository";
+import {
+  LobbyBoardRepository,
+  toLobbyBoardLive,
+} from "../../src/repositories/lobby-board.repository";
 import { DbMock } from "../mocks/db.mock";
 
 describe("LobbyBoardRepository", () => {
@@ -18,8 +21,10 @@ describe("LobbyBoardRepository", () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it("maps teams with ELO, review and eligibility", async () => {
-    customQuerySpy.mockResolvedValue({
+  it("maps the season's teams with ELO and review status", async () => {
+    const season = {
+      name: "S16",
+      application_form_id: "form-1" as string | null,
       league_teams: [
         {
           id: "t1",
@@ -92,38 +97,92 @@ describe("LobbyBoardRepository", () => {
           league_team_players: [],
         },
       ],
-    });
+    };
+    customQuerySpy.mockResolvedValue({ league_seasons_by_pk: season });
 
-    const teams = await repo.getTeams("s1", true);
+    const view = (await repo.getSeasonTeams("s1"))!;
+    expect(lastQuery()).toContain('league_seasons_by_pk(id: "s1")');
+    expect(view).toMatchObject({ seasonName: "S16", takesApplications: true });
+    const { teams } = view;
     expect(teams[0]).toMatchObject({
       teamId: "t1",
       reviewStatus: "accepted",
       affinityScore: 8.5,
-      eligible: true,
       // Signup ELO first, then the player's own; scaled up from two known.
       combinedElo: 4050,
       eloKnown: 2,
     });
     expect(teams[0].players.map((p) => p.elo)).toEqual([1500, 1200, null]);
-    expect(teams[0].waitlisted).toBe(false);
-    // Waitlisted teams belong on the board: they can play placements.
-    expect(teams[1]).toMatchObject({ eligible: true, waitlisted: true });
-    expect(teams[2].eligible).toBe(false);
-
-    customQuerySpy.mockResolvedValue({
-      league_teams: [
-        {
-          id: "t2",
-          team_name: "Bravo",
-          status: "pending",
-          submitted_at: "x",
-          application: null,
-          league_team_players: [],
-        },
-      ],
+    expect(teams[1].reviewStatus).toBe("waitlisted");
+    expect(teams[2]).toMatchObject({
+      teamStatus: "dropped",
+      reviewStatus: null,
     });
-    // A season without a form takes every team that hasn't dropped.
-    expect((await repo.getTeams("s1", false))[0].eligible).toBe(true);
+
+    // A season without a form has no review statuses.
+    season.application_form_id = null;
+    const formless = (await repo.getSeasonTeams("s1"))!;
+    expect(formless.takesApplications).toBe(false);
+    expect(formless.teams[0]).toMatchObject({
+      reviewStatus: null,
+      affinityScore: null,
+    });
+
+    customQuerySpy.mockResolvedValue({ league_seasons_by_pk: null });
+    expect(await repo.getSeasonTeams("nope")).toBeNull();
+  });
+
+  it("maps a live board, with the round's name from the schedule", () => {
+    const round = {
+      id: "b1",
+      round: 1,
+      kind: "placement",
+      match_day_id: "day-1",
+      match_day: { number: 1 },
+      status: "published",
+    };
+    const board = toLobbyBoardLive({
+      league_lobby_boards_by_pk: {
+        ...round,
+        season_id: "s1",
+        published_at: "2026-12-16T05:00:00Z",
+        published_by_name: "Al",
+        updated_at: "2026-12-16T05:00:00Z",
+        lobbies: [
+          { id: "l2", rank: 2, name: "Lobby 2", division: "Division2" },
+          { id: "l1", rank: 1, name: "Lobby 1", division: "Division1" },
+        ],
+        placements: [
+          {
+            team_id: "t1",
+            lobby_id: "l1",
+            rank: 1024,
+            placed_by_name: "Al",
+            updated_at: "x",
+          },
+        ],
+        claims: [],
+        league_season: {
+          lobby_boards: [round],
+          match_days: [
+            { id: "day-1", number: 1 },
+            { id: "day-2", number: 2 },
+          ],
+        },
+        log: [],
+      },
+    });
+    expect(board).toMatchObject({
+      boardId: "b1",
+      label: "Placement Day 1",
+      status: "published",
+      nextRound: { matchDayId: "day-2", label: "Placement Day 2" },
+      placements: [{ teamId: "t1", lobbyId: "l1" }],
+    });
+    expect(board.lobbies.map((l) => l.lobbyId)).toEqual(["l1", "l2"]);
+    expect(() => toLobbyBoardLive({ league_lobby_boards_by_pk: null })).toThrow(
+      "No such lobby board",
+    );
   });
 
   it("escapes names in a move and saves it as one mutation", async () => {
@@ -133,7 +192,7 @@ describe("LobbyBoardRepository", () => {
       actor,
       now,
       {
-        upserts: [{ teamId: "t1", lobby: 2, rank: 1536 }],
+        upserts: [{ teamId: "t1", lobbyId: "l2", rank: 1536 }],
         removeTeamId: null,
         releaseTeamId: "t1",
       },
@@ -141,8 +200,10 @@ describe("LobbyBoardRepository", () => {
         action: "move",
         teamId: "t1",
         teamName: 'Team "Quotes"',
-        fromLobby: 1,
-        toLobby: 2,
+        fromLobbyId: "l1",
+        fromLobbyName: "Lobby 1",
+        toLobbyId: "l2",
+        toLobbyName: 'The "good" one',
         toRank: 1536,
       },
     );
@@ -152,6 +213,7 @@ describe("LobbyBoardRepository", () => {
     expect(query).toContain("insert_league_lobby_placements(");
     expect(query).toContain('placed_by_name: "Al \\"the\\" Admin"');
     expect(query).toContain('team_name: "Team \\"Quotes\\""');
+    expect(query).toContain('to_lobby_name: "The \\"good\\" one"');
     expect(query).toContain("release: delete_league_lobby_claims(");
     expect(query).not.toContain("remove:");
   });
@@ -207,67 +269,143 @@ describe("LobbyBoardRepository", () => {
     expect(await repo.releaseClaim("b1", "t1", "123")).toBe(true);
   });
 
-  it("makes a round with its placements and log in one insert", async () => {
-    customQuerySpy.mockResolvedValue({
-      insert_league_lobby_boards_one: { id: "b2" },
-    });
-    const id = await repo.createRound(
-      "s1",
-      { round: 2, kind: "placement", label: "Placement day 2", lobbyCount: 8 },
-      [{ teamId: "t1", lobby: 1, rank: 1024 }],
-      actor,
-      now,
-      { action: "round", details: { round: 2 } },
-    );
-    expect(id).toBe("b2");
-    const query = lastQuery();
-    expect(query).toContain(
-      "constraint: league_lobby_boards_season_id_round_key",
-    );
-    expect(query).toContain('placements: { data: [{team_id: "t1"');
-    expect(query).toContain('log: { data: [{action: "round"');
-
-    customQuerySpy.mockRejectedValue(
-      new Error(
-        'Graph ql error: cannot proceed to insert array relations since insert to table "league_lobby_boards" affects zero rows',
-      ),
-    );
-    expect(
-      await repo.createRound(
-        "s1",
+  it("makes a round with its lobbies, placements and log in one mutation", async () => {
+    const round = {
+      boardId: "b2",
+      seasonId: "s1",
+      round: 2,
+      kind: "placement" as const,
+      matchDayId: "day-2",
+      lobbies: [
         {
-          round: 2,
-          kind: "placement",
-          label: "Placement day 2",
-          lobbyCount: 8,
+          lobbyId: "l1",
+          rank: 1024,
+          name: "Lobby 1",
+          division: "Division1" as const,
         },
-        [],
-        actor,
-        now,
-        { action: "round" },
-      ),
-    ).toBeNull();
+      ],
+      placements: [{ teamId: "t1", lobbyId: "l1", rank: 1024 }],
+    };
+    const create = () =>
+      repo.createRound(round, actor, now, {
+        action: "round",
+        details: { round: 2 },
+      });
+    customQuerySpy.mockResolvedValue({});
+    expect(await create()).toBe(true);
+    expect(customQuerySpy).toHaveBeenCalledTimes(1);
+    const query = lastQuery();
+    expect(query).toContain('match_day_id: "day-2"');
+    expect(query).toContain('lobbies: {data: [{id: "l1"');
+    expect(query).toContain('log: {data: [{action: "round"');
+    expect(query).toContain('{board_id: "b2", team_id: "t1", lobby_id: "l1"');
+
+    for (const constraint of [
+      "league_lobby_boards_season_id_round_key",
+      "league_lobby_boards_match_day_id_key",
+      "league_lobby_boards_one_divisions_round",
+    ]) {
+      customQuerySpy.mockRejectedValue(
+        new Error(`Graph ql error: Uniqueness violation "${constraint}"`),
+      );
+      expect(await create()).toBe(false);
+    }
+    customQuerySpy.mockRejectedValue(new Error("Graph ql error: timeout"));
+    await expect(create()).rejects.toThrow("timeout");
   });
 
-  it("moves an application between accepted and waitlisted only from the other one", async () => {
-    customQuerySpy.mockResolvedValueOnce({ application: { affected_rows: 0 } });
-    expect(
-      await repo.setWaitlisted("b1", "t1", true, "p1", actor, now, {
-        action: "waitlist",
-      }),
-    ).toBe(false);
-    expect(lastQuery()).toContain('review_status: { _eq: "accepted" }');
-    expect(lastQuery()).toContain('review_status: "waitlisted"');
-    expect(customQuerySpy).toHaveBeenCalledTimes(1);
+  it("seeds without taking any team off the board", async () => {
+    customQuerySpy.mockResolvedValue({});
+    await repo.writeSeed(
+      "b1",
+      actor,
+      now,
+      [{ teamId: "t1", lobbyId: "l1", rank: 1024 }],
+      { action: "seed" },
+    );
+    expect(lastQuery()).toContain("upsert: insert_league_lobby_placements(");
+    expect(lastQuery()).not.toContain("delete_");
+  });
 
-    customQuerySpy.mockResolvedValueOnce({ application: { affected_rows: 1 } });
-    customQuerySpy.mockResolvedValueOnce({ log: { id: "x" } });
-    expect(
-      await repo.setWaitlisted("b1", "t1", false, "p1", actor, now, {
-        action: "accept",
-      }),
-    ).toBe(true);
-    expect(lastQuery()).toContain('board_id: "b1"');
+  it("saves and removes lobbies in one mutation, on that board only", async () => {
+    customQuerySpy.mockResolvedValue({});
+    await repo.writeLobbies(
+      "b1",
+      actor,
+      now,
+      {
+        save: [
+          { lobbyId: "l3", rank: 1.5, name: 'The "3"', division: "Division2" },
+        ],
+        removeIds: ["l2"],
+      },
+      { action: "lobbies" },
+    );
+    expect(customQuerySpy).toHaveBeenCalledTimes(1);
+    expect(lastQuery()).toContain('name: "The \\"3\\""');
+    expect(lastQuery()).toContain('id: { _in: ["l2"] }');
+    expect(lastQuery()).toContain('board_id: { _eq: "b1" }');
+  });
+
+  describe("getTeamDivision", () => {
+    const board = (
+      number: number | null,
+      ...teams: { lobby_name: string; division: string }[][]
+    ) => ({
+      kind: number === null ? "divisions" : "placement",
+      match_day: number === null ? null : { number },
+      publications: teams.map((list, i) => ({
+        published_at: `publish-${i}`,
+        teams: list,
+      })),
+    });
+    const read = (...boards: ReturnType<typeof board>[]) => {
+      customQuerySpy.mockResolvedValue({
+        league_teams_by_pk: { league_season: { lobby_boards: boards } },
+      });
+      return repo.getTeamDivision("t1");
+    };
+    const lobby2 = { lobby_name: "Lobby 1.5b", division: "Division2" };
+
+    it("is the lobby's division in the latest published round", async () => {
+      expect(
+        await read(
+          board(null, [{ lobby_name: "Division 3", division: "Division3" }]),
+          board(1, [lobby2]),
+        ),
+      ).toEqual({
+        division: "Division3",
+        lobbyName: "Division 3",
+        kind: "divisions",
+        roundLabel: "Final divisions",
+        publishedAt: "publish-0",
+      });
+    });
+
+    it("passes over rounds not published yet, or without the team", async () => {
+      expect(await read(board(3), board(2, []), board(1, [lobby2]))).toEqual({
+        division: "Division2",
+        lobbyName: "Lobby 1.5b",
+        kind: "placement",
+        roundLabel: "Placement Day 1",
+        publishedAt: "publish-0",
+      });
+    });
+
+    it("is null for a team in no record, and for no such team", async () => {
+      expect(await read(board(1, []))).toBeNull();
+      customQuerySpy.mockResolvedValue({ league_teams_by_pk: null });
+      expect(await repo.getTeamDivision("nope")).toBeNull();
+    });
+  });
+
+  it("says a team has been placed when any record has it", async () => {
+    customQuerySpy.mockResolvedValue({ league_lobby_publication_teams: [] });
+    expect(await repo.hasBeenPlaced("t1")).toBe(false);
+    customQuerySpy.mockResolvedValue({
+      league_lobby_publication_teams: [{ team_id: "t1" }],
+    });
+    expect(await repo.hasBeenPlaced("t1")).toBe(true);
   });
 
   it("changes status only from the expected one", async () => {

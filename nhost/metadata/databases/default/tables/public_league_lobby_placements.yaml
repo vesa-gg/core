@@ -5,17 +5,6 @@ object_relationships:
   - name: board
     using:
       foreign_key_constraint_on: board_id
-  - name: league_team
+  - name: team
     using:
       foreign_key_constraint_on: team_id
-select_permissions:
-  - role: user
-    permission:
-      columns:
-        - team_id
-        - board_id
-        - lobby
-        - rank
-        - placed_by_name
-        - updated_at
-      filter: {"_exists":{"_table":{"name":"league_lobby_board_viewers","schema":"public"},"_where":{"_and":[{"user_id":{"_eq":"X-Hasura-User-Id"}},{"expires_at":{"_gt":"now()"}}]}}}

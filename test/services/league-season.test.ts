@@ -186,6 +186,7 @@ describe("LeagueSeasonService", () => {
     getLeagueSeasons: jest.Mock;
     insertLeagueSeason: jest.Mock;
     updateLeagueSeason: jest.Mock;
+    customQuery: jest.Mock;
   };
   let forms: { getForm: jest.Mock };
   let service: LeagueSeasonService;
@@ -205,6 +206,8 @@ describe("LeagueSeasonService", () => {
       getLeagueSeasons: jest.fn().mockResolvedValue([S15]),
       insertLeagueSeason: jest.fn().mockResolvedValue("s16"),
       updateLeagueSeason: jest.fn().mockResolvedValue({ newMatchDayIds: [] }),
+      // Which match days have a round on the lobby board: none.
+      customQuery: jest.fn().mockResolvedValue({ league_lobby_boards: [] }),
     };
     forms = {
       getForm: jest.fn(async (id: string) =>
@@ -947,6 +950,46 @@ describe("LeagueSeasonService", () => {
           ["regular-5", 4],
           ["regular-6", 5],
         ]);
+      });
+
+      it("refuses to remove a placement day with a round on the lobby board", async () => {
+        db.customQuery.mockResolvedValue({
+          league_lobby_boards: [{ match_day_id: "placement-2" }],
+        });
+        const message =
+          "Placement Day 2 can't be removed: it has a round on the lobby board. It can still be postponed.";
+        const rest = days().filter((day) => day.id !== "placement-2");
+        await expect(edit(rest, BEFORE_S15)).rejects.toThrow(message);
+        expect(db.updateLeagueSeason).not.toHaveBeenCalled();
+
+        // Postponing it is fine, and doesn't ask.
+        db.customQuery.mockClear();
+        const postponed = days();
+        postponed[1] = {
+          ...postponed[1],
+          startTimes: matchDay("placement", FIRST, 3).startTimes,
+        };
+        await edit(postponed, BEFORE_S15);
+        expect(db.customQuery).not.toHaveBeenCalled();
+      });
+
+      it("refuses it too when the round was started during the save", async () => {
+        db.customQuery
+          .mockResolvedValueOnce({ league_lobby_boards: [] })
+          .mockResolvedValueOnce({
+            league_lobby_boards: [{ match_day_id: "placement-2" }],
+          });
+        db.updateLeagueSeason.mockRejectedValue(
+          new Error(
+            'Graph ql error: Foreign key violation. ... "league_lobby_boards_match_day_id_fkey"',
+          ),
+        );
+        await expect(
+          edit(
+            days().filter((day) => day.id !== "placement-2"),
+            BEFORE_S15,
+          ),
+        ).rejects.toThrow("Placement Day 2 can't be removed");
       });
 
       it("returns the saved schedule, with new days' ids", async () => {

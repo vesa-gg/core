@@ -1,33 +1,155 @@
+import { LEAGUE_DIVISIONS } from "../../src/models/league-schedule";
 import {
+  BoardLobby,
   combinedElo,
+  copiedLobbyName,
+  defaultDivision,
+  defaultLobbyName,
+  isPlaceable,
   LobbyBoardTeam,
   lobbyOrder,
   MIN_RANK_GAP,
+  nextLobbyRound,
   placeInLobby,
   RANK_STEP,
   rankBetween,
+  roundLabel,
   seedByElo,
+  sortLobbies,
   suggestedLobbyCount,
+  teamList,
 } from "../../src/models/lobby-board";
 
 const team = (
   teamId: string,
   elo: number | null,
-  eligible = true,
-  waitlisted = false,
-  submittedAt = "2026-12-01T00:00:00Z",
+  overrides: Partial<LobbyBoardTeam> = {},
 ): LobbyBoardTeam => ({
   teamId,
   teamName: teamId.toUpperCase(),
   teamStatus: "pending",
-  reviewStatus: waitlisted ? "waitlisted" : "accepted",
+  reviewStatus: "accepted",
   affinityScore: null,
-  eligible,
-  waitlisted,
   combinedElo: elo,
   eloKnown: elo === null ? 0 : 3,
   players: [],
-  submittedAt,
+  submittedAt: "2026-12-01T00:00:00Z",
+  ...overrides,
+});
+
+const lobbies = (count: number): BoardLobby[] =>
+  Array.from({ length: count }, (_, i) => ({
+    lobbyId: `l${i + 1}`,
+    rank: (i + 1) * RANK_STEP,
+    name: `Lobby ${i + 1}`,
+    division: defaultDivision(i + 1),
+  }));
+
+describe("teamList", () => {
+  it.each([
+    ["accepted", "unsorted"],
+    ["waitlisted", "waitlist"],
+    ["pending", "pending"],
+    ["rejected", "rejected"],
+    [null, "unsorted"],
+  ] as const)("puts a team whose review is %p in %p", (reviewStatus, list) => {
+    expect(teamList({ teamStatus: "pending", reviewStatus })).toBe(list);
+  });
+
+  it("puts a team that left in dropped, whatever its review", () => {
+    expect(teamList({ teamStatus: "dropped", reviewStatus: "accepted" })).toBe(
+      "dropped",
+    );
+  });
+
+  it("lets every team but dropped and rejected ones be placed", () => {
+    const placeable = (reviewStatus: LobbyBoardTeam["reviewStatus"]) =>
+      isPlaceable({ teamStatus: "pending", reviewStatus });
+    expect(placeable("accepted")).toBe(true);
+    expect(placeable("waitlisted")).toBe(true);
+    expect(placeable("pending")).toBe(true);
+    expect(placeable("rejected")).toBe(false);
+    expect(isPlaceable({ teamStatus: "dropped", reviewStatus: null })).toBe(
+      false,
+    );
+  });
+});
+
+describe("rounds", () => {
+  const days = [
+    { id: "day-2", number: 2 },
+    { id: "day-1", number: 1 },
+  ];
+  const placement = (matchDayId: string) => ({
+    kind: "placement" as const,
+    matchDayId,
+  });
+
+  it("goes through the placement days in order, then the final divisions", () => {
+    expect(nextLobbyRound([], days)).toEqual({
+      kind: "placement",
+      matchDayId: "day-1",
+      label: "Placement Day 1",
+    });
+    expect(nextLobbyRound([placement("day-1")], days)?.matchDayId).toBe(
+      "day-2",
+    );
+    const all = [placement("day-1"), placement("day-2")];
+    expect(nextLobbyRound(all, days)).toEqual({
+      kind: "divisions",
+      matchDayId: null,
+      label: "Final divisions",
+    });
+    expect(
+      nextLobbyRound([...all, { kind: "divisions", matchDayId: null }], days),
+    ).toBeNull();
+  });
+
+  it("starts with the final divisions when the schedule has no placement days", () => {
+    expect(nextLobbyRound([], [])?.kind).toBe("divisions");
+  });
+
+  it("has nothing after the final divisions, even with a day added since", () => {
+    expect(
+      nextLobbyRound([{ kind: "divisions", matchDayId: null }], days),
+    ).toBeNull();
+  });
+
+  it("names a round after its placement day", () => {
+    expect(roundLabel("placement", 2)).toBe("Placement Day 2");
+    expect(roundLabel("divisions", null)).toBe("Final divisions");
+  });
+});
+
+describe("lobby defaults", () => {
+  it("counts the Nth lobby as Division N, capped at the lowest", () => {
+    expect(defaultDivision(1)).toBe("Division1");
+    expect(defaultDivision(8)).toBe("Division8");
+    expect(defaultDivision(12)).toBe(LEAGUE_DIVISIONS.at(-1));
+  });
+
+  it("names lobbies by the kind of round, skipping names in use", () => {
+    expect(defaultLobbyName("placement", 3, [])).toBe("Lobby 3");
+    expect(defaultLobbyName("divisions", 3, [])).toBe("Division 3");
+    expect(
+      defaultLobbyName("placement", 2, ["Lobby 1", "Lobby 2", "Lobby 3"]),
+    ).toBe("Lobby 4");
+  });
+
+  it("turns default names into divisions for the final round, and keeps the others", () => {
+    expect(copiedLobbyName("Lobby 2", "divisions")).toBe("Division 2");
+    expect(copiedLobbyName("Lobby 1.5a", "divisions")).toBe("Lobby 1.5a");
+    expect(copiedLobbyName("Lobby 2", "placement")).toBe("Lobby 2");
+  });
+
+  it("orders lobbies by rank, then id", () => {
+    const order = sortLobbies([
+      { lobbyId: "b", rank: 1 },
+      { lobbyId: "c", rank: 0.5 },
+      { lobbyId: "a", rank: 1 },
+    ]);
+    expect(order.map((l) => l.lobbyId)).toEqual(["c", "a", "b"]);
+  });
 });
 
 describe("rankBetween", () => {
@@ -53,12 +175,12 @@ describe("lobbyOrder", () => {
   it("keeps one lobby, by rank then team id", () => {
     const order = lobbyOrder(
       [
-        { teamId: "c", lobby: 1, rank: 2 },
-        { teamId: "b", lobby: 1, rank: 1 },
-        { teamId: "a", lobby: 1, rank: 1 },
-        { teamId: "z", lobby: 2, rank: 0 },
+        { teamId: "c", lobbyId: "l1", rank: 2 },
+        { teamId: "b", lobbyId: "l1", rank: 1 },
+        { teamId: "a", lobbyId: "l1", rank: 1 },
+        { teamId: "z", lobbyId: "l2", rank: 0 },
       ],
-      1,
+      "l1",
     );
     expect(order.map((p) => p.teamId)).toEqual(["a", "b", "c"]);
   });
@@ -114,44 +236,95 @@ describe("placeInLobby", () => {
 });
 
 describe("seedByElo", () => {
-  it("fills the set lobbies strongest first, 20 to a lobby", () => {
+  const inLobby = (
+    seed: ReturnType<typeof seedByElo>,
+    lobbyId: string,
+  ): string[] => lobbyOrder(seed.placements, lobbyId).map((p) => p.teamId);
+  const placed = (teamId: string, lobbyId: string, rank = RANK_STEP) => ({
+    teamId,
+    lobbyId,
+    rank,
+  });
+
+  it("fills the lobbies strongest first, 20 to a lobby", () => {
     const teams = Array.from({ length: 45 }, (_, i) =>
       team(`t${String(i).padStart(2, "0")}`, 10000 - i),
     );
-    const seed = seedByElo(teams, 2);
+    const seed = seedByElo(teams, lobbies(2), []);
+    expect(seed).toMatchObject({ added: 40, left: 5 });
     expect(seed.placements).toHaveLength(40);
-    expect(seed.left).toBe(5);
-    expect(seed.placements[0]).toEqual({
-      teamId: "t00",
-      lobby: 1,
-      rank: RANK_STEP,
-    });
-    expect(seed.placements[20]).toEqual({
-      teamId: "t20",
-      lobby: 2,
-      rank: RANK_STEP,
-    });
+    expect(seed.placements[0]).toEqual(placed("t00", "l1"));
+    expect(seed.placements[20]).toEqual(placed("t20", "l2"));
   });
 
-  it("skips ineligible and waitlisted teams; unknown ELO goes last, in signup order", () => {
+  it("only brings in accepted teams; unknown ELO goes last, in signup order", () => {
     const seed = seedByElo(
       [
         team("low", 3000),
         team("top", 9000),
-        team("dropped", 9999, false),
-        team("waiting", 9999, true, true),
-        team("late", null, true, false, "2026-12-05T00:00:00Z"),
-        team("early", null, true, false, "2026-12-02T00:00:00Z"),
+        team("dropped", 9999, { teamStatus: "dropped" }),
+        team("rejected", 9999, { reviewStatus: "rejected" }),
+        team("waiting", 9999, { reviewStatus: "waitlisted" }),
+        team("undecided", 9999, { reviewStatus: "pending" }),
+        team("late", null, { submittedAt: "2026-12-05T00:00:00Z" }),
+        team("early", null, { submittedAt: "2026-12-02T00:00:00Z" }),
       ],
-      1,
+      lobbies(1),
+      [],
     );
-    expect(seed.placements.map((p) => p.teamId)).toEqual([
-      "top",
-      "low",
-      "early",
-      "late",
-    ]);
+    expect(inLobby(seed, "l1")).toEqual(["top", "low", "early", "late"]);
     expect(seed.left).toBe(0);
+  });
+
+  it("re-sorts placed teams of any status, and never sends one back to a list", () => {
+    const teams = [
+      team("weak", 100),
+      team("wait", 9000, { reviewStatus: "waitlisted" }),
+      team("undecided", 8000, { reviewStatus: "pending" }),
+      team("gone", 50, { teamStatus: "dropped" }),
+      // Stronger than the placed ones, but they already have their places.
+      ...Array.from({ length: 40 }, (_, i) => team(`x${i}`, 5000 - i)),
+    ];
+    const seed = seedByElo(teams, lobbies(2), [
+      placed("weak", "l1"),
+      placed("wait", "l2"),
+      placed("undecided", "l2", 2 * RANK_STEP),
+      placed("gone", "l1", 2 * RANK_STEP),
+    ]);
+    expect(inLobby(seed, "l1").slice(0, 3)).toEqual([
+      "wait",
+      "undecided",
+      "x0",
+    ]);
+    expect(inLobby(seed, "l2").slice(-2)).toEqual(["weak", "gone"]);
+    expect(seed).toMatchObject({ added: 36, left: 4 });
+  });
+
+  it("keeps a placed team with no ELO in its lobby, at its place", () => {
+    const seed = seedByElo(
+      [team("a", 100), team("b", 9000), team("c", 5000), team("none", null)],
+      lobbies(2),
+      [
+        placed("a", "l1"),
+        placed("none", "l1", 2 * RANK_STEP),
+        placed("b", "l1", 3 * RANK_STEP),
+        placed("c", "l2"),
+      ],
+    );
+    expect(inLobby(seed, "l1")).toEqual(["b", "none", "c", "a"]);
+    expect(inLobby(seed, "l2")).toEqual([]);
+  });
+
+  it("overfills the last lobby rather than drop a placed team", () => {
+    const teams = Array.from({ length: 43 }, (_, i) => team(`t${i}`, 9000 - i));
+    const seed = seedByElo(
+      [...teams, team("new", 99999)],
+      lobbies(2),
+      teams.map((t, i) => placed(t.teamId, "l1", i)),
+    );
+    expect(inLobby(seed, "l1")).toHaveLength(20);
+    expect(inLobby(seed, "l2")).toHaveLength(23);
+    expect(seed).toMatchObject({ added: 0, left: 1 });
   });
 });
 

@@ -1,10 +1,14 @@
 import { DB } from "../db/db";
 import { GqlInput, gqlLiteral } from "../db/graphql-literal";
 import { ApplicationReviewStatus } from "../models/league-application";
+import { LeagueDivisionName } from "../models/league-schedule";
 import {
+  BoardLobby,
   combinedElo,
   LobbyBoardAction,
+  LobbyBoardLive,
   LobbyBoardLogEntry,
+  LobbyBoardSeasonTeams,
   LobbyBoardState,
   LobbyBoardStatus,
   LobbyBoardTeam,
@@ -12,18 +16,16 @@ import {
   LobbyPlacement,
   LobbyRound,
   LobbyRoundKind,
+  nextLobbyRound,
+  roundLabel,
+  sortLobbies,
+  TeamLobbyDivision,
 } from "../models/lobby-board";
 
-export interface LobbyBoardSeason {
-  id: string;
-  name: string;
-  applicationFormId: string | null;
-}
-
-/** A placement to write: the team's lobby and rank, and who put it there. */
+/** A placement to write: the team's lobby and rank. */
 export interface PlacementWrite {
   teamId: string;
-  lobby: number;
+  lobbyId: string;
   rank: number;
 }
 
@@ -31,9 +33,11 @@ export interface LogWrite {
   action: LobbyBoardAction;
   teamId?: string | null;
   teamName?: string | null;
-  fromLobby?: number | null;
+  fromLobbyId?: string | null;
+  fromLobbyName?: string | null;
   fromRank?: number | null;
-  toLobby?: number | null;
+  toLobbyId?: string | null;
+  toLobbyName?: string | null;
   toRank?: number | null;
   details?: { [key: string]: GqlInput } | null;
   undoesId?: string | null;
@@ -44,12 +48,38 @@ export interface BoardActor {
   name: string;
 }
 
+/** A round to make, with its lobbies and teams. The ids are the caller's. */
+export interface NewRound {
+  boardId: string;
+  seasonId: string;
+  round: number;
+  kind: LobbyRoundKind;
+  matchDayId: string | null;
+  lobbies: BoardLobby[];
+  placements: PlacementWrite[];
+}
+
+export type PlacementDay = { id: string; number: number };
+
+/** A team as a move needs it: which season it's in, and whether it can be placed. */
+export type BoardTeamRef = Pick<
+  LobbyBoardTeam,
+  "teamId" | "teamName" | "teamStatus" | "reviewStatus"
+> & { seasonId: string };
+
 interface PlacementRow {
   team_id: string;
-  lobby: number;
+  lobby_id: string;
   rank: number;
   placed_by_name: string;
   updated_at: string;
+}
+
+interface LobbyRow {
+  id: string;
+  rank: number;
+  name: string;
+  division: LeagueDivisionName;
 }
 
 interface ClaimRow {
@@ -63,20 +93,24 @@ interface RoundRow {
   id: string;
   round: number;
   kind: LobbyRoundKind;
-  label: string;
+  match_day_id: string | null;
+  match_day: { number: number } | null;
   status: LobbyBoardStatus;
-  lobby_count: number;
 }
 
 interface BoardRow extends RoundRow {
   season_id: string;
-  lobby_count: number;
-  status: LobbyBoardStatus;
   published_at: string | null;
   published_by_name: string | null;
   updated_at: string;
+  lobbies: LobbyRow[];
   placements: PlacementRow[];
   claims: ClaimRow[];
+}
+
+interface LiveBoardRow extends BoardRow {
+  league_season: { lobby_boards: RoundRow[]; match_days: PlacementDay[] };
+  log: LogRow[];
 }
 
 interface LogRow {
@@ -84,9 +118,11 @@ interface LogRow {
   action: LobbyBoardAction;
   team_id: string | null;
   team_name: string | null;
-  from_lobby: number | null;
+  from_lobby_id: string | null;
+  from_lobby_name: string | null;
   from_rank: number | null;
-  to_lobby: number | null;
+  to_lobby_id: string | null;
+  to_lobby_name: string | null;
   to_rank: number | null;
   details: Record<string, unknown> | null;
   undoes_id: string | null;
@@ -119,160 +155,243 @@ interface TeamRow {
   }[];
 }
 
-const ROUND_FIELDS = `id round kind label status lobby_count`;
+const LOG_LIMIT = 50;
 
+const ROUND_FIELDS = `id round kind match_day_id match_day { number } status`;
+
+/** A season's rounds, and the placement days they can be for. */
+const ROUNDS = `
+  lobby_boards(order_by: { round: asc }) { ${ROUND_FIELDS} }
+  match_days(where: { type: { _eq: "placement" } }, order_by: { number: asc }) { id number }
+`;
+
+// Ordered, so the live query only sends a result when something changed.
 const BOARD_FIELDS = `
-  id season_id round kind label lobby_count status published_at published_by_name updated_at
-  placements { team_id lobby rank placed_by_name updated_at }
-  claims { team_id claimed_by_discord_id claimed_by_name expires_at }
+  ${ROUND_FIELDS} season_id published_at published_by_name updated_at
+  lobbies(order_by: [{ rank: asc }, { id: asc }]) { id rank name division }
+  placements(order_by: { team_id: asc }) { team_id lobby_id rank placed_by_name updated_at }
+  claims(order_by: { team_id: asc }) { team_id claimed_by_discord_id claimed_by_name expires_at }
 `;
 
 const LOG_FIELDS = `
-  id action team_id team_name from_lobby from_rank to_lobby to_rank details
-  undoes_id actor_discord_id actor_name created_at
+  id action team_id team_name from_lobby_id from_lobby_name from_rank
+  to_lobby_id to_lobby_name to_rank details undoes_id actor_discord_id
+  actor_name created_at
+`;
+
+const LIVE_BOARD = `
+    league_lobby_boards_by_pk(id: $boardId) {
+      ${BOARD_FIELDS}
+      league_season { ${ROUNDS} }
+      log(order_by: [{ created_at: desc }, { id: desc }], limit: ${LOG_LIMIT}) { ${LOG_FIELDS} }
+    }`;
+
+const SEASON_TEAMS = `
+    league_seasons_by_pk(id: $seasonId) {
+      name application_form_id
+      league_teams(order_by: [{ submitted_at: asc }, { id: asc }]) {
+        id team_name status submitted_at
+        application { review_status vesa_affinity_score }
+        league_team_players(order_by: { slot: asc }) {
+          slot elo apex_rank platform prev_season_division
+          player { id display_name discord_id elo }
+        }
+      }
+    }`;
+
+/**
+ * One round's board, live, with a `$boardId: uuid!` variable. Run it with the
+ * admin secret (the website's Worker does, after checking league_admin) and
+ * map each result with toLobbyBoardLive. Hasura sends a new result whenever
+ * any of it changes.
+ */
+export const LOBBY_BOARD_SUBSCRIPTION = `
+  subscription LobbyBoard($boardId: uuid!) {${LIVE_BOARD}
+  }
 `;
 
 /**
- * Nhost access for the lobby sorting board. Every value goes through
- * gqlLiteral, since these queries run with the admin secret. Each write is
- * one GraphQL mutation, which Hasura runs as one transaction, so a move and
- * its log entry are saved together or not at all. Who may call what is
- * decided by LobbyBoardService, not here.
+ * A season's teams for the board, live, with a `$seasonId: uuid!` variable:
+ * review statuses, new signups, drops and roster changes. Used like
+ * LOBBY_BOARD_SUBSCRIPTION, mapped with toLobbyBoardSeasonTeams. Apart from
+ * the board, because it's far bigger and changes far less often.
+ */
+export const LOBBY_BOARD_TEAMS_SUBSCRIPTION = `
+  subscription LobbyBoardTeams($seasonId: uuid!) {${SEASON_TEAMS}
+  }
+`;
+
+/** Maps one result (its `data`) of LOBBY_BOARD_SUBSCRIPTION. */
+export function toLobbyBoardLive(data: unknown): LobbyBoardLive {
+  const row = (data as { league_lobby_boards_by_pk?: LiveBoardRow | null })
+    ?.league_lobby_boards_by_pk;
+  if (!row) {
+    throw new Error("No such lobby board");
+  }
+  const rounds = row.league_season.lobby_boards.map(toRound);
+  return {
+    ...toBoard(row),
+    rounds,
+    nextRound: nextLobbyRound(rounds, row.league_season.match_days),
+    log: row.log.map(toLogEntry),
+  };
+}
+
+/** Maps one result (its `data`) of LOBBY_BOARD_TEAMS_SUBSCRIPTION. */
+export function toLobbyBoardSeasonTeams(data: unknown): LobbyBoardSeasonTeams {
+  const row = (
+    data as {
+      league_seasons_by_pk?: {
+        name: string;
+        application_form_id: string | null;
+        league_teams: TeamRow[];
+      } | null;
+    }
+  )?.league_seasons_by_pk;
+  if (!row) {
+    throw new Error("No such season");
+  }
+  const takesApplications = row.application_form_id !== null;
+  return {
+    seasonName: row.name,
+    takesApplications,
+    teams: row.league_teams.map((team) => toTeam(team, takesApplications)),
+  };
+}
+
+/**
+ * Nhost access for the lobby board. Every value goes through gqlLiteral,
+ * since these queries run with the admin secret. Each write is one GraphQL
+ * mutation, which Hasura runs as one transaction, so a move and its log entry
+ * are saved together or not at all. A write touches the board's row first, so
+ * writes to one board take turns. Who may call what is decided by
+ * LobbyBoardService, not here.
  */
 export class LobbyBoardRepository {
   constructor(private db: DB) {}
 
-  async getSeason(seasonId: string): Promise<LobbyBoardSeason | null> {
-    const result = (await this.db.customQuery(`
-      query GetLobbyBoardSeason {
-        league_seasons_by_pk(id: ${gqlLiteral(seasonId)}) { id name application_form_id }
-      }
-    `)) as unknown as {
-      league_seasons_by_pk: {
-        id: string;
-        name: string;
-        application_form_id: string | null;
-      } | null;
-    };
-    const season = result.league_seasons_by_pk;
-    return season
-      ? {
-          id: season.id,
-          name: season.name,
-          applicationFormId: season.application_form_id,
-        }
-      : null;
-  }
-
-  /** Every team that signed up for the season, dropped ones included. */
-  async getTeams(
+  /** Every team that signed up for the season, dropped ones included. Null when there's no such season. */
+  async getSeasonTeams(
     seasonId: string,
-    requiresAcceptance: boolean,
-  ): Promise<LobbyBoardTeam[]> {
+  ): Promise<LobbyBoardSeasonTeams | null> {
     const result = (await this.db.customQuery(`
-      query GetLobbyBoardTeams {
-        league_teams(
-          where: { season_id: { _eq: ${gqlLiteral(seasonId)} } }
-          order_by: { submitted_at: asc }
-        ) {
-          id team_name status submitted_at
-          application { review_status vesa_affinity_score }
-          league_team_players(order_by: { slot: asc }) {
-            slot elo apex_rank platform prev_season_division
-            player { id display_name discord_id elo }
-          }
-        }
+      query GetLobbyBoardTeams {${SEASON_TEAMS.replace("$seasonId", () => gqlLiteral(seasonId))}
       }
-    `)) as unknown as { league_teams: TeamRow[] };
-    return result.league_teams.map((row) => toTeam(row, requiresAcceptance));
+    `)) as unknown as { league_seasons_by_pk: object | null };
+    return result.league_seasons_by_pk ? toLobbyBoardSeasonTeams(result) : null;
   }
 
-  async getTeam(
-    teamId: string,
-  ): Promise<{ teamId: string; seasonId: string; teamName: string } | null> {
+  async getTeam(teamId: string): Promise<BoardTeamRef | null> {
     const result = (await this.db.customQuery(`
       query GetLobbyBoardTeam {
-        league_teams_by_pk(id: ${gqlLiteral(teamId)}) { id season_id team_name }
+        league_teams_by_pk(id: ${gqlLiteral(teamId)}) {
+          id season_id team_name status
+          application { review_status }
+          league_season { application_form_id }
+        }
       }
     `)) as unknown as {
       league_teams_by_pk: {
         id: string;
         season_id: string;
         team_name: string;
+        status: string;
+        application: { review_status: ApplicationReviewStatus } | null;
+        league_season: { application_form_id: string | null };
       } | null;
     };
     const team = result.league_teams_by_pk;
     return team
-      ? { teamId: team.id, seasonId: team.season_id, teamName: team.team_name }
+      ? {
+          teamId: team.id,
+          seasonId: team.season_id,
+          teamName: team.team_name,
+          teamStatus: team.status,
+          reviewStatus:
+            team.league_season.application_form_id === null
+              ? null
+              : (team.application?.review_status ?? null),
+        }
       : null;
   }
 
-  /** The season's rounds, in order. */
-  async listRounds(seasonId: string): Promise<LobbyRound[]> {
+  /** The season's rounds, in order, and the placement days in its schedule. */
+  async getRounds(
+    seasonId: string,
+  ): Promise<{ rounds: LobbyRound[]; placementDays: PlacementDay[] }> {
     const result = (await this.db.customQuery(`
-      query ListLobbyRounds {
-        league_lobby_boards(
-          where: { season_id: { _eq: ${gqlLiteral(seasonId)} } }
-          order_by: { round: asc }
-        ) { ${ROUND_FIELDS} }
+      query GetLobbyRounds {
+        league_seasons_by_pk(id: ${gqlLiteral(seasonId)}) { ${ROUNDS} }
       }
-    `)) as unknown as { league_lobby_boards: RoundRow[] };
-    return result.league_lobby_boards.map(toRound);
+    `)) as unknown as {
+      league_seasons_by_pk: {
+        lobby_boards: RoundRow[];
+        match_days: PlacementDay[];
+      } | null;
+    };
+    const season = result.league_seasons_by_pk;
+    return {
+      rounds: season?.lobby_boards.map(toRound) ?? [],
+      placementDays: season?.match_days ?? [],
+    };
+  }
+
+  /** Which of these match days have a round on the lobby board. */
+  async matchDaysWithRounds(matchDayIds: string[]): Promise<string[]> {
+    const result = (await this.db.customQuery(`
+      query GetMatchDayRounds {
+        league_lobby_boards(
+          where: { match_day_id: { _in: ${gqlLiteral(matchDayIds)} } }
+        ) { match_day_id }
+      }
+    `)) as unknown as { league_lobby_boards: { match_day_id: string }[] };
+    return result.league_lobby_boards.map((row) => row.match_day_id);
   }
 
   /**
-   * Makes a round with its starting placements and its log entry, in one
-   * transaction. Returns the new board's id, or null when the season already
-   * has that round (someone else started it first).
+   * Makes a round with its lobbies, starting placements and log entry, in one
+   * transaction. False when the season already has that round (someone else
+   * started it first).
    */
   async createRound(
-    seasonId: string,
-    round: {
-      round: number;
-      kind: LobbyRoundKind;
-      label: string;
-      lobbyCount: number;
-    },
-    placements: PlacementWrite[],
+    round: NewRound,
     actor: BoardActor,
     now: Date,
     log: LogWrite,
-  ): Promise<string | null> {
+  ): Promise<boolean> {
     const stamp = now.toISOString();
-    let result: { insert_league_lobby_boards_one: { id: string } | null };
+    const board = {
+      id: round.boardId,
+      season_id: round.seasonId,
+      round: round.round,
+      kind: round.kind,
+      match_day_id: round.matchDayId,
+      lobbies: { data: round.lobbies.map(lobbyFields) },
+      log: { data: [logFields(actor, log)] },
+    };
+    const placements = round.placements.length
+      ? `placements: insert_league_lobby_placements(
+          objects: ${gqlLiteral(round.placements.map((p) => placementObject(round.boardId, p, actor, stamp)))}
+        ) { affected_rows }`
+      : "";
     try {
-      result = (await this.db.customQuery(`
-      mutation CreateLobbyRound {
-        insert_league_lobby_boards_one(
-          object: {
-            season_id: ${gqlLiteral(seasonId)}
-            round: ${gqlLiteral(round.round)}
-            kind: ${gqlLiteral(round.kind)}
-            label: ${gqlLiteral(round.label)}
-            lobby_count: ${gqlLiteral(round.lobbyCount)}
-            placements: { data: ${gqlLiteral(placements.map((p) => placementFields(p, actor, stamp)))} }
-            log: { data: [${gqlLiteral(logFields(actor, log))}] }
-          }
-          on_conflict: {
-            constraint: league_lobby_boards_season_id_round_key
-            update_columns: []
-          }
-        ) { id }
-      }
-    `)) as unknown as { insert_league_lobby_boards_one: { id: string } | null };
+      await this.db.customQuery(`
+        mutation CreateLobbyRound {
+          insert_league_lobby_boards_one(object: ${gqlLiteral(board)}) { id }
+          ${placements}
+        }
+      `);
+      return true;
     } catch (err) {
-      // The round exists already: with placements or a log to insert,
-      // Hasura reports the skipped insert as an error instead of null.
       if (
-        err instanceof Error &&
-        (err.message.includes("affects zero rows") ||
-          err.message.includes("league_lobby_boards_season_id_round_key"))
+        violates(err, "league_lobby_boards_season_id_round_key") ||
+        violates(err, "league_lobby_boards_match_day_id_key") ||
+        violates(err, "league_lobby_boards_one_divisions_round")
       ) {
-        return null;
+        return false;
       }
       throw err;
     }
-    return result.insert_league_lobby_boards_one?.id ?? null;
   }
 
   async getBoard(boardId: string): Promise<LobbyBoardState | null> {
@@ -285,45 +404,39 @@ export class LobbyBoardRepository {
     return board ? toBoard(board) : null;
   }
 
-  /** Newest first. */
-  async getLog(boardId: string, limit: number): Promise<LobbyBoardLogEntry[]> {
-    const result = (await this.db.customQuery(`
-      query GetLobbyBoardLog {
-        league_lobby_board_log(
-          where: { board_id: { _eq: ${gqlLiteral(boardId)} } }
-          order_by: { created_at: desc }
-          limit: ${gqlLiteral(limit)}
-        ) { ${LOG_FIELDS} }
-      }
-    `)) as unknown as { league_lobby_board_log: LogRow[] };
-    return result.league_lobby_board_log.map(toLogEntry);
+  /** The board with its season's rounds and its latest log entries. */
+  async getLiveBoard(boardId: string): Promise<LobbyBoardLive> {
+    return toLobbyBoardLive(
+      await this.db.customQuery(`
+        query GetLiveLobbyBoard {${LIVE_BOARD.replace("$boardId", () => gqlLiteral(boardId))}
+        }
+      `),
+    );
   }
 
+  /** One log entry, and whether it has already been undone. */
   async getLogEntry(
     id: string,
-  ): Promise<(LobbyBoardLogEntry & { boardId: string }) | null> {
+  ): Promise<
+    (LobbyBoardLogEntry & { boardId: string; undone: boolean }) | null
+  > {
     const result = (await this.db.customQuery(`
       query GetLobbyBoardLogEntry {
         league_lobby_board_log_by_pk(id: ${gqlLiteral(id)}) { ${LOG_FIELDS} board_id }
+        league_lobby_board_log(where: { undoes_id: { _eq: ${gqlLiteral(id)} } }, limit: 1) { id }
       }
     `)) as unknown as {
       league_lobby_board_log_by_pk: (LogRow & { board_id: string }) | null;
+      league_lobby_board_log: { id: string }[];
     };
     const row = result.league_lobby_board_log_by_pk;
-    return row ? { ...toLogEntry(row), boardId: row.board_id } : null;
-  }
-
-  /** Whether a log entry has already been undone. */
-  async isUndone(logId: string): Promise<boolean> {
-    const result = (await this.db.customQuery(`
-      query IsLobbyBoardLogUndone {
-        league_lobby_board_log(
-          where: { undoes_id: { _eq: ${gqlLiteral(logId)} } }
-          limit: 1
-        ) { id }
-      }
-    `)) as unknown as { league_lobby_board_log: { id: string }[] };
-    return result.league_lobby_board_log.length > 0;
+    return row
+      ? {
+          ...toLogEntry(row),
+          boardId: row.board_id,
+          undone: result.league_lobby_board_log.length > 0,
+        }
+      : null;
   }
 
   /**
@@ -422,16 +535,6 @@ export class LobbyBoardRepository {
     log: LogWrite,
   ): Promise<string> {
     const stamp = now.toISOString();
-    const upsert =
-      change.upserts.length > 0
-        ? `upsert: insert_league_lobby_placements(
-            objects: ${gqlLiteral(change.upserts.map((p) => placementObject(boardId, p, actor, stamp)))}
-            on_conflict: {
-              constraint: league_lobby_placements_pkey
-              update_columns: [lobby, rank, placed_by_discord_id, placed_by_name, updated_at]
-            }
-          ) { affected_rows }`
-        : "";
     const remove = change.removeTeamId
       ? `remove: delete_league_lobby_placements(
           where: {
@@ -442,8 +545,9 @@ export class LobbyBoardRepository {
       : "";
     const result = (await this.db.customQuery(`
       mutation WriteLobbyMove {
+        ${touchBoard(boardId, stamp)}
         ${remove}
-        ${upsert}
+        ${upsertPlacements(boardId, change.upserts, actor, stamp)}
         release: delete_league_lobby_claims(
           where: {
             board_id: { _eq: ${gqlLiteral(boardId)} }
@@ -451,63 +555,73 @@ export class LobbyBoardRepository {
             claimed_by_discord_id: { _eq: ${gqlLiteral(actor.discordId)} }
           }
         ) { affected_rows }
-        ${touchBoard(boardId, stamp)}
         ${insertLog(boardId, actor, log)}
       }
     `)) as unknown as { log: { id: string } };
     return result.log.id;
   }
 
-  /** Replaces every placement on the board (seeding). One transaction. */
-  async replacePlacements(
+  /**
+   * Saves a seeded board. It only writes places, never takes a team off: a
+   * team someone placed since the board was read keeps its spot.
+   */
+  async writeSeed(
     boardId: string,
     actor: BoardActor,
     now: Date,
     placements: PlacementWrite[],
     log: LogWrite,
-  ): Promise<string> {
+  ): Promise<void> {
     const stamp = now.toISOString();
-    const insert =
-      placements.length > 0
-        ? `insert: insert_league_lobby_placements(
-            objects: ${gqlLiteral(placements.map((p) => placementObject(boardId, p, actor, stamp)))}
-          ) { affected_rows }`
-        : "";
-    const result = (await this.db.customQuery(`
+    await this.db.customQuery(`
       mutation SeedLobbyBoard {
-        clear: delete_league_lobby_placements(
-          where: { board_id: { _eq: ${gqlLiteral(boardId)} } }
-        ) { affected_rows }
-        ${insert}
         ${touchBoard(boardId, stamp)}
+        ${upsertPlacements(boardId, placements, actor, stamp)}
         ${insertLog(boardId, actor, log)}
       }
-    `)) as unknown as { log: { id: string } };
-    return result.log.id;
+    `);
   }
 
-  async setLobbyCount(
+  /** Adds or changes lobbies (`save`) and removes others, with the log entry. */
+  async writeLobbies(
     boardId: string,
     actor: BoardActor,
     now: Date,
-    lobbyCount: number,
+    change: { save: BoardLobby[]; removeIds: string[] },
     log: LogWrite,
   ): Promise<void> {
+    const remove = change.removeIds.length
+      ? `remove: delete_league_lobby_board_lobbies(
+          where: {
+            board_id: { _eq: ${gqlLiteral(boardId)} }
+            id: { _in: ${gqlLiteral(change.removeIds)} }
+          }
+        ) { affected_rows }`
+      : "";
+    const save = change.save.length
+      ? `save: insert_league_lobby_board_lobbies(
+          objects: ${gqlLiteral(change.save.map((lobby) => ({ board_id: boardId, ...lobbyFields(lobby) })))}
+          on_conflict: {
+            constraint: league_lobby_board_lobbies_pkey
+            update_columns: [rank, name, division]
+          }
+        ) { affected_rows }`
+      : "";
     await this.db.customQuery(`
-      mutation SetLobbyCount {
-        board: update_league_lobby_boards_by_pk(
-          pk_columns: { id: ${gqlLiteral(boardId)} }
-          _set: { lobby_count: ${gqlLiteral(lobbyCount)}, updated_at: ${gqlLiteral(now.toISOString())} }
-        ) { id }
+      mutation WriteLobbies {
+        ${touchBoard(boardId, now.toISOString())}
+        ${remove}
+        ${save}
         ${insertLog(boardId, actor, log)}
       }
     `);
   }
 
   /**
-   * Publishes or reopens the board, only if it is still in `from`. Clears
-   * claims (nobody can move a team on a published board). Returns false when
-   * the board was no longer in `from`, e.g. two admins publishing at once.
+   * Publishes or reopens the board, only if it is still in `from`. A database
+   * trigger saves the publish record in the same transaction. Clears claims
+   * (nobody can move a team on a published board). Returns false when the
+   * board was no longer in `from`, e.g. two admins publishing at once.
    */
   async setStatus(
     boardId: string,
@@ -518,12 +632,14 @@ export class LobbyBoardRepository {
     log: LogWrite,
   ): Promise<boolean> {
     const stamp = now.toISOString();
-    const published =
-      to === "published"
-        ? `published_at: ${gqlLiteral(stamp)}
-           published_by_discord_id: ${gqlLiteral(actor.discordId)}
-           published_by_name: ${gqlLiteral(actor.name)}`
-        : `published_at: null, published_by_discord_id: null, published_by_name: null`;
+    const published = to === "published";
+    const set = {
+      status: to,
+      updated_at: stamp,
+      published_at: published ? stamp : null,
+      published_by_discord_id: published ? actor.discordId : null,
+      published_by_name: published ? actor.name : null,
+    };
     const result = (await this.db.customQuery(`
       mutation SetLobbyBoardStatus {
         board: update_league_lobby_boards(
@@ -531,7 +647,7 @@ export class LobbyBoardRepository {
             id: { _eq: ${gqlLiteral(boardId)} }
             status: { _eq: ${gqlLiteral(from)} }
           }
-          _set: { status: ${gqlLiteral(to)}, updated_at: ${gqlLiteral(stamp)}, ${published} }
+          _set: ${gqlLiteral(set)}
         ) { affected_rows }
         claims: delete_league_lobby_claims(
           where: { board_id: { _eq: ${gqlLiteral(boardId)} } }
@@ -550,74 +666,91 @@ export class LobbyBoardRepository {
   }
 
   /**
-   * Moves a team's application between accepted and waitlisted, and logs it
-   * on the board. Only an application that is accepted
-   * or waitlisted changes; returns false when there was none to change.
-   * reviewed_at moves too, so a reviewer saving from an older copy gets the
-   * review page's usual "changed since you loaded it".
+   * The lobby a team is in by the publish records: the latest record of each
+   * round is what counts for that round, and the latest round with the team
+   * in it wins.
    */
-  async setWaitlisted(
-    boardId: string,
-    teamId: string,
-    waitlisted: boolean,
-    reviewerPlayerId: string | null,
-    actor: BoardActor,
-    now: Date,
-    log: LogWrite,
-  ): Promise<boolean> {
+  async getTeamDivision(teamId: string): Promise<TeamLobbyDivision | null> {
     const result = (await this.db.customQuery(`
-      mutation SetLobbyWaitlisted {
-        application: update_league_team_applications(
-          where: {
-            team_id: { _eq: ${gqlLiteral(teamId)} }
-            review_status: { _eq: ${gqlLiteral(waitlisted ? "accepted" : "waitlisted")} }
+      query GetTeamLobbyDivision {
+        league_teams_by_pk(id: ${gqlLiteral(teamId)}) {
+          league_season {
+            lobby_boards(order_by: { round: desc }) {
+              kind match_day { number }
+              publications(order_by: { published_at: desc }, limit: 1) {
+                published_at
+                teams(where: { team_id: { _eq: ${gqlLiteral(teamId)} } }) { lobby_name division }
+              }
+            }
           }
-          _set: {
-            review_status: ${gqlLiteral(waitlisted ? "waitlisted" : "accepted")}
-            reviewed_by_player_id: ${gqlLiteral(reviewerPlayerId)}
-            reviewed_at: ${gqlLiteral(now.toISOString())}
-          }
-        ) { affected_rows }
+        }
       }
-    `)) as unknown as { application: { affected_rows: number } };
-    if (result.application.affected_rows === 0) {
-      return false;
+    `)) as unknown as {
+      league_teams_by_pk: {
+        league_season: {
+          lobby_boards: {
+            kind: LobbyRoundKind;
+            match_day: { number: number } | null;
+            publications: {
+              published_at: string;
+              teams: { lobby_name: string; division: LeagueDivisionName }[];
+            }[];
+          }[];
+        };
+      } | null;
+    };
+    const boards = result.league_teams_by_pk?.league_season.lobby_boards ?? [];
+    for (const { kind, match_day, publications } of boards) {
+      const team = publications[0]?.teams[0];
+      if (team) {
+        return {
+          division: team.division,
+          lobbyName: team.lobby_name,
+          kind,
+          roundLabel: roundLabel(kind, match_day?.number ?? null),
+          publishedAt: publications[0].published_at,
+        };
+      }
     }
-    await this.db.customQuery(`
-      mutation LogLobbyWaitlisted {
-        ${insertLog(boardId, actor, log)}
-      }
-    `);
-    return true;
+    return null;
   }
 
-  /** players.id for a Discord ID, or null. */
-  async playerIdFor(discordId: string): Promise<string | null> {
+  /** Whether any publish record has the team in it. A team is in one season, so this is per season. */
+  async hasBeenPlaced(teamId: string): Promise<boolean> {
     const result = (await this.db.customQuery(`
-      query LobbyBoardPlayer {
-        players(where: { discord_id: { _eq: ${gqlLiteral(discordId)} } }, limit: 1) { id }
+      query HasTeamBeenPlaced {
+        league_lobby_publication_teams(
+          where: { team_id: { _eq: ${gqlLiteral(teamId)} } }
+          limit: 1
+        ) { team_id }
       }
-    `)) as unknown as { players: { id: string }[] };
-    return result.players[0]?.id ?? null;
+    `)) as unknown as {
+      league_lobby_publication_teams: { team_id: string }[];
+    };
+    return result.league_lobby_publication_teams.length > 0;
   }
+}
 
-  /** Lets a Nhost user read boards through Hasura until `expiresAt`. */
-  async grantViewer(userId: string, expiresAt: Date): Promise<void> {
-    await this.db.customQuery(`
-      mutation GrantLobbyBoardViewer {
-        insert_league_lobby_board_viewers_one(
-          object: {
-            user_id: ${gqlLiteral(userId)}
-            expires_at: ${gqlLiteral(expiresAt.toISOString())}
-          }
-          on_conflict: {
-            constraint: league_lobby_board_viewers_pkey
-            update_columns: [expires_at]
-          }
-        ) { user_id }
-      }
-    `);
-  }
+/** Whether a write failed on this database constraint. */
+export function violates(err: unknown, constraint: string): boolean {
+  return err instanceof Error && err.message.includes(constraint);
+}
+
+function upsertPlacements(
+  boardId: string,
+  placements: PlacementWrite[],
+  actor: BoardActor,
+  stamp: string,
+): string {
+  return placements.length
+    ? `upsert: insert_league_lobby_placements(
+        objects: ${gqlLiteral(placements.map((p) => placementObject(boardId, p, actor, stamp)))}
+        on_conflict: {
+          constraint: league_lobby_placements_pkey
+          update_columns: [lobby_id, rank, placed_by_discord_id, placed_by_name, updated_at]
+        }
+      ) { affected_rows }`
+    : "";
 }
 
 function placementObject(
@@ -626,22 +759,24 @@ function placementObject(
   actor: BoardActor,
   stamp: string,
 ): { [key: string]: GqlInput } {
-  return { board_id: boardId, ...placementFields(placement, actor, stamp) };
-}
-
-/** A placement's columns, without the board (for a nested insert). */
-function placementFields(
-  placement: PlacementWrite,
-  actor: BoardActor,
-  stamp: string,
-): { [key: string]: GqlInput } {
   return {
+    board_id: boardId,
     team_id: placement.teamId,
-    lobby: placement.lobby,
+    lobby_id: placement.lobbyId,
     rank: placement.rank,
     placed_by_discord_id: actor.discordId,
     placed_by_name: actor.name,
     updated_at: stamp,
+  };
+}
+
+/** A lobby's columns, without the board (for a nested insert). */
+function lobbyFields(lobby: BoardLobby): { [key: string]: GqlInput } {
+  return {
+    id: lobby.lobbyId,
+    rank: lobby.rank,
+    name: lobby.name,
+    division: lobby.division,
   };
 }
 
@@ -666,9 +801,11 @@ function logFields(
     action: log.action,
     team_id: log.teamId ?? null,
     team_name: log.teamName ?? null,
-    from_lobby: log.fromLobby ?? null,
+    from_lobby_id: log.fromLobbyId ?? null,
+    from_lobby_name: log.fromLobbyName ?? null,
     from_rank: log.fromRank ?? null,
-    to_lobby: log.toLobby ?? null,
+    to_lobby_id: log.toLobbyId ?? null,
+    to_lobby_name: log.toLobbyName ?? null,
     to_rank: log.toRank ?? null,
     details: log.details ?? null,
     undoes_id: log.undoesId ?? null,
@@ -682,24 +819,27 @@ function toRound(row: RoundRow): LobbyRound {
     boardId: row.id,
     round: row.round,
     kind: row.kind,
-    label: row.label,
+    matchDayId: row.match_day_id,
+    label: roundLabel(row.kind, row.match_day?.number ?? null),
     status: row.status,
-    lobbyCount: row.lobby_count,
   };
 }
 
 function toBoard(row: BoardRow): LobbyBoardState {
   return {
-    boardId: row.id,
+    ...toRound(row),
     seasonId: row.season_id,
-    round: row.round,
-    kind: row.kind,
-    label: row.label,
-    lobbyCount: row.lobby_count,
-    status: row.status,
     publishedAt: row.published_at,
     publishedByName: row.published_by_name,
     updatedAt: row.updated_at,
+    lobbies: sortLobbies(
+      row.lobbies.map((lobby) => ({
+        lobbyId: lobby.id,
+        rank: Number(lobby.rank),
+        name: lobby.name,
+        division: lobby.division,
+      })),
+    ),
     placements: row.placements.map(toPlacement),
     claims: row.claims.map(toClaim),
   };
@@ -708,7 +848,7 @@ function toBoard(row: BoardRow): LobbyBoardState {
 function toPlacement(row: PlacementRow): LobbyPlacement {
   return {
     teamId: row.team_id,
-    lobby: row.lobby,
+    lobbyId: row.lobby_id,
     rank: Number(row.rank),
     placedByName: row.placed_by_name,
     updatedAt: row.updated_at,
@@ -730,9 +870,11 @@ function toLogEntry(row: LogRow): LobbyBoardLogEntry {
     action: row.action,
     teamId: row.team_id,
     teamName: row.team_name,
-    fromLobby: row.from_lobby,
+    fromLobbyId: row.from_lobby_id,
+    fromLobbyName: row.from_lobby_name,
     fromRank: row.from_rank === null ? null : Number(row.from_rank),
-    toLobby: row.to_lobby,
+    toLobbyId: row.to_lobby_id,
+    toLobbyName: row.to_lobby_name,
     toRank: row.to_rank === null ? null : Number(row.to_rank),
     details: row.details,
     undoesId: row.undoes_id,
@@ -750,7 +892,7 @@ function toNumber(value: number | string | null | undefined): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
-function toTeam(row: TeamRow, requiresAcceptance: boolean): LobbyBoardTeam {
+function toTeam(row: TeamRow, takesApplications: boolean): LobbyBoardTeam {
   const players = row.league_team_players.map((member) => ({
     playerId: member.player.id,
     displayName: member.player.display_name,
@@ -760,20 +902,13 @@ function toTeam(row: TeamRow, requiresAcceptance: boolean): LobbyBoardTeam {
     platform: member.platform,
     prevSeasonDivision: member.prev_season_division,
   }));
-  const reviewStatus = row.application?.review_status ?? null;
-  const dropped = row.status === "dropped";
+  const application = takesApplications ? row.application : null;
   return {
     teamId: row.id,
     teamName: row.team_name,
     teamStatus: row.status,
-    reviewStatus,
-    affinityScore: toNumber(row.application?.vesa_affinity_score),
-    eligible:
-      !dropped &&
-      (!requiresAcceptance ||
-        reviewStatus === "accepted" ||
-        reviewStatus === "waitlisted"),
-    waitlisted: reviewStatus === "waitlisted",
+    reviewStatus: application?.review_status ?? null,
+    affinityScore: toNumber(application?.vesa_affinity_score),
     ...combinedElo(players.map((player) => player.elo)),
     players,
     submittedAt: row.submitted_at,

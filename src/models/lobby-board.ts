@@ -1,29 +1,23 @@
 /**
- * League lobby sorting board: admins sort a season's accepted teams into
- * lobbies by skill, lobby 1 the strongest. Several admins work on one board
- * at once, so every change is one small write (a team's lobby and rank), a
- * team is held ("claimed") while someone drags it, and the board is sorted
- * as a draft and then published, which freezes it.
+ * League lobby board: League admins sort a season's teams into lobbies by
+ * skill, the strongest first, several at once. Rules: docs/specs/lobby-board.md.
  *
  * This file holds the shapes and the pure rules the service and the website
- * share: rank arithmetic, lobby order and ELO seeding.
+ * share: rounds, team lists, rank arithmetic, lobby defaults and ELO seeding.
  */
 import { ApplicationReviewStatus } from "./league-application";
+import {
+  LEAGUE_DIVISIONS,
+  LeagueDivisionName,
+  matchDayName,
+} from "./league-schedule";
 
 export type LobbyBoardStatus = "draft" | "published";
 
 export type LobbyBoardAction =
-  | "round"
-  | "move"
-  | "undo"
-  | "seed"
-  | "lobbies"
-  | "publish"
-  | "reopen"
-  | "waitlist"
-  | "accept";
+  "round" | "move" | "undo" | "seed" | "lobbies" | "publish" | "reopen";
 
-/** Placement days come first; the last round sets the final divisions. */
+/** A round for each placement day, then one for the final divisions. */
 export type LobbyRoundKind = "placement" | "divisions";
 
 /** Gap between neighbouring ranks when a lobby is written from scratch. */
@@ -33,6 +27,7 @@ export const MIN_RANK_GAP = 1e-6;
 /** Teams in an Apex custom lobby. */
 export const LOBBY_SIZE = 20;
 export const MAX_LOBBIES = 50;
+export const MAX_LOBBY_NAME = 40;
 /** How long a claim lasts without being renewed. */
 export const CLAIM_SECONDS = 30;
 
@@ -47,28 +42,19 @@ export interface LobbyBoardPlayer {
   prevSeasonDivision: string | null;
 }
 
-/** A team the board can show, with what admins sort by. */
+/** A team on the board, with what admins sort by. */
 export interface LobbyBoardTeam {
   teamId: string;
   teamName: string;
   /** league_teams.status: "pending", or "dropped" when the team left. */
   teamStatus: string;
-  /** The application review, or null when the team has no application. */
+  /**
+   * The application's review. Null when the team has no application, and for
+   * every team in a season without an application form.
+   */
   reviewStatus: ApplicationReviewStatus | null;
   /** Reviewers' overall score for the application, admin-only. */
   affinityScore: number | null;
-  /**
-   * Whether the team belongs on the board: not dropped, and accepted or
-   * waitlisted when the season takes applications. A placed team that stops
-   * being eligible stays where it is, flagged, until an admin moves it out.
-   */
-  eligible: boolean;
-  /**
-   * The application is waitlisted. A waitlisted team can still be placed in
-   * a lobby (to evaluate it on a placement day); this is about the team, not
-   * where it sits.
-   */
-  waitlisted: boolean;
   /** The three players' ELO added up, scaled up from the known ones; null when none is known. */
   combinedElo: number | null;
   /** How many of the players have a known ELO. */
@@ -77,9 +63,58 @@ export interface LobbyBoardTeam {
   submittedAt: string;
 }
 
+/** The lists teams are in while they aren't in a lobby, in the order shown. */
+export const TEAM_LISTS = [
+  "unsorted",
+  "waitlist",
+  "pending",
+  "rejected",
+  "dropped",
+] as const;
+export type TeamList = (typeof TEAM_LISTS)[number];
+
+/**
+ * Which list a team belongs to. A team with no review status (it has no
+ * application, or its season has no form) counts as accepted.
+ */
+export function teamList(
+  team: Pick<LobbyBoardTeam, "teamStatus" | "reviewStatus">,
+): TeamList {
+  if (team.teamStatus === "dropped") {
+    return "dropped";
+  }
+  switch (team.reviewStatus) {
+    case "waitlisted":
+      return "waitlist";
+    case "pending":
+    case "rejected":
+      return team.reviewStatus;
+    default:
+      return "unsorted";
+  }
+}
+
+/** Whether a team can be put in a lobby: every team but rejected and dropped ones. */
+export function isPlaceable(
+  team: Pick<LobbyBoardTeam, "teamStatus" | "reviewStatus">,
+): boolean {
+  const list = teamList(team);
+  return list !== "rejected" && list !== "dropped";
+}
+
+/** One of a round's lobbies. The first is the strongest. */
+export interface BoardLobby {
+  lobbyId: string;
+  /** Orders the lobbies, lowest first; fractional, like a placement's. */
+  rank: number;
+  name: string;
+  /** The division the lobby counts as. */
+  division: LeagueDivisionName;
+}
+
 export interface LobbyPlacement {
   teamId: string;
-  lobby: number;
+  lobbyId: string;
   rank: number;
   placedByName: string;
   updatedAt: string;
@@ -97,9 +132,13 @@ export interface LobbyBoardLogEntry {
   action: LobbyBoardAction;
   teamId: string | null;
   teamName: string | null;
-  fromLobby: number | null;
+  /** Null when the team wasn't in a lobby. */
+  fromLobbyId: string | null;
+  /** The lobby's name when this happened. */
+  fromLobbyName: string | null;
   fromRank: number | null;
-  toLobby: number | null;
+  toLobbyId: string | null;
+  toLobbyName: string | null;
   toRank: number | null;
   details: Record<string, unknown> | null;
   /** The entry this one undid. */
@@ -114,45 +153,143 @@ export interface LobbyRound {
   boardId: string;
   round: number;
   kind: LobbyRoundKind;
-  /** "Placement day 2", "Final divisions". */
+  /** The placement day a placement round is for. */
+  matchDayId: string | null;
+  /** The placement day's name in the schedule, or "Final divisions". */
   label: string;
   status: LobbyBoardStatus;
-  lobbyCount: number;
 }
 
-/** The parts of a board that change while admins sort. */
-export interface LobbyBoardState {
-  boardId: string;
+/** The round Head of League can start next. */
+export type NextLobbyRound = Pick<LobbyRound, "kind" | "matchDayId" | "label">;
+
+/** One round's board as it stands. */
+export interface LobbyBoardState extends LobbyRound {
   seasonId: string;
-  round: number;
-  kind: LobbyRoundKind;
-  label: string;
-  lobbyCount: number;
-  status: LobbyBoardStatus;
   publishedAt: string | null;
   publishedByName: string | null;
   updatedAt: string;
+  /** Strongest first. */
+  lobbies: BoardLobby[];
   placements: LobbyPlacement[];
   claims: LobbyClaim[];
 }
 
-/** Everything the board page loads once; changes then stream in. */
-export interface LobbyBoardView extends LobbyBoardState {
-  seasonName: string;
-  /** Every round of the season, in order. */
+/** The parts of the page that change while admins sort, sent live. */
+export interface LobbyBoardLive extends LobbyBoardState {
+  /** Every round of the season, in the order they were started. */
   rounds: LobbyRound[];
-  /** True when the season has an application form: only accepted and waitlisted teams are eligible. */
-  requiresAcceptance: boolean;
-  teams: LobbyBoardTeam[];
+  /** What comes after the last round; null after the final divisions. */
+  nextRound: NextLobbyRound | null;
   /** Newest first. */
   log: LobbyBoardLogEntry[];
+}
+
+/** The season's teams, sent live so a saved review shows on the board. */
+export interface LobbyBoardSeasonTeams {
+  seasonName: string;
+  /** Whether the season has an application form, and so review statuses. */
+  takesApplications: boolean;
+  /** Every team that signed up, in signup order. */
+  teams: LobbyBoardTeam[];
+}
+
+/** Everything the board page loads. */
+export interface LobbyBoardView extends LobbyBoardLive, LobbyBoardSeasonTeams {
   /** The server's clock when this was read, so a browser can judge claim expiry. */
   serverTime: string;
-  /**
-   * Until when the caller's browser may read the board through Hasura, or
-   * null when no grant was asked for. Renew it with keepViewing.
-   */
-  viewerExpiresAt: string | null;
+}
+
+/** A team's division for the rules that need one, from the lobby board. */
+export interface TeamLobbyDivision {
+  division: LeagueDivisionName;
+  lobbyName: string;
+  /** A placement lobby only stands in for a division. */
+  kind: LobbyRoundKind;
+  roundLabel: string;
+  publishedAt: string;
+}
+
+export const FINAL_DIVISIONS = "Final divisions";
+
+export function roundLabel(
+  kind: LobbyRoundKind,
+  dayNumber: number | null,
+): string {
+  return kind === "divisions" || dayNumber === null
+    ? FINAL_DIVISIONS
+    : matchDayName({ type: "placement", number: dayNumber }, []);
+}
+
+/**
+ * The round that comes after `rounds`: the first placement day in the
+ * schedule that has no round yet, else the final divisions. Null once those
+ * have a round.
+ */
+export function nextLobbyRound(
+  rounds: Pick<LobbyRound, "kind" | "matchDayId">[],
+  placementDays: { id: string; number: number }[],
+): NextLobbyRound | null {
+  if (rounds.some((round) => round.kind === "divisions")) {
+    return null;
+  }
+  const started = new Set(rounds.map((round) => round.matchDayId));
+  const [day] = placementDays
+    .filter(({ id }) => !started.has(id))
+    .sort((a, b) => a.number - b.number);
+  return day
+    ? {
+        kind: "placement",
+        matchDayId: day.id,
+        label: roundLabel("placement", day.number),
+      }
+    : { kind: "divisions", matchDayId: null, label: FINAL_DIVISIONS };
+}
+
+/** The Nth lobby counts as Division N, and any past the lowest as the lowest. */
+export function defaultDivision(position: number): LeagueDivisionName {
+  return LEAGUE_DIVISIONS[Math.min(position, LEAGUE_DIVISIONS.length) - 1];
+}
+
+const LOBBY_WORD: Record<LobbyRoundKind, string> = {
+  placement: "Lobby",
+  divisions: "Division",
+};
+
+/**
+ * What a new lobby at `position` (from 1) is called: "Lobby N" in a placement
+ * round, "Division N" in the final one. When it goes between others and that
+ * name is taken, the next free number, since the others keep their names.
+ */
+export function defaultLobbyName(
+  kind: LobbyRoundKind,
+  position: number,
+  taken: string[],
+): string {
+  let number = position;
+  while (taken.includes(`${LOBBY_WORD[kind]} ${number}`)) {
+    number++;
+  }
+  return `${LOBBY_WORD[kind]} ${number}`;
+}
+
+/**
+ * A lobby's name in a round copied from the one before. In the final
+ * divisions "Lobby 2" becomes "Division 2"; a name Head of League chose stays.
+ */
+export function copiedLobbyName(name: string, kind: LobbyRoundKind): string {
+  return kind === "divisions"
+    ? name.replace(/^Lobby (\d+)$/, "Division $1")
+    : name;
+}
+
+/** Orders by rank, then id for ties. */
+export function sortLobbies<T extends { rank: number; lobbyId: string }>(
+  lobbies: T[],
+): T[] {
+  return [...lobbies].sort(
+    (a, b) => a.rank - b.rank || (a.lobbyId < b.lobbyId ? -1 : 1),
+  );
 }
 
 /**
@@ -181,10 +318,10 @@ export function rankBetween(
 
 /** Placements in one lobby, in board order (rank, then team id for ties). */
 export function lobbyOrder<
-  T extends { lobby: number; rank: number; teamId: string },
->(placements: T[], lobby: number): T[] {
+  T extends { lobbyId: string; rank: number; teamId: string },
+>(placements: T[], lobbyId: string): T[] {
   return placements
-    .filter((placement) => placement.lobby === lobby)
+    .filter((placement) => placement.lobbyId === lobbyId)
     .sort(comparePlacements);
 }
 
@@ -278,41 +415,79 @@ export function compareSignupOrder(
   );
 }
 
+export interface SeedPlacement {
+  teamId: string;
+  lobbyId: string;
+  rank: number;
+}
+
 /**
- * A starting draft for the lobbies Head of League chose: eligible teams
- * that aren't waitlisted, strongest first, LOBBY_SIZE to a lobby, lobby 1
- * the strongest. Teams beyond the lobbies stay unsorted, and waitlisted
- * teams stay on the waitlist; admins then adjust by hand.
+ * Re-sorts a round by combined ELO, the strongest in the first lobby,
+ * LOBBY_SIZE to a lobby.
+ *
+ * - Teams already in a lobby keep a place, whatever their status, but may
+ *   move. With more of them than the lobbies hold, the last lobby overfills.
+ * - Accepted teams that aren't in one take the spots left, strongest first.
+ *   The rest of them stay unsorted (`left`), and so do waitlisted and pending
+ *   teams.
+ * - A placed team with no ELO stays in its lobby, at the same place in it as
+ *   far as possible; the others are sorted around it.
  */
 export function seedByElo(
   teams: LobbyBoardTeam[],
-  lobbyCount: number,
-): {
-  placements: { teamId: string; lobby: number; rank: number }[];
-  /** Accepted teams that didn't fit in the lobbies. */
-  left: number;
-} {
-  const ordered = teams
-    .filter((team) => team.eligible && !team.waitlisted)
+  lobbies: BoardLobby[],
+  placements: { teamId: string; lobbyId: string; rank: number }[],
+): { placements: SeedPlacement[]; added: number; left: number } {
+  const byId = new Map(teams.map((team) => [team.teamId, team]));
+  const placed = new Set(placements.map((p) => p.teamId));
+  const order = sortLobbies(lobbies);
+  const pinned = order.map(({ lobbyId }) =>
+    lobbyOrder(placements, lobbyId).flatMap(({ teamId }, index) =>
+      byId.get(teamId)?.combinedElo === null ? [{ teamId, index }] : [],
+    ),
+  );
+  const pinnedIds = new Set(pinned.flat().map((p) => p.teamId));
+  const room = pinned.map((stay) => Math.max(0, LOBBY_SIZE - stay.length));
+  const movable = teams.filter(
+    (team) => placed.has(team.teamId) && !pinnedIds.has(team.teamId),
+  );
+  const spots = room.reduce((sum, n) => sum + n, 0) - movable.length;
+  const waiting = teams
+    .filter((team) => !placed.has(team.teamId) && teamList(team) === "unsorted")
     .sort(compareTeamsBySkill);
-  const seats = lobbyCount * LOBBY_SIZE;
-  const placements = ordered.slice(0, seats).map((team, i) => ({
-    teamId: team.teamId,
-    lobby: Math.floor(i / LOBBY_SIZE) + 1,
-    rank: ((i % LOBBY_SIZE) + 1) * RANK_STEP,
-  }));
-  return { placements, left: Math.max(0, ordered.length - seats) };
+  const added = waiting.slice(0, Math.max(0, spots));
+  const queue = [...movable, ...added]
+    .sort(compareTeamsBySkill)
+    .map((team) => team.teamId);
+
+  const seeded = order.flatMap(({ lobbyId }, i) => {
+    const last = i === order.length - 1;
+    const ids = queue.splice(0, last ? queue.length : room[i]);
+    for (const { teamId, index } of pinned[i]) {
+      ids.splice(Math.min(index, ids.length), 0, teamId);
+    }
+    return ids.map((teamId, place) => ({
+      teamId,
+      lobbyId,
+      rank: (place + 1) * RANK_STEP,
+    }));
+  });
+  return {
+    placements: seeded,
+    added: added.length,
+    left: waiting.length - added.length,
+  };
 }
 
 /**
  * The lobby count to start a season with: as many full lobbies as the
- * eligible teams fill, at least one. Only a starting point; Head of League
+ * accepted teams fill, at least one. Only a starting point; Head of League
  * sets the real count, usually lower, to keep a healthy waitlist.
  */
-export function suggestedLobbyCount(eligibleTeams: number): number {
+export function suggestedLobbyCount(acceptedTeams: number): number {
   return Math.min(
     MAX_LOBBIES,
-    Math.max(1, Math.floor(eligibleTeams / LOBBY_SIZE)),
+    Math.max(1, Math.floor(acceptedTeams / LOBBY_SIZE)),
   );
 }
 
