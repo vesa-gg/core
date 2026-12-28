@@ -48,6 +48,13 @@ export interface BoardActor {
   name: string;
 }
 
+/** Changes to a round's lobbies. An edit names only the fields that change. */
+export interface LobbyChanges {
+  add: BoardLobby[];
+  edit: (Pick<BoardLobby, "lobbyId"> & Partial<BoardLobby>)[];
+  removeIds: string[];
+}
+
 /** A round to make, with its lobbies and teams. The ids are the caller's. */
 export interface NewRound {
   boardId: string;
@@ -585,14 +592,18 @@ export class LobbyBoardRepository {
     `);
   }
 
-  /** Adds or changes lobbies (`save`) and removes others, with the log entry. */
+  /**
+   * Adds, changes and removes lobbies, with the log entry. A change writes
+   * only the fields it names, so two edits of one lobby don't undo each
+   * other. False when a lobby to change was removed in the meantime.
+   */
   async writeLobbies(
     boardId: string,
     actor: BoardActor,
     now: Date,
-    change: { save: BoardLobby[]; removeIds: string[] },
+    change: LobbyChanges,
     log: LogWrite,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const remove = change.removeIds.length
       ? `remove: delete_league_lobby_board_lobbies(
           where: {
@@ -601,71 +612,97 @@ export class LobbyBoardRepository {
           }
         ) { affected_rows }`
       : "";
-    const save = change.save.length
-      ? `save: insert_league_lobby_board_lobbies(
-          objects: ${gqlLiteral(change.save.map((lobby) => ({ board_id: boardId, ...lobbyFields(lobby) })))}
-          on_conflict: {
-            constraint: league_lobby_board_lobbies_pkey
-            update_columns: [rank, name, division]
-          }
+    const add = change.add.length
+      ? `add: insert_league_lobby_board_lobbies(
+          objects: ${gqlLiteral(change.add.map((lobby) => ({ board_id: boardId, ...lobbyFields(lobby) })))}
         ) { affected_rows }`
       : "";
-    await this.db.customQuery(`
+    const edits = change.edit.map(
+      (
+        { lobbyId, ...fields },
+        i,
+      ) => `edit${i}: update_league_lobby_board_lobbies(
+          where: {
+            board_id: { _eq: ${gqlLiteral(boardId)} }
+            id: { _eq: ${gqlLiteral(lobbyId)} }
+          }
+          _set: ${gqlLiteral(fields)}
+        ) { affected_rows }`,
+    );
+    const result = (await this.db.customQuery(`
       mutation WriteLobbies {
         ${touchBoard(boardId, now.toISOString())}
         ${remove}
-        ${save}
+        ${add}
+        ${edits.join("\n")}
         ${insertLog(boardId, actor, log)}
       }
-    `);
+    `)) as unknown as Record<string, { affected_rows: number }>;
+    return change.edit.every((_, i) => result[`edit${i}`].affected_rows > 0);
   }
 
   /**
-   * Publishes or reopens the board, only if it is still in `from`. A database
-   * trigger saves the publish record in the same transaction. Clears claims
-   * (nobody can move a team on a published board). Returns false when the
-   * board was no longer in `from`, e.g. two admins publishing at once.
+   * Publishes or reopens the board, only if its status is still the one read,
+   * with the log entry. A database trigger saves the publish record. Clears
+   * claims (nobody can move a team on a published board). One transaction.
+   * Returns false when the status had changed, e.g. two admins publishing at
+   * once.
+   *
+   * It's an upsert of a board that exists, so that the log entry can be
+   * nested in it: Hasura refuses the whole mutation when the board's `where`
+   * doesn't match, and the entry isn't written either.
    */
   async setStatus(
-    boardId: string,
+    board: Pick<
+      LobbyBoardState,
+      "boardId" | "seasonId" | "round" | "kind" | "matchDayId" | "status"
+    >,
     actor: BoardActor,
     now: Date,
-    from: LobbyBoardStatus,
     to: LobbyBoardStatus,
     log: LogWrite,
   ): Promise<boolean> {
     const stamp = now.toISOString();
     const published = to === "published";
-    const set = {
+    const object = {
+      id: board.boardId,
+      season_id: board.seasonId,
+      round: board.round,
+      kind: board.kind,
+      match_day_id: board.matchDayId,
       status: to,
       updated_at: stamp,
       published_at: published ? stamp : null,
       published_by_discord_id: published ? actor.discordId : null,
       published_by_name: published ? actor.name : null,
+      log: { data: [logFields(actor, log)] },
     };
-    const result = (await this.db.customQuery(`
-      mutation SetLobbyBoardStatus {
-        board: update_league_lobby_boards(
-          where: {
-            id: { _eq: ${gqlLiteral(boardId)} }
-            status: { _eq: ${gqlLiteral(from)} }
-          }
-          _set: ${gqlLiteral(set)}
-        ) { affected_rows }
-        claims: delete_league_lobby_claims(
-          where: { board_id: { _eq: ${gqlLiteral(boardId)} } }
-        ) { affected_rows }
+    try {
+      await this.db.customQuery(`
+        mutation SetLobbyBoardStatus {
+          board: insert_league_lobby_boards_one(
+            object: ${gqlLiteral(object)}
+            on_conflict: {
+              constraint: league_lobby_boards_pkey
+              update_columns: [status, updated_at, published_at, published_by_discord_id, published_by_name]
+              where: { status: { _eq: ${gqlLiteral(board.status)} } }
+            }
+          ) { id }
+          claims: delete_league_lobby_claims(
+            where: { board_id: { _eq: ${gqlLiteral(board.boardId)} } }
+          ) { affected_rows }
+        }
+      `);
+      return true;
+    } catch (err) {
+      if (
+        violates(err, "cannot proceed to insert array relations") &&
+        violates(err, "affects zero rows")
+      ) {
+        return false;
       }
-    `)) as unknown as { board: { affected_rows: number } };
-    if (result.board.affected_rows === 0) {
-      return false;
+      throw err;
     }
-    await this.db.customQuery(`
-      mutation LogLobbyBoardStatus {
-        ${insertLog(boardId, actor, log)}
-      }
-    `);
-    return true;
   }
 
   /**
@@ -734,7 +771,7 @@ export class LobbyBoardRepository {
   }
 }
 
-/** Whether a write failed on this database constraint. */
+/** Whether a write failed with this in its message, e.g. a constraint's name. */
 export function violates(err: unknown, constraint: string): boolean {
   return err instanceof Error && err.message.includes(constraint);
 }

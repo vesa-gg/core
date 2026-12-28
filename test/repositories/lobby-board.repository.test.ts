@@ -328,23 +328,36 @@ describe("LobbyBoardRepository", () => {
   });
 
   it("saves and removes lobbies in one mutation, on that board only", async () => {
-    customQuerySpy.mockResolvedValue({});
-    await repo.writeLobbies(
-      "b1",
-      actor,
-      now,
-      {
-        save: [
-          { lobbyId: "l3", rank: 1.5, name: 'The "3"', division: "Division2" },
-        ],
-        removeIds: ["l2"],
-      },
-      { action: "lobbies" },
-    );
+    customQuerySpy.mockResolvedValue({ edit0: { affected_rows: 1 } });
+    const write = () =>
+      repo.writeLobbies(
+        "b1",
+        actor,
+        now,
+        {
+          add: [
+            {
+              lobbyId: "l3",
+              rank: 1.5,
+              name: 'The "3"',
+              division: "Division2",
+            },
+          ],
+          edit: [{ lobbyId: "l1", division: "Division3" }],
+          removeIds: ["l2"],
+        },
+        { action: "lobbies" },
+      );
+    expect(await write()).toBe(true);
     expect(customQuerySpy).toHaveBeenCalledTimes(1);
     expect(lastQuery()).toContain('name: "The \\"3\\""');
     expect(lastQuery()).toContain('id: { _in: ["l2"] }');
     expect(lastQuery()).toContain('board_id: { _eq: "b1" }');
+    // Only the field that changed.
+    expect(lastQuery()).toContain('_set: {division: "Division3"}');
+
+    customQuerySpy.mockResolvedValue({ edit0: { affected_rows: 0 } });
+    expect(await write()).toBe(false);
   });
 
   describe("getTeamDivision", () => {
@@ -412,23 +425,30 @@ describe("LobbyBoardRepository", () => {
     expect(await repo.hasBeenPlaced("t1")).toBe(true);
   });
 
-  it("changes status only from the expected one", async () => {
-    customQuerySpy.mockResolvedValueOnce({ board: { affected_rows: 0 } });
-    expect(
-      await repo.setStatus("s1", actor, now, "draft", "published", {
-        action: "publish",
-      }),
-    ).toBe(false);
+  it("changes status with its log entry in one mutation, only from the status read", async () => {
+    const board = {
+      boardId: "b1",
+      seasonId: "s1",
+      round: 1,
+      kind: "placement",
+      matchDayId: "d1",
+      status: "draft",
+    } as const;
+    const publish = () =>
+      repo.setStatus(board, actor, now, "published", { action: "publish" });
+    customQuerySpy.mockResolvedValueOnce({ board: { id: "b1" } });
+    expect(await publish()).toBe(true);
     expect(customQuerySpy).toHaveBeenCalledTimes(1);
     expect(lastQuery()).toContain('status: { _eq: "draft" }');
+    expect(lastQuery()).toMatch(/log: \{\s*data: \[\{\s*action: "publish"/);
 
-    customQuerySpy.mockResolvedValueOnce({ board: { affected_rows: 1 } });
-    customQuerySpy.mockResolvedValueOnce({ log: { id: "x" } });
-    expect(
-      await repo.setStatus("s1", actor, now, "draft", "published", {
-        action: "publish",
-      }),
-    ).toBe(true);
-    expect(lastQuery()).toContain("insert_league_lobby_board_log_one");
+    customQuerySpy.mockRejectedValueOnce(
+      new Error(
+        'Graph ql error: cannot proceed to insert array relations since insert to table "league_lobby_boards" affects zero rows',
+      ),
+    );
+    expect(await publish()).toBe(false);
+    customQuerySpy.mockRejectedValueOnce(new Error("fetch failed"));
+    await expect(publish()).rejects.toThrow("fetch failed");
   });
 });

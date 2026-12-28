@@ -34,6 +34,7 @@ import {
   BoardActor,
   BoardTeamRef,
   LobbyBoardRepository,
+  LobbyChanges,
   PlacementWrite,
   violates,
 } from "../repositories/lobby-board.repository";
@@ -325,11 +326,29 @@ export class LobbyBoardService {
 
   /**
    * Moves a team to a lobby, or back to its list, at a position, and releases
-   * the actor's claim on it. A team that dropped or was rejected can only be
-   * taken out of its lobby.
+   * the actor's claim on it, also when it stays where it is or can't go
+   * there. A team that dropped or was rejected can only be taken out of its
+   * lobby.
    */
   async moveTeam(actor: Actor, input: MoveTeamInput): Promise<MoveResult> {
     await this.requireAdmin(actor);
+    let moved = false;
+    try {
+      const result = await this.placeTeam(actor, input);
+      moved = result.moved;
+      return result;
+    } finally {
+      // A move that was saved released it already.
+      if (!moved) {
+        await this.repo.releaseClaim(input.boardId, input.teamId, actor.id);
+      }
+    }
+  }
+
+  private async placeTeam(
+    actor: Actor,
+    input: MoveTeamInput,
+  ): Promise<MoveResult> {
     const board = await this.draftBoard(input.boardId);
     const team = await this.teamOnSeason(input.teamId, board.seasonId);
     const target =
@@ -688,10 +707,9 @@ export class LobbyBoardService {
       ).length,
     };
     const changed = await this.repo.setStatus(
-      boardId,
+      board,
       boardActor(actor),
       this.now(),
-      "draft",
       "published",
       { action: "publish", details: result },
     );
@@ -718,10 +736,9 @@ export class LobbyBoardService {
       throw new LobbyBoardStateError("The lobbies aren't published");
     }
     const changed = await this.repo.setStatus(
-      boardId,
+      board,
       boardActor(actor),
       this.now(),
-      "published",
       "draft",
       { action: "reopen" },
     );
@@ -794,30 +811,42 @@ export class LobbyBoardService {
     lobbies: BoardLobby[],
     details: { [key: string]: GqlInput },
   ): Promise<LobbiesResult> {
-    const save = lobbies.filter((lobby) => {
+    const add: BoardLobby[] = [];
+    const edit: LobbyChanges["edit"] = [];
+    for (const lobby of lobbies) {
       const now = board.lobbies.find((l) => l.lobbyId === lobby.lobbyId);
-      return (
-        !now ||
-        now.rank !== lobby.rank ||
-        now.name !== lobby.name ||
-        now.division !== lobby.division
-      );
-    });
+      if (!now) {
+        add.push(lobby);
+        continue;
+      }
+      const { lobbyId, rank, name, division } = lobby;
+      const changes = {
+        ...(rank !== now.rank && { rank }),
+        ...(name !== now.name && { name }),
+        ...(division !== now.division && { division }),
+      };
+      if (Object.keys(changes).length) {
+        edit.push({ lobbyId, ...changes });
+      }
+    }
     const removeIds = board.lobbies
       .filter((l) => !lobbies.some((lobby) => lobby.lobbyId === l.lobbyId))
       .map((l) => l.lobbyId);
-    if (!save.length && !removeIds.length) {
+    if (!add.length && !edit.length && !removeIds.length) {
       return { changed: false, lobbies: board.lobbies };
     }
-    await this.write(() =>
+    const saved = await this.write(() =>
       this.repo.writeLobbies(
         board.boardId,
         boardActor(actor),
         this.now(),
-        { save, removeIds },
+        { add, edit, removeIds },
         { action: "lobbies", details },
       ),
     );
+    if (!saved) {
+      throw new LobbyBoardStateError("Someone else removed that lobby first");
+    }
     return { changed: true, lobbies };
   }
 

@@ -1,5 +1,4 @@
 import {
-  BoardLobby,
   LobbyBoardLogEntry,
   LobbyBoardState,
   LobbyBoardTeam,
@@ -13,6 +12,7 @@ import {
 import {
   BoardActor,
   LobbyBoardRepository,
+  LobbyChanges,
   LogWrite,
   NewRound,
   PlacementDay,
@@ -243,31 +243,36 @@ class FakeRepo extends LobbyBoardRepository {
     boardId: string,
     actor: BoardActor,
     _now: Date,
-    change: { save: BoardLobby[]; removeIds: string[] },
+    change: LobbyChanges,
     log: LogWrite,
   ) {
     const board = this.writable(boardId);
-    const touched = [...change.removeIds, ...change.save.map((l) => l.lobbyId)];
+    const { add, edit, removeIds } = change;
+    const found = edit.every((e) =>
+      board.lobbies.some((l) => l.lobbyId === e.lobbyId),
+    );
     board.lobbies = [
-      ...board.lobbies.filter((l) => !touched.includes(l.lobbyId)),
-      ...change.save,
+      ...board.lobbies
+        .filter((l) => !removeIds.includes(l.lobbyId))
+        .map((l) => ({ ...l, ...edit.find((e) => e.lobbyId === l.lobbyId) })),
+      ...add,
     ];
     this.lobbyWrites.push(change);
     this.addLog(boardId, actor, log);
+    return found;
   }
 
-  lobbyWrites: { save: BoardLobby[]; removeIds: string[] }[] = [];
+  lobbyWrites: LobbyChanges[] = [];
 
   override async setStatus(
-    boardId: string,
+    { boardId, status }: Pick<LobbyBoardState, "boardId" | "status">,
     actor: BoardActor,
     _now: Date,
-    from: "draft" | "published",
     to: "draft" | "published",
     log: LogWrite,
   ) {
     const board = this.find(boardId);
-    if (board?.status !== from) return false;
+    if (board?.status !== status) return false;
     board.status = to;
     board.publishedByName = to === "published" ? actor.name : null;
     board.claims.clear();
@@ -606,6 +611,27 @@ describe("LobbyBoardService", () => {
       expect(repo.board.claims.has("a")).toBe(false);
     });
 
+    it("releases the mover's claim when the team stays put", async () => {
+      await move(alice, "a", 1);
+      for (const [teamId, lobby] of [
+        ["a", 1],
+        ["c", null],
+      ] as const) {
+        await service.claimTeam(alice, BOARD, teamId);
+        expect((await move(alice, teamId, lobby)).moved).toBe(false);
+        expect((await service.claimTeam(bob, BOARD, teamId)).held).toBe(true);
+      }
+    });
+
+    it("releases the mover's claim when the move is refused, but nobody else's", async () => {
+      await service.claimTeam(alice, BOARD, "a");
+      setTeam("a", { teamStatus: "dropped" });
+      await expect(move(alice, "a", 1)).rejects.toThrow("has dropped");
+      expect((await service.claimTeam(bob, BOARD, "a")).held).toBe(true);
+      await expect(move(alice, "a", 1)).rejects.toThrow("has dropped");
+      expect(repo.board.claims.get("a")?.claimedByName).toBe("Bob");
+    });
+
     it("is for league admins only", async () => {
       await expect(move(player, "a", 1)).rejects.toBeInstanceOf(
         UnauthorizedError,
@@ -808,7 +834,8 @@ describe("LobbyBoardService", () => {
         "Lobby 3",
       ]);
       expect(repo.lobbyWrites.at(-1)).toMatchObject({
-        save: [{ name: "Lobby 4", division: "Division2" }],
+        add: [{ name: "Lobby 4", division: "Division2" }],
+        edit: [],
         removeIds: [],
       });
       expect(repo.lobby(3)).toEqual(["b"]);
@@ -835,6 +862,29 @@ describe("LobbyBoardService", () => {
       });
     });
 
+    it("keeps both of two edits made at once", async () => {
+      const id = repo.lobbyId(1);
+      const stale = await repo.getBoard(BOARD);
+      await service.editLobby(alice, BOARD, id, { name: "Lobby 1.5a" });
+      jest.spyOn(repo, "getBoard").mockResolvedValueOnce(stale);
+      await service.editLobby(alice, BOARD, id, { division: "Division2" });
+      expect(repo.board.lobbies.find((l) => l.lobbyId === id)).toMatchObject({
+        name: "Lobby 1.5a",
+        division: "Division2",
+      });
+    });
+
+    it("says so when someone else removed the lobby during an edit", async () => {
+      const id = repo.lobbyId(3);
+      const stale = await repo.getBoard(BOARD);
+      await service.removeLobby(alice, BOARD, id);
+      jest.spyOn(repo, "getBoard").mockResolvedValueOnce(stale);
+      await expect(
+        service.editLobby(alice, BOARD, id, { name: "x" }),
+      ).rejects.toThrow("Someone else removed that lobby first");
+      expect(repo.names()).toEqual(["Lobby 1", "Lobby 2"]);
+    });
+
     it("refuses an empty or endless name, and a division that doesn't exist", async () => {
       const edit = (changes: { name?: string; division?: never }) =>
         service.editLobby(alice, BOARD, repo.lobbyId(1), changes);
@@ -854,7 +904,11 @@ describe("LobbyBoardService", () => {
       const id = repo.lobbyId(3);
       await service.moveLobby(alice, BOARD, id, "up");
       expect(repo.names()).toEqual(["Lobby 1", "Lobby 3", "Lobby 2"]);
-      expect(repo.lobbyWrites.at(-1)!.save.map((l) => l.lobbyId)).toEqual([id]);
+      expect(repo.lobbyWrites.at(-1)).toEqual({
+        add: [],
+        edit: [{ lobbyId: id, rank: expect.any(Number) }],
+        removeIds: [],
+      });
       expect(repo.lobby(2)).toEqual(["a"]);
       await service.moveLobby(alice, BOARD, id, "down");
       expect(repo.names()).toEqual(["Lobby 1", "Lobby 2", "Lobby 3"]);
