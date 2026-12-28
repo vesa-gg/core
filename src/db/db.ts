@@ -1815,19 +1815,17 @@ export abstract class DB {
  * GraphQL mutation fields that record a signup change in
  * league_team_signup_history, for a mutation whose first statement claims the
  * team's application by setting its updated_at to `stamp`: the row is
- * inserted, then deleted again unless the claim took. Hasura runs a
- * mutation's fields in order, in one transaction.
+ * inserted, then deleted again, found by that stamp, unless the claim took.
+ * Hasura runs a mutation's fields in order, in one transaction.
  */
 export function historyStatements(
   teamId: string,
   stamp: string,
   history: LeagueTeamSignupHistoryInsert,
 ): string {
-  const id = crypto.randomUUID();
   return `
         history: insert_league_team_signup_history_one(
           object: ${gqlLiteral({
-            id,
             team_id: teamId,
             changed_by_player_id: history.changedByPlayerId,
             source: history.source,
@@ -1845,7 +1843,8 @@ export function historyStatements(
         }
         unclaimed: delete_league_team_signup_history(
           where: {
-            id: { _eq: ${gqlLiteral(id)} }
+            team_id: { _eq: ${gqlLiteral(teamId)} }
+            application_updated_at: { _eq: ${gqlLiteral(stamp)} }
             _not: { league_team: { application: { updated_at: { _eq: ${gqlLiteral(stamp)} } } } }
           }
         ) {

@@ -410,6 +410,11 @@ describe("DB.updateLeagueSignup", () => {
     expect(history).toBeLessThan(unclaimed);
     expect(mutation).toContain(`application_updated_at: "${stamp}"`);
     expect(mutation).toContain('changed_fields: ["teamNoDays"]');
+    // The database makes the row's ID, so it's found again by the claim's stamp.
+    expect(mutation.slice(history, unclaimed)).not.toMatch(/object: \{\s*id:/);
+    expect(mutation.slice(unclaimed)).toContain(
+      `application_updated_at: { _eq: "${stamp}" }`,
+    );
     expect(mutation.slice(unclaimed)).toContain(
       `_not: { league_team: { application: { updated_at: { _eq: "${stamp}" } } } }`,
     );
