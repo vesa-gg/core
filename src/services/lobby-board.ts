@@ -21,11 +21,13 @@ import {
   LobbyRoundKind,
   MAX_LOBBIES,
   MAX_LOBBY_NAME,
+  NewLobby,
   nextLobbyRound,
   placeInLobby,
   RANK_STEP,
   rankBetween,
   seedByElo,
+  sortLobbies,
   suggestedLobbyCount,
   TeamLobbyDivision,
   teamList,
@@ -165,13 +167,13 @@ export class LobbyBoardService {
       ).length;
       await this.repo.createRound(
         {
-          boardId: crypto.randomUUID(),
           seasonId,
           round: 1,
           kind,
           matchDayId,
-          lobbies: addLobbies([], kind, suggestedLobbyCount(accepted)),
-          placements: [],
+          lobbies: addLobbies([], kind, suggestedLobbyCount(accepted)).map(
+            (lobby) => ({ ...lobby, teams: [] }),
+          ),
         },
         boardActor(actor),
         this.now(),
@@ -228,42 +230,24 @@ export class LobbyBoardService {
     }
     const round = Math.max(...rounds.map((r) => r.round)) + 1;
     const { kind, matchDayId, label } = next;
-    const copies = new Map(
-      previous.lobbies.map((lobby) => [
-        lobby.lobbyId,
-        {
-          ...lobby,
-          lobbyId: crypto.randomUUID() as string,
-          name: copiedLobbyName(lobby.name, previous.kind, kind),
-        },
-      ]),
-    );
     const teams = new Map(season.teams.map((team) => [team.teamId, team]));
-    const placements: PlacementWrite[] = [];
-    const leftOut: string[] = [];
-    for (const { teamId, lobbyId, rank } of previous.placements) {
-      const team = teams.get(teamId);
-      if (team && isPlaceable(team)) {
-        placements.push({
-          teamId,
-          lobbyId: copies.get(lobbyId)!.lobbyId,
-          rank,
-        });
-      } else if (team) {
-        leftOut.push(team.teamName);
-      }
-    }
-    const boardId = crypto.randomUUID();
-    const created = await this.repo.createRound(
-      {
-        boardId,
-        seasonId,
-        round,
-        kind,
-        matchDayId,
-        lobbies: [...copies.values()],
-        placements,
-      },
+    const placed = previous.placements.flatMap(
+      ({ teamId }) => teams.get(teamId) ?? [],
+    );
+    const staying = new Set(placed.filter(isPlaceable).map((t) => t.teamId));
+    const leftOut = placed
+      .filter((team) => !isPlaceable(team))
+      .map((team) => team.teamName);
+    const lobbies = previous.lobbies.map(({ lobbyId, name, ...lobby }) => ({
+      ...lobby,
+      name: copiedLobbyName(name, previous.kind, kind),
+      teams: lobbyOrder(previous.placements, lobbyId)
+        .filter(({ teamId }) => staying.has(teamId))
+        .map(({ teamId, rank }) => ({ teamId, rank })),
+    }));
+    const copied = staying.size;
+    const boardId = await this.repo.createRound(
+      { seasonId, round, kind, matchDayId, lobbies },
       boardActor(actor),
       this.now(),
       {
@@ -272,17 +256,17 @@ export class LobbyBoardService {
           round,
           kind,
           from: source.label,
-          copied: placements.length,
+          copied,
           leftOut,
         },
       },
     );
-    if (!created) {
+    if (!boardId) {
       throw new LobbyBoardStateError(
         "Someone else started the next round first",
       );
     }
-    return { boardId, round, kind, label, copied: placements.length, leftOut };
+    return { boardId, round, kind, label, copied, leftOut };
   }
 
   /**
@@ -540,8 +524,7 @@ export class LobbyBoardService {
       afterLobbyId === null
         ? 0
         : board.lobbies.indexOf(findLobby(board, afterLobbyId)) + 1;
-    const lobby: BoardLobby = {
-      lobbyId: crypto.randomUUID(),
+    const lobby: NewLobby = {
       rank: 0,
       name: defaultLobbyName(
         board.kind,
@@ -808,17 +791,19 @@ export class LobbyBoardService {
   private async saveLobbies(
     actor: Actor,
     board: LobbyBoardState,
-    lobbies: BoardLobby[],
+    lobbies: (BoardLobby | NewLobby)[],
     details: { [key: string]: GqlInput },
   ): Promise<LobbiesResult> {
-    const add: BoardLobby[] = [];
+    const add: NewLobby[] = [];
+    const kept: BoardLobby[] = [];
     const edit: LobbyChanges["edit"] = [];
     for (const lobby of lobbies) {
-      const now = board.lobbies.find((l) => l.lobbyId === lobby.lobbyId);
-      if (!now) {
+      if (!("lobbyId" in lobby)) {
         add.push(lobby);
         continue;
       }
+      kept.push(lobby);
+      const now = findLobby(board, lobby.lobbyId);
       const { lobbyId, rank, name, division } = lobby;
       const changes = {
         ...(rank !== now.rank && { rank }),
@@ -830,12 +815,12 @@ export class LobbyBoardService {
       }
     }
     const removeIds = board.lobbies
-      .filter((l) => !lobbies.some((lobby) => lobby.lobbyId === l.lobbyId))
+      .filter((l) => !kept.some((lobby) => lobby.lobbyId === l.lobbyId))
       .map((l) => l.lobbyId);
     if (!add.length && !edit.length && !removeIds.length) {
       return { changed: false, lobbies: board.lobbies };
     }
-    const saved = await this.write(() =>
+    const added = await this.write(() =>
       this.repo.writeLobbies(
         board.boardId,
         boardActor(actor),
@@ -844,10 +829,10 @@ export class LobbyBoardService {
         { action: "lobbies", details },
       ),
     );
-    if (!saved) {
+    if (!added) {
       throw new LobbyBoardStateError("Someone else removed that lobby first");
     }
-    return { changed: true, lobbies };
+    return { changed: true, lobbies: sortLobbies([...kept, ...added]) };
   }
 
   private refuseIfHeldByOther(
@@ -932,7 +917,7 @@ function addLobbies(
   existing: BoardLobby[],
   kind: LobbyRoundKind,
   count: number,
-): BoardLobby[] {
+): NewLobby[] {
   const taken = existing.map((lobby) => lobby.name);
   let rank = existing.length ? existing[existing.length - 1].rank : 0;
   return Array.from({ length: Math.max(0, count) }, (_, i) => {
@@ -941,7 +926,6 @@ function addLobbies(
     taken.push(name);
     rank += RANK_STEP;
     return {
-      lobbyId: crypto.randomUUID(),
       rank,
       name,
       division: defaultDivision(position),
@@ -950,16 +934,16 @@ function addLobbies(
 }
 
 /** `lobby` put into `lobbies` at an index, ranked between its new neighbours. */
-function insertAt(
+function insertAt<T extends NewLobby>(
   lobbies: BoardLobby[],
-  lobby: BoardLobby,
+  lobby: T,
   index: number,
-): BoardLobby[] {
+): (BoardLobby | T)[] {
   const rank = rankBetween(
     lobbies[index - 1]?.rank ?? null,
     lobbies[index]?.rank ?? null,
   );
-  const order = [...lobbies];
+  const order: (BoardLobby | T)[] = [...lobbies];
   order.splice(index, 0, { ...lobby, rank: rank ?? NaN });
   return rank === null
     ? order.map((l, i) => ({ ...l, rank: (i + 1) * RANK_STEP }))

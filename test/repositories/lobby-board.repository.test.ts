@@ -271,34 +271,33 @@ describe("LobbyBoardRepository", () => {
 
   it("makes a round with its lobbies, placements and log in one mutation", async () => {
     const round = {
-      boardId: "b2",
       seasonId: "s1",
       round: 2,
       kind: "placement" as const,
       matchDayId: "day-2",
       lobbies: [
         {
-          lobbyId: "l1",
           rank: 1024,
           name: "Lobby 1",
           division: "Division1" as const,
+          teams: [{ teamId: "t1", rank: 1024 }],
         },
       ],
-      placements: [{ teamId: "t1", lobbyId: "l1", rank: 1024 }],
     };
     const create = () =>
       repo.createRound(round, actor, now, {
         action: "round",
         details: { round: 2 },
       });
-    customQuerySpy.mockResolvedValue({});
-    expect(await create()).toBe(true);
+    customQuerySpy.mockResolvedValue({ board: { id: "b2" } });
+    expect(await create()).toBe("b2");
     expect(customQuerySpy).toHaveBeenCalledTimes(1);
     const query = lastQuery();
     expect(query).toContain('match_day_id: "day-2"');
-    expect(query).toContain('lobbies: {data: [{id: "l1"');
+    // No ids: the database makes them, and nests the teams in their lobby.
+    expect(query).toContain('lobbies: {data: [{rank: 1024, name: "Lobby 1"');
     expect(query).toContain('log: {data: [{action: "round"');
-    expect(query).toContain('{board_id: "b2", team_id: "t1", lobby_id: "l1"');
+    expect(query).toContain('placements: {data: [{team_id: "t1", rank: 1024');
 
     for (const constraint of [
       "league_lobby_boards_season_id_round_key",
@@ -308,7 +307,7 @@ describe("LobbyBoardRepository", () => {
       customQuerySpy.mockRejectedValue(
         new Error(`Graph ql error: Uniqueness violation "${constraint}"`),
       );
-      expect(await create()).toBe(false);
+      expect(await create()).toBeNull();
     }
     customQuerySpy.mockRejectedValue(new Error("Graph ql error: timeout"));
     await expect(create()).rejects.toThrow("timeout");
@@ -328,7 +327,14 @@ describe("LobbyBoardRepository", () => {
   });
 
   it("saves and removes lobbies in one mutation, on that board only", async () => {
-    customQuerySpy.mockResolvedValue({ edit0: { affected_rows: 1 } });
+    customQuerySpy.mockResolvedValue({
+      add: {
+        returning: [
+          { id: "l3", rank: 1.5, name: 'The "3"', division: "Division2" },
+        ],
+      },
+      edit0: { affected_rows: 1 },
+    });
     const write = () =>
       repo.writeLobbies(
         "b1",
@@ -337,7 +343,6 @@ describe("LobbyBoardRepository", () => {
         {
           add: [
             {
-              lobbyId: "l3",
               rank: 1.5,
               name: 'The "3"',
               division: "Division2",
@@ -348,7 +353,9 @@ describe("LobbyBoardRepository", () => {
         },
         { action: "lobbies" },
       );
-    expect(await write()).toBe(true);
+    expect(await write()).toEqual([
+      { lobbyId: "l3", rank: 1.5, name: 'The "3"', division: "Division2" },
+    ]);
     expect(customQuerySpy).toHaveBeenCalledTimes(1);
     expect(lastQuery()).toContain('name: "The \\"3\\""');
     expect(lastQuery()).toContain('id: { _in: ["l2"] }');
@@ -357,7 +364,7 @@ describe("LobbyBoardRepository", () => {
     expect(lastQuery()).toContain('_set: {division: "Division3"}');
 
     customQuerySpy.mockResolvedValue({ edit0: { affected_rows: 0 } });
-    expect(await write()).toBe(false);
+    expect(await write()).toBeNull();
   });
 
   describe("getTeamDivision", () => {

@@ -16,6 +16,7 @@ import {
   LobbyPlacement,
   LobbyRound,
   LobbyRoundKind,
+  NewLobby,
   nextLobbyRound,
   roundLabel,
   sortLobbies,
@@ -50,20 +51,18 @@ export interface BoardActor {
 
 /** Changes to a round's lobbies. An edit names only the fields that change. */
 export interface LobbyChanges {
-  add: BoardLobby[];
+  add: NewLobby[];
   edit: (Pick<BoardLobby, "lobbyId"> & Partial<BoardLobby>)[];
   removeIds: string[];
 }
 
-/** A round to make, with its lobbies and teams. The ids are the caller's. */
+/** A round to make, with its lobbies and the teams in them. */
 export interface NewRound {
-  boardId: string;
   seasonId: string;
   round: number;
   kind: LobbyRoundKind;
   matchDayId: string | null;
-  lobbies: BoardLobby[];
-  placements: PlacementWrite[];
+  lobbies: (NewLobby & { teams: { teamId: string; rank: number }[] })[];
 }
 
 export type PlacementDay = { id: string; number: number };
@@ -359,46 +358,51 @@ export class LobbyBoardRepository {
   }
 
   /**
-   * Makes a round with its lobbies, starting placements and log entry, in one
-   * transaction. False when the season already has that round (someone else
-   * started it first).
+   * Makes a round with its lobbies, their teams and the log entry, in one
+   * nested insert, so the database makes every id. Returns the board's id;
+   * null when the season already has that round (someone else started it
+   * first).
    */
   async createRound(
     round: NewRound,
     actor: BoardActor,
     now: Date,
     log: LogWrite,
-  ): Promise<boolean> {
+  ): Promise<string | null> {
     const stamp = now.toISOString();
     const board = {
-      id: round.boardId,
       season_id: round.seasonId,
       round: round.round,
       kind: round.kind,
       match_day_id: round.matchDayId,
-      lobbies: { data: round.lobbies.map(lobbyFields) },
+      lobbies: {
+        data: round.lobbies.map(({ teams, ...lobby }) => ({
+          ...lobbyFields(lobby),
+          placements: {
+            data: teams.map(({ teamId, rank }) => ({
+              team_id: teamId,
+              rank,
+              ...placedBy(actor, stamp),
+            })),
+          },
+        })),
+      },
       log: { data: [logFields(actor, log)] },
     };
-    const placements = round.placements.length
-      ? `placements: insert_league_lobby_placements(
-          objects: ${gqlLiteral(round.placements.map((p) => placementObject(round.boardId, p, actor, stamp)))}
-        ) { affected_rows }`
-      : "";
     try {
-      await this.db.customQuery(`
+      const result = (await this.db.customQuery(`
         mutation CreateLobbyRound {
-          insert_league_lobby_boards_one(object: ${gqlLiteral(board)}) { id }
-          ${placements}
+          board: insert_league_lobby_boards_one(object: ${gqlLiteral(board)}) { id }
         }
-      `);
-      return true;
+      `)) as unknown as { board: { id: string } };
+      return result.board.id;
     } catch (err) {
       if (
         violates(err, "league_lobby_boards_season_id_round_key") ||
         violates(err, "league_lobby_boards_match_day_id_key") ||
         violates(err, "league_lobby_boards_one_divisions_round")
       ) {
-        return false;
+        return null;
       }
       throw err;
     }
@@ -595,7 +599,8 @@ export class LobbyBoardRepository {
   /**
    * Adds, changes and removes lobbies, with the log entry. A change writes
    * only the fields it names, so two edits of one lobby don't undo each
-   * other. False when a lobby to change was removed in the meantime.
+   * other. Returns the added lobbies, with the ids the database gave them;
+   * null when a lobby to change was removed in the meantime.
    */
   async writeLobbies(
     boardId: string,
@@ -603,7 +608,7 @@ export class LobbyBoardRepository {
     now: Date,
     change: LobbyChanges,
     log: LogWrite,
-  ): Promise<boolean> {
+  ): Promise<BoardLobby[] | null> {
     const remove = change.removeIds.length
       ? `remove: delete_league_lobby_board_lobbies(
           where: {
@@ -615,7 +620,7 @@ export class LobbyBoardRepository {
     const add = change.add.length
       ? `add: insert_league_lobby_board_lobbies(
           objects: ${gqlLiteral(change.add.map((lobby) => ({ board_id: boardId, ...lobbyFields(lobby) })))}
-        ) { affected_rows }`
+        ) { returning { id rank name division } }`
       : "";
     const edits = change.edit.map(
       (
@@ -637,8 +642,12 @@ export class LobbyBoardRepository {
         ${edits.join("\n")}
         ${insertLog(boardId, actor, log)}
       }
-    `)) as unknown as Record<string, { affected_rows: number }>;
-    return change.edit.every((_, i) => result[`edit${i}`].affected_rows > 0);
+    `)) as unknown as Record<string, { affected_rows: number }> & {
+      add?: { returning: LobbyRow[] };
+    };
+    return change.edit.every((_, i) => result[`edit${i}`].affected_rows > 0)
+      ? (result.add?.returning ?? []).map(toLobby)
+      : null;
   }
 
   /**
@@ -804,16 +813,21 @@ function placementObject(
     team_id: placement.teamId,
     lobby_id: placement.lobbyId,
     rank: placement.rank,
+    ...placedBy(actor, stamp),
+  };
+}
+
+function placedBy(actor: BoardActor, stamp: string) {
+  return {
     placed_by_discord_id: actor.discordId,
     placed_by_name: actor.name,
     updated_at: stamp,
   };
 }
 
-/** A lobby's columns, without the board (for a nested insert). */
-function lobbyFields(lobby: BoardLobby): { [key: string]: GqlInput } {
+/** A new lobby's columns, without the board (for a nested insert). */
+function lobbyFields(lobby: NewLobby): { [key: string]: GqlInput } {
   return {
-    id: lobby.lobbyId,
     rank: lobby.rank,
     name: lobby.name,
     division: lobby.division,
@@ -872,16 +886,18 @@ function toBoard(row: BoardRow): LobbyBoardState {
     publishedAt: row.published_at,
     publishedByName: row.published_by_name,
     updatedAt: row.updated_at,
-    lobbies: sortLobbies(
-      row.lobbies.map((lobby) => ({
-        lobbyId: lobby.id,
-        rank: Number(lobby.rank),
-        name: lobby.name,
-        division: lobby.division,
-      })),
-    ),
+    lobbies: sortLobbies(row.lobbies.map(toLobby)),
     placements: row.placements.map(toPlacement),
     claims: row.claims.map(toClaim),
+  };
+}
+
+function toLobby(row: LobbyRow): BoardLobby {
+  return {
+    lobbyId: row.id,
+    rank: Number(row.rank),
+    name: row.name,
+    division: row.division,
   };
 }
 

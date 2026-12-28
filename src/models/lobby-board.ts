@@ -112,6 +112,9 @@ export interface BoardLobby {
   division: LeagueDivisionName;
 }
 
+/** A lobby to add. The database gives it its id. */
+export type NewLobby = Omit<BoardLobby, "lobbyId">;
+
 export interface LobbyPlacement {
   teamId: string;
   lobbyId: string;

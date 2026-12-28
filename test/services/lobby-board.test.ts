@@ -1,4 +1,5 @@
 import {
+  BoardLobby,
   LobbyBoardLogEntry,
   LobbyBoardState,
   LobbyBoardTeam,
@@ -65,7 +66,10 @@ const team = (
   ...overrides,
 });
 
-type FakeBoard = NewRound & {
+type FakeBoard = Omit<NewRound, "lobbies"> & {
+  boardId: string;
+  lobbies: BoardLobby[];
+  placements: PlacementWrite[];
   status: "draft" | "published";
   publishedByName: string | null;
   claims: Map<string, LobbyClaim>;
@@ -121,15 +125,25 @@ class FakeRepo extends LobbyBoardRepository {
     log: LogWrite,
   ) {
     if (this.loseNextRound || this.boards.some((b) => b.round === round.round))
-      return false;
+      return null;
+    const boardId = this.newId("board");
+    const lobbies = round.lobbies.map((lobby) => ({
+      ...lobby,
+      lobbyId: this.newId("lobby"),
+    }));
     this.boards.push({
       ...round,
+      boardId,
+      lobbies: lobbies.map(({ teams: _, ...lobby }) => lobby),
+      placements: lobbies.flatMap(({ lobbyId, teams }) =>
+        teams.map((placed) => ({ ...placed, lobbyId })),
+      ),
       status: "draft",
       publishedByName: null,
       claims: new Map(),
     });
-    this.addLog(round.boardId, actor, log);
-    return true;
+    this.addLog(boardId, actor, log);
+    return boardId;
   }
 
   override async getBoard(boardId: string): Promise<LobbyBoardState | null> {
@@ -248,6 +262,10 @@ class FakeRepo extends LobbyBoardRepository {
   ) {
     const board = this.writable(boardId);
     const { add, edit, removeIds } = change;
+    const added = add.map((lobby) => ({
+      ...lobby,
+      lobbyId: this.newId("lobby"),
+    }));
     const found = edit.every((e) =>
       board.lobbies.some((l) => l.lobbyId === e.lobbyId),
     );
@@ -255,11 +273,11 @@ class FakeRepo extends LobbyBoardRepository {
       ...board.lobbies
         .filter((l) => !removeIds.includes(l.lobbyId))
         .map((l) => ({ ...l, ...edit.find((e) => e.lobbyId === l.lobbyId) })),
-      ...add,
+      ...added,
     ];
     this.lobbyWrites.push(change);
     this.addLog(boardId, actor, log);
-    return found;
+    return found ? added : null;
   }
 
   lobbyWrites: LobbyChanges[] = [];
@@ -319,6 +337,13 @@ class FakeRepo extends LobbyBoardRepository {
     const day = this.placementDays.find((d) => d.id === matchDayId);
     const label = roundLabel(kind, day?.number ?? null);
     return { boardId, round, kind, matchDayId, label, status };
+  }
+
+  private ids = 0;
+
+  /** The database's ids. */
+  private newId(of: string) {
+    return `${of}-${++this.ids}`;
   }
 
   private find(boardId: string) {
@@ -826,13 +851,16 @@ describe("LobbyBoardService", () => {
 
     it("adds a lobby between two others, writing only the new one", async () => {
       await move(alice, "b", 2);
-      await service.addLobby(alice, BOARD, repo.lobbyId(1));
+      const { lobbies } = await service.addLobby(alice, BOARD, repo.lobbyId(1));
       expect(repo.names()).toEqual([
         "Lobby 1",
         "Lobby 4",
         "Lobby 2",
         "Lobby 3",
       ]);
+      expect(lobbies.map((l) => l.lobbyId)).toEqual(
+        [1, 2, 3, 4].map((n) => repo.lobbyId(n)),
+      );
       expect(repo.lobbyWrites.at(-1)).toMatchObject({
         add: [{ name: "Lobby 4", division: "Division2" }],
         edit: [],
