@@ -64,4 +64,4 @@ See the [signup change requests spec](specs/signup-change-requests.md) for the f
 ## Backups and alerts
 
 - Nhost is the source of truth. Google Sheets is a backup written after Nhost succeeds; a sheet failure raises an alert to the Worker's Discord alert sink but doesn't undo the change.
-- **Exception today:** the bot's sub requests and roster changes go through `MirrorLeagueRepository` with the sheet as primary and Nhost as a shadow, so a Nhost failure there is only alerted. [ADR 0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) makes Nhost primary for these too, starting with [its own bot release](specs/sub-requests.md#bot-release-nhost-first-shared).
+- The bot's sub requests and roster changes follow this too since bot v2.3.0, through `MirrorLeagueRepository` with Nhost as primary and the sheet as a shadow. The bot sends its own alert when the sheet fails ([ADR 0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md)).
