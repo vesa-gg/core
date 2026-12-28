@@ -1,3 +1,4 @@
+import { LeagueTeamRoster } from "../../src/models/league-teams";
 import { LeagueDbRepository } from "../../src/repositories/league-db.repository";
 import {
   RosterChangeData,
@@ -33,7 +34,7 @@ describe("LeagueDbRepository", () => {
   let getLeagueTeamIdByNameSpy: SpyInstance;
   let insertLeagueSubRequestSpy: SpyInstance;
   let insertLeagueRosterChangeSpy: SpyInstance;
-  let getLeagueRosterMapSpy: SpyInstance;
+  let getLeagueTeamRostersSpy: SpyInstance;
 
   const activeSeason = {
     id: "season-uuid",
@@ -151,9 +152,9 @@ describe("LeagueDbRepository", () => {
       .spyOn(mockDb, "insertLeagueRosterChange")
       .mockResolvedValue("rc-uuid");
 
-    getLeagueRosterMapSpy = jest
-      .spyOn(mockDb, "getLeagueRosterMap")
-      .mockResolvedValue(new Map());
+    getLeagueTeamRostersSpy = jest
+      .spyOn(mockDb, "getLeagueTeamRosters")
+      .mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -547,23 +548,36 @@ describe("LeagueDbRepository", () => {
   });
 
   describe("getRosterDiscordIds", () => {
-    it("Should call getLeagueRosterMap with the active season id", async () => {
-      await repo.getRosterDiscordIds();
-
-      expect(getLeagueRosterMapSpy).toHaveBeenCalledWith("season-uuid");
-    });
-
-    it("Should return the map from getLeagueRosterMap", async () => {
-      const expectedMap = new Map([
-        ["alpha1", "Team Alpha"],
-        ["alpha2", "Team Alpha"],
-        ["beta1", "Team Beta"],
+    it("Should list every active team a player is on, leaving out rejected ones", async () => {
+      const team = (
+        teamId: string,
+        reviewStatus: LeagueTeamRoster["reviewStatus"],
+        ids: string[],
+      ): LeagueTeamRoster => ({
+        teamId,
+        teamName: "Same Name",
+        reviewStatus,
+        players: ids.map((discordId) => ({ discordId, name: null })),
+      });
+      getLeagueTeamRostersSpy.mockResolvedValueOnce([
+        team("t1", "accepted", ["a", "b"]),
+        team("t2", null, ["b"]),
+        team("t3", "rejected", ["a", "c"]),
       ]);
-      getLeagueRosterMapSpy.mockResolvedValueOnce(expectedMap);
 
       const result = await repo.getRosterDiscordIds();
 
-      expect(result).toBe(expectedMap);
+      expect(getLeagueTeamRostersSpy).toHaveBeenCalledWith("season-uuid");
+      expect([...result]).toEqual([
+        ["a", [{ id: "t1", name: "Same Name" }]],
+        [
+          "b",
+          [
+            { id: "t1", name: "Same Name" },
+            { id: "t2", name: "Same Name" },
+          ],
+        ],
+      ]);
     });
 
     it("Should return empty map when no active season", async () => {
@@ -572,7 +586,7 @@ describe("LeagueDbRepository", () => {
       const result = await repo.getRosterDiscordIds();
 
       expect(result.size).toBe(0);
-      expect(getLeagueRosterMapSpy).not.toHaveBeenCalled();
+      expect(getLeagueTeamRostersSpy).not.toHaveBeenCalled();
     });
   });
 

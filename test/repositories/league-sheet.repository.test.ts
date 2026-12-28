@@ -537,15 +537,33 @@ describe("LeagueSheetRepository", () => {
         ]);
       const result = await repo.getRosterDiscordIds();
 
-      expect(result.get("alpha1")).toBe("Team Alpha");
-      expect(result.get("alpha2")).toBe("Team Alpha");
-      expect(result.get("alpha3")).toBe("Team Alpha");
-      expect(result.get("beta1")).toBe("Team Beta");
-      expect(result.get("beta2")).toBe("Team Beta");
-      expect(result.get("beta3")).toBe("Team Beta");
-      expect(result.get("gamma1")).toBe("Team Gamma");
-      expect(result.get("gamma2")).toBe("Team Gamma");
-      expect(result.get("gamma3")).toBe("Team Gamma");
+      expect(result.get("alpha1")).toEqual([
+        { id: "DIV 1!2", name: "Team Alpha" },
+      ]);
+      expect(result.get("alpha2")).toEqual([
+        { id: "DIV 1!2", name: "Team Alpha" },
+      ]);
+      expect(result.get("alpha3")).toEqual([
+        { id: "DIV 1!2", name: "Team Alpha" },
+      ]);
+      expect(result.get("beta1")).toEqual([
+        { id: "DIV 1!3", name: "Team Beta" },
+      ]);
+      expect(result.get("beta2")).toEqual([
+        { id: "DIV 1!3", name: "Team Beta" },
+      ]);
+      expect(result.get("beta3")).toEqual([
+        { id: "DIV 1!3", name: "Team Beta" },
+      ]);
+      expect(result.get("gamma1")).toEqual([
+        { id: "DIV 2!2", name: "Team Gamma" },
+      ]);
+      expect(result.get("gamma2")).toEqual([
+        { id: "DIV 2!2", name: "Team Gamma" },
+      ]);
+      expect(result.get("gamma3")).toEqual([
+        { id: "DIV 2!2", name: "Team Gamma" },
+      ]);
       expect(result.size).toBe(9);
       expect(sheetsClient.getSheetTitles).toHaveBeenCalledWith(
         "league_roster_sheet_id",
@@ -559,6 +577,25 @@ describe("LeagueSheetRepository", () => {
         "league_roster_sheet_id",
         "DIV 2!A2:J",
       );
+    });
+
+    it("Should list every row a player is on, telling same-named teams apart", async () => {
+      sheetsClient.getSheetTitles.mockResolvedValueOnce(["DIV 1", "DIV 2"]);
+      const row = ["Team Alpha", "", "", "p1", "", "", "p2", "", "", "p3"];
+      sheetsClient.getValues
+        .mockResolvedValueOnce([row])
+        .mockResolvedValueOnce([
+          [],
+          ["Team Alpha", "", "", "p1", "", "", "p4", "", "", "p4"],
+        ]);
+      const result = await repo.getRosterDiscordIds();
+
+      expect(result.get("p1")).toEqual([
+        { id: "DIV 1!2", name: "Team Alpha" },
+        { id: "DIV 2!3", name: "Team Alpha" },
+      ]);
+      // Listed twice in one row is still one team.
+      expect(result.get("p4")).toEqual([{ id: "DIV 2!3", name: "Team Alpha" }]);
     });
 
     it("Should return empty map when no roster sheet configured", async () => {

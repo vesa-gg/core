@@ -244,14 +244,16 @@ describe("Prio", () => {
       teamName: "",
     });
 
+    const league = (name: string, id = name) => ({ id, name });
+
     it("should assign tier 5 when all 3 on same league team", async () => {
       jest
         .spyOn(leagueServiceMock, "getRosterDiscordIds")
         .mockResolvedValueOnce(
           new Map([
-            ["alpha1", "Alpha"],
-            ["alpha2", "Alpha"],
-            ["alpha3", "Alpha"],
+            ["alpha1", [league("Alpha")]],
+            ["alpha2", [league("Alpha")]],
+            ["alpha3", [league("Alpha")]],
           ]),
         );
       const team = makeTeam(["alpha1", "alpha2", "alpha3"]);
@@ -267,9 +269,9 @@ describe("Prio", () => {
         .spyOn(leagueServiceMock, "getRosterDiscordIds")
         .mockResolvedValueOnce(
           new Map([
-            ["alpha1", "Alpha"],
-            ["alpha2", "Alpha"],
-            ["beta1", "Beta"],
+            ["alpha1", [league("Alpha")]],
+            ["alpha2", [league("Alpha")]],
+            ["beta1", [league("Beta")]],
           ]),
         );
       const team = makeTeam(["alpha1", "alpha2", "beta1"]);
@@ -285,8 +287,8 @@ describe("Prio", () => {
         .spyOn(leagueServiceMock, "getRosterDiscordIds")
         .mockResolvedValueOnce(
           new Map([
-            ["alpha1", "Alpha"],
-            ["alpha2", "Alpha"],
+            ["alpha1", [league("Alpha")]],
+            ["alpha2", [league("Alpha")]],
           ]),
         );
       const team = makeTeam(["alpha1", "alpha2", "outsider"]);
@@ -302,9 +304,9 @@ describe("Prio", () => {
         .spyOn(leagueServiceMock, "getRosterDiscordIds")
         .mockResolvedValueOnce(
           new Map([
-            ["alpha1", "Alpha"],
-            ["beta1", "Beta"],
-            ["gamma1", "Gamma"],
+            ["alpha1", [league("Alpha")]],
+            ["beta1", [league("Beta")]],
+            ["gamma1", [league("Gamma")]],
           ]),
         );
       const team = makeTeam(["alpha1", "beta1", "gamma1"]);
@@ -321,8 +323,8 @@ describe("Prio", () => {
         .spyOn(leagueServiceMock, "getRosterDiscordIds")
         .mockResolvedValueOnce(
           new Map([
-            ["alpha1", "Alpha"],
-            ["beta1", "Beta"],
+            ["alpha1", [league("Alpha")]],
+            ["beta1", [league("Beta")]],
           ]),
         );
       const team = makeTeam(["alpha1", "beta1", "outsider"]);
@@ -333,14 +335,126 @@ describe("Prio", () => {
       });
     });
 
+    describe("players on two teams", () => {
+      const prioFor = async (
+        roster: [string, { id: string; name: string }[]][],
+        players: [string, string, string] = ["p1", "p2", "p3"],
+      ) => {
+        jest
+          .spyOn(leagueServiceMock, "getRosterDiscordIds")
+          .mockResolvedValueOnce(new Map(roster));
+        const team = makeTeam(players);
+        await prioService.getTeamPrioForScrim(leagueScrim, [team], []);
+        return team.prio;
+      };
+      const alpha = league("Alpha");
+      const beta = league("Beta");
+      const gamma = league("Gamma");
+
+      it("is tier 5 when all three share a team, whatever else one is on", async () => {
+        await expect(
+          prioFor([
+            ["p1", [beta]],
+            ["p2", [alpha, beta]],
+            ["p3", [gamma, beta]],
+          ]),
+        ).resolves.toEqual({ amount: 5, reasons: "3/3 players from Beta" });
+      });
+
+      it("is tier 4 when two share one and the third is on another", async () => {
+        await expect(
+          prioFor([
+            ["p1", [alpha]],
+            ["p2", [beta, alpha]],
+            ["p3", [gamma]],
+          ]),
+        ).resolves.toEqual({
+          amount: 4,
+          reasons: "2/3 players from Alpha, 1 from Gamma",
+        });
+      });
+
+      it("names the first team by name when two pairs share one", async () => {
+        const expected = {
+          amount: 4,
+          reasons: "2/3 players from Alpha, 1 from Beta",
+        };
+        await expect(
+          prioFor([
+            ["p1", [beta, alpha]],
+            ["p2", [alpha]],
+            ["p3", [beta]],
+          ]),
+        ).resolves.toEqual(expected);
+        await expect(
+          prioFor([
+            ["p3", [beta]],
+            ["p2", [alpha]],
+            ["p1", [alpha, beta]],
+          ]),
+        ).resolves.toEqual(expected);
+      });
+
+      it("is tier 3 when two share both teams and the third isn't in the league", async () => {
+        await expect(
+          prioFor([
+            ["p1", [alpha, beta]],
+            ["p2", [beta, alpha]],
+          ]),
+        ).resolves.toEqual({
+          amount: 3,
+          reasons: "2/3 players from Alpha, 1 not in league",
+        });
+      });
+
+      it("is tier 2 when no two share a team but all are on one", async () => {
+        await expect(
+          prioFor([
+            ["p1", [alpha, league("Delta")]],
+            ["p2", [beta]],
+            ["p3", [gamma]],
+          ]),
+        ).resolves.toEqual({
+          amount: 2,
+          reasons:
+            "all 3 players from different league teams: Alpha, Beta, Gamma",
+        });
+      });
+
+      it("is tier 1 when one player is on two teams and another on none", async () => {
+        await expect(
+          prioFor([
+            ["p1", [alpha, beta]],
+            ["p2", [gamma]],
+          ]),
+        ).resolves.toEqual({
+          amount: 1,
+          reasons: "fewer than 2 players from same league team",
+        });
+      });
+
+      it("tells two teams with the same name apart", async () => {
+        await expect(
+          prioFor([
+            ["p1", [league("Alpha", "a1")]],
+            ["p2", [league("Alpha", "a1")]],
+            ["p3", [league("Alpha", "a2")]],
+          ]),
+        ).resolves.toEqual({
+          amount: 4,
+          reasons: "2/3 players from Alpha, 1 from Alpha",
+        });
+      });
+    });
+
     it("should override to low prio when a player has low prio, ignoring league tier", async () => {
       jest
         .spyOn(leagueServiceMock, "getRosterDiscordIds")
         .mockResolvedValueOnce(
           new Map([
-            ["alpha1", "Alpha"],
-            ["alpha2", "Alpha"],
-            ["alpha3", "Alpha"],
+            ["alpha1", [league("Alpha")]],
+            ["alpha2", [league("Alpha")]],
+            ["alpha3", [league("Alpha")]],
           ]),
         );
       const team = makeTeam(["alpha1", "alpha2", "alpha3"]);
@@ -365,9 +479,9 @@ describe("Prio", () => {
         .spyOn(leagueServiceMock, "getRosterDiscordIds")
         .mockResolvedValueOnce(
           new Map([
-            ["alpha1", "Alpha"],
-            ["alpha2", "Alpha"],
-            ["alpha3", "Alpha"],
+            ["alpha1", [league("Alpha")]],
+            ["alpha2", [league("Alpha")]],
+            ["alpha3", [league("Alpha")]],
           ]),
         );
       const team = makeTeam(["alpha1", "alpha2", "alpha3"]);

@@ -742,8 +742,8 @@ describe("League Service", () => {
   describe("getRosterDiscordIds", () => {
     it("Should delegate to repository.getRosterDiscordIds and return the map", async () => {
       const rosterMap = new Map([
-        ["player1id", "Team Alpha"],
-        ["player2id", "Team Beta"],
+        ["player1id", [{ id: "a", name: "Team Alpha" }]],
+        ["player2id", [{ id: "b", name: "Team Beta" }]],
       ]);
       mockRepository.getRosterDiscordIds.mockResolvedValueOnce(rosterMap);
 

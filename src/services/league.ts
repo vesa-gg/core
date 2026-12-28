@@ -9,6 +9,7 @@ import {
   PreparedLeagueApplication,
   validateLeagueApplication,
 } from "../models/league-application";
+import { LeagueRosterTeam } from "../models/league-teams";
 import {
   changedSignupFields,
   signupSnapshot,
@@ -752,7 +753,8 @@ export class LeagueService {
     return rank;
   }
 
-  async getRosterDiscordIds(): Promise<Map<string, string>> {
+  /** Every active league team each player is on, by Discord ID. */
+  async getRosterDiscordIds(): Promise<Map<string, LeagueRosterTeam[]>> {
     return this.repository.getRosterDiscordIds();
   }
 }

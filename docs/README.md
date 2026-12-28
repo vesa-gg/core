@@ -29,7 +29,7 @@ One decision each, with why. The detailed rules are in the specs. Read the ones 
 - [0003](adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md): a request applies only to the signup version it was made against.
 - [0004](adr/0004-signup-permissions-are-split-into-scrims-and-league.md): signup permissions are split into `manage_signups_scrims` and `manage_signups_league`. The rename to `manage_signups_scrims` hasn't shipped yet.
 - [0005](adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md): player details (name, Overstat, ELO) are saved even when a signup edit is refused.
-- [0006](adr/0006-only-new-players-must-be-in-the-league-discord.md): only players new to a team must be in the League Discord. The website follows it; the bot no longer takes signups.
+- [0006](adr/0006-only-new-players-must-be-in-the-league-discord.md): only players new to a team must be in the League Discord. The website follows it; the bot no longer takes signups, but `/roster-change` adds a player without checking yet.
 - [0007](adr/0007-seasons-have-an-end-date-a-week-schedule-and-rule-settings.md): seasons have an end date, a week schedule and rule settings.
 - [0008](adr/0008-league-rule-limits-are-flags-not-refusals.md) (accepted, not built yet): league rule limits are flags for admins, not refusals.
 - [0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) (accepted, not built yet): sub and roster change requests are checked in core and saved to Nhost first.

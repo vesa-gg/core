@@ -1,3 +1,4 @@
+import { LeagueTeamRoster } from "../../src/models/league-teams";
 import { DB } from "../../src/db/db";
 import {
   DbValue,
@@ -232,8 +233,8 @@ export class DbMock extends DB {
     return Promise.resolve("roster-change-id");
   }
 
-  async getLeagueRosterMap(_seasonId: string): Promise<Map<string, string>> {
-    return Promise.resolve(new Map());
+  async getLeagueTeamRosters(_seasonId: string): Promise<LeagueTeamRoster[]> {
+    return Promise.resolve([]);
   }
 
   async expungePrio() {

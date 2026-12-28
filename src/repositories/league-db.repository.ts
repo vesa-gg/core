@@ -22,6 +22,7 @@ import {
   signupHistoryInsert,
   toSignupHistoryEntry,
 } from "./signup-history";
+import { LeagueRosterTeam } from "../models/league-teams";
 
 const FORM_CHANGED =
   "The application questions changed while you were filling them in. Reload the page and check your answers.";
@@ -468,13 +469,23 @@ export class LeagueDbRepository
     return { rowNumber: null, url: null, tabName: null };
   }
 
-  async getRosterDiscordIds(): Promise<Map<string, string>> {
+  async getRosterDiscordIds(): Promise<Map<string, LeagueRosterTeam[]>> {
     const activeSeason = await this.db.getActiveLeagueSeason();
+    const roster = new Map<string, LeagueRosterTeam[]>();
     if (!activeSeason) {
-      return new Map();
+      return roster;
     }
-
-    return this.db.getLeagueRosterMap(activeSeason.id);
+    const teams = await this.db.getLeagueTeamRosters(activeSeason.id);
+    for (const team of teams) {
+      if (team.reviewStatus === "rejected") continue;
+      for (const { discordId } of team.players) {
+        roster.set(discordId, [
+          ...(roster.get(discordId) ?? []),
+          { id: team.teamId, name: team.teamName },
+        ]);
+      }
+    }
+    return roster;
   }
 
   private extractOverstatId(

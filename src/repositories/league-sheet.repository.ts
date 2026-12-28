@@ -5,6 +5,7 @@ import {
   LeagueApplicationAnswers,
   leagueApplicationSheetCells,
 } from "../models/league-application";
+import { LeagueRosterTeam } from "../models/league-teams";
 import { SheetHelper } from "../utility/sheet-helper";
 import { DB, LeagueSeasonRecord } from "../db/db";
 import { findRequestSeason } from "./request-season";
@@ -326,7 +327,7 @@ export class LeagueSheetRepository implements LeagueDataRepository {
     };
   }
 
-  async getRosterDiscordIds(): Promise<Map<string, string>> {
+  async getRosterDiscordIds(): Promise<Map<string, LeagueRosterTeam[]>> {
     const activeSeason = await this.db.getActiveLeagueSeason();
     if (!activeSeason?.rosterSheet) {
       return new Map();
@@ -337,21 +338,20 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       (title) => /^DIV \d+$/.test(title),
     );
 
-    const rosterMap = new Map<string, string>();
+    const rosterMap = new Map<string, LeagueRosterTeam[]>();
 
     for (const tab of divTabs) {
       const rows = await this.sheets.getValues(spreadsheetId, `${tab}!A2:J`);
 
-      for (const row of rows) {
+      rows.forEach((row, index) => {
         const teamName = row[0];
-        if (!teamName) continue;
-        const p1Id = row[3];
-        const p2Id = row[6];
-        const p3Id = row[9];
-        if (p1Id) rosterMap.set(p1Id, teamName);
-        if (p2Id) rosterMap.set(p2Id, teamName);
-        if (p3Id) rosterMap.set(p3Id, teamName);
-      }
+        if (!teamName) return;
+        // The sheet has no team IDs and names aren't unique: tab and row are.
+        const team = { id: `${tab}!${index + 2}`, name: teamName };
+        for (const id of new Set([row[3], row[6], row[9]])) {
+          if (id) rosterMap.set(id, [...(rosterMap.get(id) ?? []), team]);
+        }
+      });
     }
 
     return rosterMap;

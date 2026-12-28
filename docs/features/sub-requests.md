@@ -8,8 +8,8 @@ _Depends on: [season schedule and settings](season-schedule-and-settings.md), an
 
 During a league season, teams ask for subs (a player temporarily replacing a rostered player) with the bot's `/sub-request`. Today:
 
-- The request goes to the season's Google Sheet first, then Nhost. Core finds the season by its signup window, so a request made outside that window is refused and saved nowhere.
-- Subs for placement days are only posted in Discord. They aren't written to the sheet or Nhost.
+- The request goes to Nhost first, then the season's Google Sheet (since bot v2.3.0; the sheet came first before that). Core finds the season by its signup window, so a request made outside that window is refused and saved nowhere.
+- Subs for placement days are saved like any other week's since bot v2.3.0. Ones sent before that were only posted in Discord, and aren't in the sheet or Nhost.
 - Nobody checks who sent it. Anyone can request a sub for any team.
 - The team is matched by the name typed in, and the team's division is whatever the requester picks.
 - Requests sit at `pending` forever. Admins decide them from the sheet and Discord, so there's no record of who decided, when, or why.

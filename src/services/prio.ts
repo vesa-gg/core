@@ -4,6 +4,7 @@ import { Actor, DiscordUserRef } from "../types/discord-ref";
 import { Scrim, ScrimSignup, ScrimType } from "../models/Scrims";
 import { ExpungedPlayerPrio, PlayerMap, PlayerPrio } from "../models/Prio";
 import { Player } from "../models/Player";
+import { LeagueRosterTeam } from "../models/league-teams";
 import { LeagueService } from "./league";
 import { AlertSink } from "../types/notifications";
 import { AuthService } from "./auth";
@@ -231,47 +232,57 @@ export class PrioService {
   }
 }
 
+/**
+ * The best tier any of the players' league teams allow
+ * (docs/specs/players-on-two-teams.md#league-scrim-prio).
+ */
 function getLeagueTierInfo(
   players: Player[],
-  rosterMap: Map<string, string>,
+  rosterMap: Map<string, LeagueRosterTeam[]>,
 ): { tier: number; reason: string } {
-  const teamCounts = new Map<string, number>();
-  for (const player of players) {
-    const teamName = rosterMap.get(player.discordId);
-    if (teamName) {
-      teamCounts.set(teamName, (teamCounts.get(teamName) ?? 0) + 1);
+  // In name order, so the team a reason names doesn't change between runs.
+  const teamsOf = players.map((player) =>
+    [...(rosterMap.get(player.discordId) ?? [])].sort(byNameThenId),
+  );
+  const teams = [
+    ...new Map(teamsOf.flat().map((team) => [team.id, team])).values(),
+  ].sort(byNameThenId);
+  const isOn = (playerTeams: LeagueRosterTeam[], team: LeagueRosterTeam) =>
+    playerTeams.some(({ id }) => id === team.id);
+
+  let best: { tier: number; reason: string } | null = null;
+  for (const team of teams) {
+    const onTeam = teamsOf.filter((playerTeams) => isOn(playerTeams, team));
+    if (onTeam.length >= 3) {
+      return { tier: 5, reason: `3/3 players from ${team.name}` };
+    }
+    if (onTeam.length === 2) {
+      const other = teamsOf.find(
+        (playerTeams) => playerTeams.length > 0 && !isOn(playerTeams, team),
+      )?.[0];
+      const tier = other ? 4 : 3;
+      if (!best || tier > best.tier) {
+        best = {
+          tier,
+          reason: other
+            ? `2/3 players from ${team.name}, 1 from ${other.name}`
+            : `2/3 players from ${team.name}, 1 not in league`,
+        };
+      }
     }
   }
-
-  const maxSameTeam =
-    teamCounts.size > 0 ? Math.max(...teamCounts.values()) : 0;
-
-  if (maxSameTeam === 3) {
-    const teamName = [...teamCounts.keys()][0];
-    return { tier: 5, reason: `3/3 players from ${teamName}` };
+  if (best) {
+    return best;
   }
-  if (maxSameTeam === 2) {
-    const dominantTeam = [...teamCounts.entries()].find(
-      ([, count]) => count === 2,
-    )![0];
-    const otherTeam = [...teamCounts.keys()].find((t) => t !== dominantTeam);
-    if (otherTeam) {
-      return {
-        tier: 4,
-        reason: `2/3 players from ${dominantTeam}, 1 from ${otherTeam}`,
-      };
-    }
-    return {
-      tier: 3,
-      reason: `2/3 players from ${dominantTeam}, 1 not in league`,
-    };
-  }
-  if (teamCounts.size === 3) {
-    const teams = [...teamCounts.keys()].join(", ");
+  if (teamsOf.length === 3 && teamsOf.every((t) => t.length > 0)) {
     return {
       tier: 2,
-      reason: `all 3 players from different league teams: ${teams}`,
+      reason: `all 3 players from different league teams: ${teamsOf.map(([team]) => team.name).join(", ")}`,
     };
   }
   return { tier: 1, reason: "fewer than 2 players from same league team" };
+}
+
+function byNameThenId(a: LeagueRosterTeam, b: LeagueRosterTeam): number {
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }

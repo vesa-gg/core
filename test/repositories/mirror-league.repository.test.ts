@@ -216,7 +216,9 @@ describe("MirrorLeagueRepository", () => {
   // ---------------------------------------------------------------------------
   describe("getRosterDiscordIds", () => {
     it("delegates to primary only", async () => {
-      const rosterMap = new Map([["discord-1", "Team Alpha"]]);
+      const rosterMap = new Map([
+        ["discord-1", [{ id: "a", name: "Team Alpha" }]],
+      ]);
       primary.getRosterDiscordIdsResponse = rosterMap;
       const shadowSpy = jest.spyOn(shadow, "getRosterDiscordIds");
 
