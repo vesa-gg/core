@@ -193,9 +193,7 @@ describe("LeagueApplicationRepository", () => {
     division: string,
     lastTeam: string | null,
     elo: number | string | null = null,
-    signupElo: number | string | null = null,
   ) => ({
-    elo: signupElo,
     apex_rank: "Masters",
     platform: "pc",
     prev_season_division: division,
@@ -236,7 +234,7 @@ describe("LeagueApplicationRepository", () => {
           comp_knowledge: "Two years of scrims",
           additional_comments: null,
           league_team_players: [
-            playerRow("1", "Division2", "Old Owls", "1523.5", "1490"),
+            playerRow("1", "Division2", "Old Owls", "1523.5"),
             playerRow("2", "Division4", null),
             playerRow("3", "None", null),
           ],
@@ -261,10 +259,10 @@ describe("LeagueApplicationRepository", () => {
       formUpdatedAt: "2026-11-30T00:00:00Z",
       revisitChangedByPlayerId: "p9",
     });
-    expect(application?.players[1]).toMatchObject({
-      elo: null,
-      signupElo: null,
-    });
+    expect(application?.players[1].elo).toBeNull();
+    // The player's own, read now: not the copy saved on the signup.
+    expect(lastQuery()).toMatch(/player \{[^}]*\belo\b[^}]*\}/);
+    expect(lastQuery()).not.toMatch(/apex_rank[^{]*\belo\b/);
     expect(application?.players[0]).toEqual({
       playerId: "p1",
       discordId: "d1",
@@ -275,7 +273,6 @@ describe("LeagueApplicationRepository", () => {
       previousSeasonTeamName: "Old Owls",
       overstatId: "101",
       elo: 1523.5,
-      signupElo: 1490,
     });
   });
 

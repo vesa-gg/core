@@ -99,7 +99,6 @@ interface ApplicationRow {
       platform: string;
       prev_season_division: string;
       prev_season_team_name: string | null;
-      elo: number | string | null;
       player: ReviewerRow & {
         overstat_id: string | null;
         elo: number | string | null;
@@ -141,7 +140,7 @@ const APPLICATION_FIELDS = `
     comp_knowledge
     additional_comments
     league_team_players(order_by: { slot: asc }) {
-      apex_rank platform prev_season_division prev_season_team_name elo
+      apex_rank platform prev_season_division prev_season_team_name
       player { ${REVIEWER_FIELDS} overstat_id elo }
     }
   }
@@ -804,7 +803,6 @@ function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
       previousSeasonTeamName: p.prev_season_team_name,
       overstatId: p.player.overstat_id,
       elo: toScore(p.player.elo),
-      signupElo: toScore(p.elo),
     })),
     returningPlayers: countReturningPlayers(previousDivisions),
     averagePreviousDivision: averagePreviousDivision(previousDivisions),

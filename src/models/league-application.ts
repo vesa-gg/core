@@ -162,10 +162,8 @@ export interface ApplicationPlayer
       | "previousSeasonTeamName"
       | "overstatId"
     > {
-  /** The player's current ELO; null without one. */
+  /** The player's current ELO, not the copy saved at signup; null without one. */
   elo: number | null;
-  /** Their ELO when the team signed up; null if it wasn't known then. */
-  signupElo: number | null;
 }
 
 /** A reviewer's comment on an application. Teams never see it. */
