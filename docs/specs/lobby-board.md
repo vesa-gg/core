@@ -79,7 +79,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 
 ## Rollout and testing
 
-- Core, the migration and the website ship together, behind a feature flag (on in dev). Try it on dev.vesa.gg, then turn it on in prod.
+- Core, the migration and the website ship together, behind a feature flag that is on in dev and in production. Try it on dev.vesa.gg before the website goes to production, since the board is live there as soon as it does.
 - It must be live before [sub requests](sub-requests.md#rollout-and-testing), which go live before Season 16's first placement day (January 4, 2027).
 - Unit tests in core and the website; end to end against a local Hasura with two admins in Chrome.
 
