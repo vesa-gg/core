@@ -1,0 +1,17 @@
+table:
+  name: league_lobby_board_lobbies
+  schema: public
+object_relationships:
+  - name: board
+    using:
+      foreign_key_constraint_on: board_id
+array_relationships:
+  - name: placements
+    using:
+      foreign_key_constraint_on:
+        columns:
+          - board_id
+          - lobby_id
+        table:
+          name: league_lobby_placements
+          schema: public

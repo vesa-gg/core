@@ -87,7 +87,7 @@ Entries are written in the same transaction as the change by database triggers. 
 ## Permissions
 
 - All reads and writes on this page: `league_application_reviewer`, with one addition: League admins (`manage_signups_league`) can also read an application's signup history and review log. Every role holding that permission is also a reviewer today, so this only matters if it's ever granted on its own. The review log includes scores and notes, so they'd see those too.
-- A reviewer who loses the permission mid-session: they can still read and save for up to a minute, because the Worker caches Discord roles for 60 seconds. After that every request is refused. The live list stops within 5 minutes (the Worker rechecks roles).
+- A reviewer who loses the permission mid-session: they can still read and save for up to a minute, because the Worker caches Discord roles for 60 seconds. After that every request is refused. The live list stops within about 6 minutes: the Worker rechecks roles every 5 minutes, and a check can still see the cached ones.
 - The new tables have no Hasura role permissions. Only the Worker reads them, with the admin secret.
 
 ## Data changes

@@ -30,6 +30,7 @@ export * from "./models/league-schedule";
 export * from "./models/league-teams";
 export * from "./models/league-application";
 export * from "./models/league-signup-history";
+export * from "./models/lobby-board";
 export * from "./models/overstatModels";
 
 // Services
@@ -38,6 +39,7 @@ export * from "./services/ban";
 export * from "./services/league";
 export * from "./services/league-application";
 export * from "./services/league-season";
+export * from "./services/lobby-board";
 export * from "./services/overstat";
 export * from "./services/prio";
 export * from "./services/rosters";
@@ -50,6 +52,7 @@ export * from "./google/sheets-client";
 
 // Repositories
 export * from "./repositories/league-application.repository";
+export * from "./repositories/lobby-board.repository";
 export * from "./repositories/league-data.repository";
 export * from "./repositories/league-db.repository";
 export * from "./repositories/league-sheet.repository";

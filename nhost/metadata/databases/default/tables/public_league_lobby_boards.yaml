@@ -1,0 +1,46 @@
+table:
+  name: league_lobby_boards
+  schema: public
+object_relationships:
+  - name: league_season
+    using:
+      foreign_key_constraint_on: season_id
+  - name: match_day
+    using:
+      foreign_key_constraint_on: match_day_id
+array_relationships:
+  - name: claims
+    using:
+      foreign_key_constraint_on:
+        column: board_id
+        table:
+          name: league_lobby_claims
+          schema: public
+  - name: lobbies
+    using:
+      foreign_key_constraint_on:
+        column: board_id
+        table:
+          name: league_lobby_board_lobbies
+          schema: public
+  - name: log
+    using:
+      foreign_key_constraint_on:
+        column: board_id
+        table:
+          name: league_lobby_board_log
+          schema: public
+  - name: placements
+    using:
+      foreign_key_constraint_on:
+        column: board_id
+        table:
+          name: league_lobby_placements
+          schema: public
+  - name: publications
+    using:
+      foreign_key_constraint_on:
+        column: board_id
+        table:
+          name: league_lobby_publications
+          schema: public

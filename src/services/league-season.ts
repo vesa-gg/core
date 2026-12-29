@@ -8,6 +8,10 @@ import {
 import { SheetsClient } from "../google/sheets-client";
 import { LeagueApplicationRepository } from "../repositories/league-application.repository";
 import {
+  LobbyBoardRepository,
+  violates,
+} from "../repositories/lobby-board.repository";
+import {
   DEFAULT_SEASON_RULES,
   LEAGUE_DIVISIONS,
   LeagueDivisionName,
@@ -20,6 +24,7 @@ import {
   MatchDayInput,
   NumberedMatchDay,
   numberMatchDays,
+  refuseRemovingDaysWithRounds,
   sameSchedule,
   SeasonSetupError,
   validateRules,
@@ -191,6 +196,7 @@ export class LeagueSeasonService {
    *   check it can open the linked spreadsheets
    */
   private forms: LeagueApplicationRepository;
+  private lobbyBoards: LobbyBoardRepository;
 
   constructor(
     private db: DB,
@@ -199,6 +205,7 @@ export class LeagueSeasonService {
     forms?: LeagueApplicationRepository,
   ) {
     this.forms = forms ?? new LeagueApplicationRepository(db);
+    this.lobbyBoards = new LobbyBoardRepository(db);
   }
 
   async getSeasons(actor: Actor): Promise<LeagueSeasonRecord[]> {
@@ -283,7 +290,8 @@ export class LeagueSeasonService {
    * from now on; rows already in the old one stay there.
    *
    * Once the season has started, its start date can't change and its first
-   * match day can't be removed, only postponed.
+   * match day can't be removed, only postponed. Nor can a placement day that
+   * has a round on the lobby board.
    */
   async updateSeason(
     actor: Actor,
@@ -331,6 +339,13 @@ export class LeagueSeasonService {
     validateSchedule(schedule);
     validateSeasonSpan(dates, schedule, hasStarted);
     const scheduleUpdate = scheduleChanges(season.schedule, schedule);
+    const removedDayIds = scheduleUpdate?.removeIds ?? [];
+    if (removedDayIds.length) {
+      refuseRemovingDaysWithRounds(
+        season.schedule,
+        await this.lobbyBoards.matchDaysWithRounds(removedDayIds),
+      );
+    }
     const rules = mergeRules(season.rules, changes.rules);
     validateRules(rules);
     const changedRules: Partial<LeagueSeasonRules> = {};
@@ -426,7 +441,7 @@ export class LeagueSeasonService {
     }
     if (sheets.length) update.sheets = sheets;
     const { newMatchDayIds } = Object.keys(update).length
-      ? await this.db.updateLeagueSeason(season.id, update)
+      ? await this.saveSeason(season, update, removedDayIds)
       : { newMatchDayIds: [] };
     return {
       season: {
@@ -447,6 +462,25 @@ export class LeagueSeasonService {
       },
       changed: fields,
     };
+  }
+
+  private async saveSeason(
+    season: LeagueSeasonRecord,
+    update: LeagueSeasonUpdate,
+    removedDayIds: string[],
+  ): Promise<{ newMatchDayIds: string[] }> {
+    try {
+      return await this.db.updateLeagueSeason(season.id, update);
+    } catch (err) {
+      // A round started on a removed day since it was checked.
+      if (violates(err, "league_lobby_boards_match_day_id_fkey")) {
+        refuseRemovingDaysWithRounds(
+          season.schedule,
+          await this.lobbyBoards.matchDaysWithRounds(removedDayIds),
+        );
+      }
+      throw err;
+    }
   }
 
   private async requireForm(formId: string): Promise<void> {

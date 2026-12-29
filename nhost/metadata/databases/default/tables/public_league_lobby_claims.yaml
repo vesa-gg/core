@@ -1,0 +1,7 @@
+table:
+  name: league_lobby_claims
+  schema: public
+object_relationships:
+  - name: board
+    using:
+      foreign_key_constraint_on: board_id
