@@ -17,6 +17,7 @@ Lobbies aren't only numbers either. Head of League names them, says which divisi
 - **The database makes every id.** Core saves a new round, its lobbies and their teams as one nested insert, so nothing needs an id before it's saved.
 - **Publishing writes a record,** in a database trigger, in the same transaction as the publish: every placed team with its lobby's name and division as text. Records are never changed, and reopening keeps them. A team's division and whether it's been placed are read only from records.
 - **A trigger freezes a published round** for every writer. It locks the board's row first, so a move racing a publish is either in the record or refused.
+- **A change is saved only on the board it was worked out from.** Every write sets the board's `updated_at`, and core's write names the one it read (and, for teams, that nobody else holds them). When it doesn't match, nothing is written, not even the log entry, and core works the change out again from the new board.
 
 ## Alternatives considered
 
@@ -26,6 +27,7 @@ Lobbies aren't only numbers either. Head of League names them, says which divisi
 - **Write the record from core:** no trigger to maintain, but the record and the publish could disagree if a move landed between reading the placements and saving them.
 - **Store the round's name when it's made:** it would go wrong when an earlier placement day is removed and the later ones are renumbered.
 - **Put a late placement day after the final divisions,** with a second final round after it: the newest sorting would always count, but the added day's lobbies would stand in for divisions until the second final round was published, and a season could have several final rounds.
+- **Lock the board while an admin changes it:** no retries, but Hasura can't hold a lock between a read and a write, so the rules would have to move from core into SQL functions.
 
 ## Consequences
 
@@ -33,3 +35,4 @@ Lobbies aren't only numbers either. Head of League names them, says which divisi
 - A reopened round keeps counting as it was last published, until it's published again.
 - The records grow by one row per placed team at every publish: a few hundred rows each time, which is small.
 - Seasons that predate the board have no rounds, so their teams have no division from it.
+- Admins who save at the same instant take turns, so a move can need a second try. After five it's refused.
