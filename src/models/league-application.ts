@@ -94,8 +94,12 @@ export interface LeagueApplicationView {
 /** What reviewers see: the team's view plus the review. */
 export interface LeagueApplicationReviewView extends LeagueApplicationView {
   submittedByPlayerId: string;
+  /** The form's updatedAt when the team answered it. */
+  formUpdatedAt: string;
   /** Held to see how the team plays. Only a pending application can have it. */
   revisitAfterPlacements: boolean;
+  /** Who last set or cleared that flag. */
+  revisitChangedByPlayerId: string | null;
   vesaAffinityScore: number | null;
   reviewNotes: string | null;
   reviewedByPlayerId: string | null;
@@ -157,7 +161,12 @@ export interface ApplicationPlayer
       | "previousSeasonDivision"
       | "previousSeasonTeamName"
       | "overstatId"
-    > {}
+    > {
+  /** The player's current ELO; null without one. */
+  elo: number | null;
+  /** Their ELO when the team signed up; null if it wasn't known then. */
+  signupElo: number | null;
+}
 
 /** A reviewer's comment on an application. Teams never see it. */
 export interface LeagueApplicationComment {

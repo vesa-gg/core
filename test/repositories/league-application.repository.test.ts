@@ -188,7 +188,14 @@ describe("LeagueApplicationRepository", () => {
     expect(lastQuery()).toContain('changed_by_player_id: "p1"');
   });
 
-  const playerRow = (n: string, division: string, lastTeam: string | null) => ({
+  const playerRow = (
+    n: string,
+    division: string,
+    lastTeam: string | null,
+    elo: number | string | null = null,
+    signupElo: number | string | null = null,
+  ) => ({
+    elo: signupElo,
     apex_rank: "Masters",
     platform: "pc",
     prev_season_division: division,
@@ -198,6 +205,7 @@ describe("LeagueApplicationRepository", () => {
       discord_id: `d${n}`,
       display_name: `Player ${n}`,
       overstat_id: n === "3" ? null : `10${n}`,
+      elo,
     },
   });
 
@@ -206,6 +214,8 @@ describe("LeagueApplicationRepository", () => {
       league_team_applications_by_pk: {
         team_id: "team-uuid",
         form_id: "form-uuid",
+        form_updated_at: "2026-11-30T00:00:00Z",
+        revisit_changed_by_player_id: "p9",
         answers: { why: "fun" },
         submitted_by_player_id: "p1",
         submitted_at: "2026-12-01T00:00:00Z",
@@ -226,7 +236,7 @@ describe("LeagueApplicationRepository", () => {
           comp_knowledge: "Two years of scrims",
           additional_comments: null,
           league_team_players: [
-            playerRow("1", "Division2", "Old Owls"),
+            playerRow("1", "Division2", "Old Owls", "1523.5", "1490"),
             playerRow("2", "Division4", null),
             playerRow("3", "None", null),
           ],
@@ -248,6 +258,12 @@ describe("LeagueApplicationRepository", () => {
       additionalComments: "",
       returningPlayers: 2,
       averagePreviousDivision: 3,
+      formUpdatedAt: "2026-11-30T00:00:00Z",
+      revisitChangedByPlayerId: "p9",
+    });
+    expect(application?.players[1]).toMatchObject({
+      elo: null,
+      signupElo: null,
     });
     expect(application?.players[0]).toEqual({
       playerId: "p1",
@@ -258,6 +274,8 @@ describe("LeagueApplicationRepository", () => {
       previousSeasonDivision: "Division2",
       previousSeasonTeamName: "Old Owls",
       overstatId: "101",
+      elo: 1523.5,
+      signupElo: 1490,
     });
   });
 

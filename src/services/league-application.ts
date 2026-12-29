@@ -625,6 +625,10 @@ export class LeagueApplicationService {
     return {
       ...application,
       ...review,
+      revisitChangedByPlayerId:
+        review.revisitAfterPlacements === application.revisitAfterPlacements
+          ? application.revisitChangedByPlayerId
+          : reviewer.id,
       reviewedByPlayerId: reviewer.id,
       reviewedAt: saved.reviewedAt,
       updatedAt: saved.updatedAt,

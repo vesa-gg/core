@@ -33,7 +33,7 @@ Both jobs mean looking across many teams at once, but the review page shows one 
 
 ## Non-goals
 
-- ELO. It isn't shown on this page.
+- ELO. It isn't shown on this page, though core sends it.
 - Saving column choices to a reviewer's account. They're saved per device.
 - Placement results from Overstat. That's a later feature; for now there's a link per player.
 - Comments from earlier seasons.

@@ -8,7 +8,7 @@ _Status: approved (2026-12-26) and built, except [the spreadsheet](#approved-cha
 - **Lobby board admins (`league_admin`)** open a team's review from the board. They need `league_application_reviewer` to use it, which every role holding `league_admin` has today (migration `1797000000100`).
 - **Teams** see only their review status on My Application, as today. Never scores, notes, comments, the placements flag or the review log.
 
-Core checks the permission on every call. The website only decides what to show.
+Core checks the permission on every call. It sends reviewers everything it stores about an application, including fields the page doesn't use, and the website decides what to show.
 
 ## The review list
 
@@ -27,7 +27,7 @@ Core checks the permission on every call. The website only decides what to show.
 
 - **Team and players**, first, because they're entered on the signup form's own first step rather than as application questions:
   - Competitive Experience, Scheduling Conflicts and Anything Else?, under the names the signup form uses.
-  - For each player: Rank, Previous VESA Division, Previous Season Team Name, Platform and Overstat Link.
+  - For each player: Rank, Previous VESA Division, Previous Season Team Name, Platform and Overstat Link. Core also sends their current ELO and their ELO at signup, which the page doesn't show.
   - How many of the three are returning players: those whose Previous VESA Division isn't "None", counted as on the signup sheet.
   - Their average previous division: over returning players only, with Division 1 the strongest, and none when nobody is returning. Core doesn't round it, so teams sort on the exact value; the page shows one decimal.
 - Answers in form order, with follow-ups shown only when their condition is met (same rules as My Application).
@@ -115,7 +115,7 @@ _Approved (2026-12-29). Core's part is built, the website's isn't yet. The rules
 How the page gets the text:
 
 - It loads every comment of the season at once (`listSeasonComments`), without deleted ones or teams that have dropped. Notes already come with the applications.
-- The live list still carries no text, because it sends every team again on each change. When a team's `commentsChangedAt` moves, the page loads that team's comments again; when its `reviewedAt` moves, that application, for its note.
+- The live list is the exception to sending everything: it carries no text, because it sends every team again on each change. When a team's `commentsChangedAt` moves, the page loads that team's comments again; when its `reviewedAt` moves, that application, for its note.
 
 ## Rules and edge cases
 

@@ -76,6 +76,8 @@ describe("LeagueApplicationService", () => {
       players: [],
       returningPlayers: 0,
       averagePreviousDivision: null,
+      formUpdatedAt: "2026-11-30T00:00:00Z",
+      revisitChangedByPlayerId: null,
       ...overrides,
     };
   }

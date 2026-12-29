@@ -65,6 +65,8 @@ const stored = (
   players: [],
   returningPlayers: 0,
   averagePreviousDivision: null,
+  formUpdatedAt: "2026-11-30T00:00:00Z",
+  revisitChangedByPlayerId: null,
   ...overrides,
 });
 
@@ -147,6 +149,14 @@ describe("Application review", () => {
       application.mockResolvedValue(stored({ revisitAfterPlacements: true }));
       await expect(save()).rejects.toThrow("changed since you opened it");
       expect(setReview).not.toHaveBeenCalled();
+    });
+
+    it("says who last changed the placements flag", async () => {
+      application.mockResolvedValue(stored({ revisitChangedByPlayerId: "p9" }));
+      expect(await save()).toMatchObject({ revisitChangedByPlayerId: "p9" });
+      expect(
+        await save({ reviewStatus: "pending", revisitAfterPlacements: true }),
+      ).toMatchObject({ revisitChangedByPlayerId: "alex-player" });
     });
 
     it("refuses one that changes nothing", async () => {
