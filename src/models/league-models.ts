@@ -23,6 +23,14 @@ export enum VesaDivision {
   // Division10,
 }
 
+/** How many of a team's players have been on a VESA roster before, from their previous divisions. */
+export function countReturningPlayers(
+  previousDivisions: VesaDivision[],
+): number {
+  return previousDivisions.filter((division) => division !== VesaDivision.None)
+    .length;
+}
+
 export enum Platform {
   pc,
   playstation,

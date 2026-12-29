@@ -188,6 +188,25 @@ describe("LeagueApplicationRepository", () => {
     expect(lastQuery()).toContain('changed_by_player_id: "p1"');
   });
 
+  const playerRow = (
+    n: string,
+    division: string,
+    lastTeam: string | null,
+    elo: number | string | null,
+  ) => ({
+    apex_rank: "Masters",
+    platform: "pc",
+    prev_season_division: division,
+    prev_season_team_name: lastTeam,
+    player: {
+      id: `p${n}`,
+      discord_id: `d${n}`,
+      display_name: `Player ${n}`,
+      overstat_id: n === "3" ? null : `10${n}`,
+      elo,
+    },
+  });
+
   it("maps an application with its team and season", async () => {
     customQuerySpy.mockResolvedValue({
       league_team_applications_by_pk: {
@@ -209,10 +228,13 @@ describe("LeagueApplicationRepository", () => {
             signup_end_date: "2026-12-20T00:00:00Z",
             signup_prio_end_date: "2026-12-15T00:00:00Z",
           },
+          days_unable_to_play: "",
+          comp_knowledge: "Two years of scrims",
+          additional_comments: null,
           league_team_players: [
-            { player: { discord_id: "d1" } },
-            { player: { discord_id: "d2" } },
-            { player: { discord_id: "d3" } },
+            playerRow("1", "Division2", "Old Owls", "1523.5"),
+            playerRow("2", "Division4", null, null),
+            playerRow("3", "None", null, 1200),
           ],
         },
       },
@@ -227,7 +249,29 @@ describe("LeagueApplicationRepository", () => {
       signupEndDate: "2026-12-20T00:00:00Z",
       signupPrioEndDate: "2026-12-15T00:00:00Z",
       playerDiscordIds: ["d1", "d2", "d3"],
+      teamNoDays: "",
+      teamCompKnowledge: "Two years of scrims",
+      additionalComments: "",
+      returningPlayers: 2,
     });
+    expect(application?.players[0]).toEqual({
+      playerId: "p1",
+      discordId: "d1",
+      name: "Player 1",
+      rank: "Masters",
+      platform: "pc",
+      previousSeasonDivision: "Division2",
+      previousSeasonTeamName: "Old Owls",
+      overstatId: "101",
+      elo: 1523.5,
+    });
+    expect(application?.players.map((p) => p.elo)).toEqual([
+      1523.5,
+      null,
+      1200,
+    ]);
+    // The player's current ELO, not the copy on the signup.
+    expect(lastQuery()).toMatch(/player \{[^}]*\belo\b[^}]*\}/);
   });
 
   it("finds a player's applications by Discord ID", async () => {

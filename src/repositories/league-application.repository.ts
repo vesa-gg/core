@@ -4,6 +4,7 @@ import { SignupHistoryWrite } from "./league-data.repository";
 import { signupHistoryInsert, toSignupHistoryEntry } from "./signup-history";
 import { GqlInput, gqlLiteral } from "../db/graphql-literal";
 import {
+  ApplicationPlayer,
   ApplicationQuestion,
   ApplicationQuestionInput,
   ApplicationReviewStatus,
@@ -16,9 +17,9 @@ import {
   LoadedApplicationVersion,
   LoggedReview,
   ReviewBoardRow,
-  ReviewerRef,
   ReviewLogEntry,
 } from "../models/league-application";
+import { countReturningPlayers, VesaDivision } from "../models/league-models";
 import { LeagueTeamRoster } from "../models/league-teams";
 import { SignupEditRequest } from "./league-data.repository";
 import {
@@ -41,8 +42,13 @@ export interface StoredLeagueApplication extends LeagueApplicationReviewView {
   teamStatus: string;
   /** Discord IDs of the team's three players. */
   playerDiscordIds: string[];
-  /** The same three players, by name. */
-  players: ReviewerRef[];
+  /** Signup answers that aren't form questions; empty when the team left them blank. */
+  teamNoDays: string;
+  teamCompKnowledge: string;
+  additionalComments: string;
+  players: ApplicationPlayer[];
+  /** Counted as the signup sheet counts it. */
+  returningPlayers: number;
 }
 
 interface QuestionRow {
@@ -77,7 +83,19 @@ interface ApplicationRow {
     status: string;
     season_id: string;
     league_season: { signup_end_date: string; signup_prio_end_date: string };
-    league_team_players: { player: ReviewerRow }[];
+    days_unable_to_play: string;
+    comp_knowledge: string;
+    additional_comments: string | null;
+    league_team_players: {
+      apex_rank: string;
+      platform: string;
+      prev_season_division: string;
+      prev_season_team_name: string | null;
+      player: ReviewerRow & {
+        overstat_id: string | null;
+        elo: number | string | null;
+      };
+    }[];
   };
 }
 
@@ -110,7 +128,13 @@ const APPLICATION_FIELDS = `
     status
     season_id
     league_season { signup_end_date signup_prio_end_date }
-    league_team_players(order_by: { slot: asc }) { player { ${REVIEWER_FIELDS} } }
+    days_unable_to_play
+    comp_knowledge
+    additional_comments
+    league_team_players(order_by: { slot: asc }) {
+      apex_rank platform prev_season_division prev_season_team_name
+      player { ${REVIEWER_FIELDS} overstat_id elo }
+    }
   }
 `;
 
@@ -735,8 +759,23 @@ function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
     playerDiscordIds: row.league_team.league_team_players.map(
       (p) => p.player.discord_id,
     ),
-    players: row.league_team.league_team_players.map((p) =>
-      toReviewer(p.player)!,
+    teamNoDays: row.league_team.days_unable_to_play,
+    teamCompKnowledge: row.league_team.comp_knowledge,
+    additionalComments: row.league_team.additional_comments ?? "",
+    players: row.league_team.league_team_players.map((p) => ({
+      ...toReviewer(p.player)!,
+      rank: p.apex_rank,
+      platform: p.platform,
+      previousSeasonDivision: p.prev_season_division,
+      previousSeasonTeamName: p.prev_season_team_name,
+      overstatId: p.player.overstat_id,
+      elo: toScore(p.player.elo),
+    })),
+    returningPlayers: countReturningPlayers(
+      row.league_team.league_team_players.map(
+        (p) =>
+          VesaDivision[p.prev_season_division as keyof typeof VesaDivision],
+      ),
     ),
   };
 }

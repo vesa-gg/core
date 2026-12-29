@@ -1,3 +1,4 @@
+import type { SignupSnapshotPlayer } from "./league-signup-history";
 import type { PlayerOnOtherTeam } from "./league-teams";
 
 /**
@@ -143,6 +144,22 @@ export interface ReviewerRef {
   playerId: string;
   discordId: string;
   name: string | null;
+}
+
+/** A player of an application, with what the team entered about them at signup. */
+export interface ApplicationPlayer
+  extends
+    ReviewerRef,
+    Pick<
+      SignupSnapshotPlayer,
+      | "rank"
+      | "platform"
+      | "previousSeasonDivision"
+      | "previousSeasonTeamName"
+      | "overstatId"
+    > {
+  /** The player's current ELO, not the copy saved at signup; null without one. */
+  elo: number | null;
 }
 
 /** A reviewer's comment on an application. Teams never see it. */

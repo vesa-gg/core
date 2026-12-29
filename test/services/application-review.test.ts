@@ -59,7 +59,11 @@ const stored = (
   teamName: "Night Owls",
   teamStatus: "pending",
   playerDiscordIds: ["d1", "d2", "d3"],
+  teamNoDays: "",
+  teamCompKnowledge: "Two years of scrims",
+  additionalComments: "",
   players: [],
+  returningPlayers: 0,
   ...overrides,
 });
 
