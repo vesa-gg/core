@@ -1,6 +1,6 @@
 # Application review
 
-_Status: approved (2026-12-26) and built. Rules and details: [the spec](../specs/application-review.md)._
+_Status: approved (2026-12-26) and built. Rules and details: [the spec](../specs/application-review.md). [The review spreadsheet](application-review-spreadsheet.md) replaces the list and takes the affinity score off the page._
 
 _Depends on: [signup change requests](signup-change-requests.md) (built). It owns review status, the signup history, and flagging an application that changed since its last review. This feature shows those things and links to their rules instead of repeating them. It ships together with the signup part of [players on two teams](players-on-two-teams.md)._
 
