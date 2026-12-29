@@ -20,7 +20,8 @@ Both jobs mean looking across many teams at once, but the review page shows one 
 - **Two sheets replace the sidebar list**, one row per team. Reviewers can use them in any order, and neither depends on the other. The page opens on the sheet the reviewer used last on that device. Any heading with something to sort by sorts its sheet.
   - **Who gets in:** most returning players first, then signup order. Shows returning players, signup order, scheduling conflicts, notes, comments, status, and the players with their previous divisions.
   - **Compare skill:** strongest average previous division first. Shows that average, each player with their previous division, rank and Overstat link, notes, comments, returning players, expected division and status.
-- **The review note shows in both sheets,** the full application and the comparison. It stays as it is today: one shared note per application that any reviewer can change, edited in the full application and saved with the status.
+- **The review note shows in both sheets,** the full application and the comparison. It stays as it is today: one shared note per application that any reviewer can change, edited only in the full application and saved with the status. Saving a note counts as a review, so a quick note from the sheet would clear "changed since review" without anyone reading the change. Comments are for quick notes while sorting.
+- **Rows stay short.** A row shows the first three lines of the note and the two newest comments. "Show all" opens up that row. Otherwise one busy team could fill the screen, since a note can be 5,000 characters and a comment 2,000.
 - **Comments in the sheet.** Read and add them on a team's row while sorting. "Only my comments" hides everyone else's comments, not the teams. In the full application, a reviewer can comment on a particular answer. Problem history goes in the note or comments; it has no field of its own.
 - **Compare.** Tick teams on either sheet and see them side by side. The Compare button stays in view above the sheet. On Compare skill, "Ticked teams first" puts them at the top, and is on by default.
 - **Choose columns.** Every signup detail and every question on the season's form can be a column. Each sheet's choices are remembered on that device, and "Back to default" undoes them.
@@ -29,6 +30,7 @@ Both jobs mean looking across many teams at once, but the review page shows one 
 - **Warnings always show** as small labels under the team name: "changed since review", "open change request", "player on two teams" and "late signup". The "revisit after placements" mark shows there too, as it does in today's list.
 - **The affinity score is hidden everywhere**, including the application's history and the lobby board. Stored scores are kept.
 - **Today's filters and search stay**, plus a filter by number of returning players. Search also covers notes and comments.
+- **Rejected teams stay in the sheets.** A "Hide rejected teams" switch hides them. It's off by default and remembered on the device.
 - **Everything else on the live page stays:** live updates, late signup marks, open change requests, "changed since review", revisit after placements, players on two teams, the history and log, and what happens when a team changes its roster or drops.
 
 ## Non-goals
@@ -78,8 +80,4 @@ The application review brief and spec, and [business rules](../business-rules.md
 
 ## Open questions
 
-These only affect the website. To confirm before it's built:
-
-1. **How much text does a row show?** A note can be 5,000 characters and a comment 2,000, so one busy team could fill the screen. _Recommended: the first three lines of the note and the two newest comments, with "Show all" to open up that row._
-2. **Can the note be edited in the sheet?** _Recommended: no, only in the full application. Saving a note counts as a review, so a quick note from the sheet would clear "changed since review" without anyone reading the change. Comments are for quick notes while sorting._
-3. **What happens to rejected teams in the sheets?** They stay in today's list, but this season reviewers will be rejecting teams as they go. _Recommended: they stay, with a "Hide rejected teams" switch, off by default and remembered on the device._
+None.
