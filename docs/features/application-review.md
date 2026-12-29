@@ -23,7 +23,7 @@ Several admins review at the same time, around the priority deadline and again a
 **Must have**
 
 - One page that lists a season's applications with their review status, score and whether the team signed up late, and opens any one to read its answers and players.
-- Filters by review status, by answer to a choice question, and a text search over team names, player names and answers. Sort by date, score or name.
+- Reviewers can find applications by review status, answers, team name and player name. How the page does that is in VESAWeb's [review page spec](https://github.com/vesa-gg/VESAWeb/blob/main/docs/specs/application-review.md).
 - Set the review (status, score, notes). A save never overwrites an answer edit or another reviewer's save made since the page loaded (already a core rule).
 - Show when an application changed since its last review, with its previous status and what changed, using the signup change requests rules.
 - Flag an application whose team has an open signup change request, and show what it would change.
