@@ -36,7 +36,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 - A placed team keeps its review status badge. If its status changes (on the review page) or it drops, it stays where it is, flagged, until an admin moves it. A dropped or rejected team goes back to its list when the next round is copied.
 - A season with no application form has no review statuses: every team that hasn't dropped is Unsorted.
 - In a season with a form, a team that has no application is Unsorted too, with a "No application" badge.
-- Each card shows the team, its combined ELO (`~` when a player has none), its players, their previous divisions and the reviewers' score, and links to its review. Review status updates on the board without a reload after a review is saved.
+- Each card shows the team, its combined ELO (`~` when a player has none), its players, their previous divisions and the reviewers' score, and links to its review. The score comes off the card with [the review spreadsheet](../features/application-review-spreadsheet.md) (approved 2026-12-29, not built yet). Review status updates on the board without a reload after a review is saved.
 
 ## Sorting
 

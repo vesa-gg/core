@@ -59,7 +59,14 @@ const stored = (
   teamName: "Night Owls",
   teamStatus: "pending",
   playerDiscordIds: ["d1", "d2", "d3"],
+  teamNoDays: "",
+  teamCompKnowledge: "Two years of scrims",
+  additionalComments: "",
   players: [],
+  returningPlayers: 0,
+  averagePreviousDivision: null,
+  formUpdatedAt: "2026-11-30T00:00:00Z",
+  revisitChangedByPlayerId: null,
   ...overrides,
 });
 
@@ -142,6 +149,14 @@ describe("Application review", () => {
       application.mockResolvedValue(stored({ revisitAfterPlacements: true }));
       await expect(save()).rejects.toThrow("changed since you opened it");
       expect(setReview).not.toHaveBeenCalled();
+    });
+
+    it("says who last changed the placements flag", async () => {
+      application.mockResolvedValue(stored({ revisitChangedByPlayerId: "p9" }));
+      expect(await save()).toMatchObject({ revisitChangedByPlayerId: "p9" });
+      expect(
+        await save({ reviewStatus: "pending", revisitAfterPlacements: true }),
+      ).toMatchObject({ revisitChangedByPlayerId: "alex-player" });
     });
 
     it("refuses one that changes nothing", async () => {
@@ -456,6 +471,9 @@ describe("Application review", () => {
       await expect(service.listComments(admin, "owls")).rejects.toThrow(
         LeagueApplicationAccessError,
       );
+      await expect(service.listSeasonComments(admin, "s1")).rejects.toThrow(
+        LeagueApplicationAccessError,
+      );
       await expect(
         service.getApplicationForReview(admin, "owls"),
       ).rejects.toThrow(LeagueApplicationAccessError);
@@ -469,6 +487,7 @@ describe("Application review", () => {
         () => service.addComment(reviewer, "owls", "Hi"),
         () => service.deleteComment(reviewer, "c1"),
         () => service.listComments(admin, "owls"),
+        () => service.listSeasonComments(admin, "s1"),
         () => service.getReviewLog(admin, "owls"),
         () => service.getSignupHistory(admin, "owls"),
         () => service.listReviewSeasons(admin),

@@ -70,7 +70,14 @@ describe("LeagueApplicationService", () => {
       teamName: "Night Owls",
       teamStatus: "pending",
       playerDiscordIds: ["d1", "d2", "d3"],
+      teamNoDays: "",
+      teamCompKnowledge: "Two years of scrims",
+      additionalComments: "",
       players: [],
+      returningPlayers: 0,
+      averagePreviousDivision: null,
+      formUpdatedAt: "2026-11-30T00:00:00Z",
+      revisitChangedByPlayerId: null,
       ...overrides,
     };
   }
@@ -187,6 +194,7 @@ describe("LeagueApplicationService", () => {
       });
       expect(view).not.toHaveProperty("vesaAffinityScore");
       expect(view).not.toHaveProperty("reviewNotes");
+      expect(view).not.toHaveProperty("players");
     });
 
     it("lists a player's applications with their forms, without the review", async () => {

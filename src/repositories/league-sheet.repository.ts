@@ -10,6 +10,7 @@ import { SheetHelper } from "../utility/sheet-helper";
 import { DB, LeagueSeasonRecord } from "../db/db";
 import { findRequestSeason } from "./request-season";
 import {
+  countReturningPlayers,
   LeaguePlayer,
   PlayerRank,
   Platform,
@@ -380,9 +381,9 @@ export class LeagueSheetRepository implements LeagueDataRepository {
       answers: LeagueApplicationAnswers;
     },
   ): (string | number)[] {
-    const returningPlayersCount = players.filter(
-      (player) => player.previous_season_vesa_division !== VesaDivision.None,
-    ).length;
+    const returningPlayersCount = countReturningPlayers(
+      players.map((player) => player.previous_season_vesa_division),
+    );
     return [
       sheetText(teamName),
       sheetText(teamNoDays),

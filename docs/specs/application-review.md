@@ -1,6 +1,6 @@
 # Spec: application review
 
-_Status: approved (2026-12-26) and built. Brief: [application review](../features/application-review.md). Builds on [signup change requests](signup-change-requests.md), which owns review status, `league_team_signup_history` and the "changed since review" flag. ADR: 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), for relaying the live list through the Worker._
+_Status: approved (2026-12-26) and built, except [the spreadsheet](#approved-change-the-spreadsheet) (approved 2026-12-29), whose website part isn't built yet. Brief: [application review](../features/application-review.md). Builds on [signup change requests](signup-change-requests.md), which owns review status, `league_team_signup_history` and the "changed since review" flag. ADR: 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), for relaying the live list through the Worker._
 
 ## Who
 
@@ -8,13 +8,13 @@ _Status: approved (2026-12-26) and built. Brief: [application review](../feature
 - **Lobby board admins (`league_admin`)** open a team's review from the board. They need `league_application_reviewer` to use it, which every role holding `league_admin` has today (migration `1797000000100`).
 - **Teams** see only their review status on My Application, as today. Never scores, notes, comments, the placements flag or the review log.
 
-Core checks the permission on every call. The website only decides what to show.
+Core checks the permission on every call. It sends reviewers everything it stores about an application, including fields the page doesn't use, and the website decides what to show. The one exception is the copy of each player's ELO saved at signup: it goes out of date, so reviewers only get the current one.
 
 ## The review list
 
 - Shows one season's applications: team name, submitted date, [when it signed up](#late-signups), review status, score, comment count, the placements flag, the "changed since review" flag, the [open change request](#open-change-requests) flag, and the [player on two teams](#players-on-two-teams) flag. Teams that have dropped aren't shown.
 - The season picker lists every season that has a form or applications, newest first. It opens on the season whose signups are open, otherwise the newest.
-- **Filters:** review status (with counts), when it signed up, the placements flag, "changed since review", "open change request", "player on two teams", the answer to any choice or multi question, and a text search over team names, player names and answers (including option labels). **Sort:** submitted date, score (unscored last) or team name.
+- **Filters:** review status (with counts), when it signed up, the placements flag, "changed since review", "open change request", "player on two teams", the answer to any choice or multi question, and a text search over team names, player names, players' previous team names, the team's three signup answers (Competitive Experience, scheduling conflicts and Anything Else?), and answers to the form's questions (including option labels). **Sort:** submitted date, score (unscored last) or team name.
 - **Live:** the list updates within a few seconds when anyone reviews, edits, comments or sets the flag, when a change request is sent, withdrawn or decided, when a [roster change](roster-changes.md#approving-a-roster-change) is approved (added when [roster changes ship](roster-changes.md#rollout-and-testing)), and when a new team signs up. If the live connection drops, the page says so and keeps retrying; nothing is lost, since every save is checked by core.
 
 ## Late signups
@@ -25,7 +25,12 @@ Core checks the permission on every call. The website only decides what to show.
 
 ## Reading an application
 
-- Answers in form order, with follow-ups shown only when their condition is met (same rules as My Application), and the three players.
+- **Team and players**, first, because they're entered on the signup form's own first step rather than as application questions:
+  - Competitive Experience, Scheduling Conflicts and Anything Else?, under the names the signup form uses.
+  - For each player: Rank, Previous VESA Division, Previous Season Team Name, Platform and Overstat Link. Core also sends their ELO, which the page doesn't show. It's the player's current one, read when the page loads the application.
+  - How many of the three are returning players: those whose Previous VESA Division isn't "None", counted as on the signup sheet.
+  - Their average previous division: over returning players only, with Division 1 the strongest, and none when nobody is returning. Core doesn't round it, so teams sort on the exact value; the page shows one decimal.
+- Answers in form order, with follow-ups shown only when their condition is met (same rules as My Application).
 - What changed since the last review, its previous status, and the team's full signup history: as defined in [signup change requests](signup-change-requests.md#review-status-and-history). This spec doesn't change those rules.
 - Comments and the review log, merged with the submission and the signup history into one timeline, oldest first.
 - Answers and the review on screen don't change while the reviewer reads. If the team edits or someone else saves, the page says what changed ("The team edited their answers", "Alex saved a review") and offers Reload. An unsaved draft is kept across the reload.
@@ -98,6 +103,19 @@ One migration, `1797000000500_league_application_reviews`:
 - `league_application_review_log`, as above.
 - `league_application_comments`: team, author, body, `created_at`, `deleted_at`. A check keeps the two in step: a comment has text or a `deleted_at`, never both or neither.
 - Hasura metadata for the new columns, tables and relationships.
+
+## Approved change: the spreadsheet
+
+_Approved (2026-12-29). Core's part is built, the website's isn't yet. The rules are in the [brief](../features/application-review-spreadsheet.md); once the website is built, they replace the rules here that they change._
+
+- Two sheets replace [the review list](#the-review-list), and each application opens on its own page.
+- The VESA affinity score isn't shown anywhere, and nothing sorts by it. [Setting a review](#setting-a-review) sends the stored score back unchanged, so none is lost.
+- Notes and comments show in the sheets, and the search covers both.
+
+How the page gets the text:
+
+- It loads every comment of the season at once (`listSeasonComments`), without deleted ones or teams that have dropped. Notes already come with the applications.
+- The live list is the exception to sending everything: it carries no text, because it sends every team again on each change. When a team's `commentsChangedAt` moves, the page loads that team's comments again; when its `reviewedAt` moves, that application, for its note.
 
 ## Rules and edge cases
 

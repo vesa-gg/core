@@ -4,6 +4,7 @@ import { SignupHistoryWrite } from "./league-data.repository";
 import { signupHistoryInsert, toSignupHistoryEntry } from "./signup-history";
 import { GqlInput, gqlLiteral } from "../db/graphql-literal";
 import {
+  ApplicationPlayer,
   ApplicationQuestion,
   ApplicationQuestionInput,
   ApplicationReviewStatus,
@@ -16,9 +17,13 @@ import {
   LoadedApplicationVersion,
   LoggedReview,
   ReviewBoardRow,
-  ReviewerRef,
   ReviewLogEntry,
 } from "../models/league-application";
+import {
+  averagePreviousDivision,
+  countReturningPlayers,
+  VesaDivision,
+} from "../models/league-models";
 import { LeagueTeamRoster } from "../models/league-teams";
 import { SignupEditRequest } from "./league-data.repository";
 import {
@@ -41,8 +46,15 @@ export interface StoredLeagueApplication extends LeagueApplicationReviewView {
   teamStatus: string;
   /** Discord IDs of the team's three players. */
   playerDiscordIds: string[];
-  /** The same three players, by name. */
-  players: ReviewerRef[];
+  /** Signup answers that aren't form questions; empty when the team left them blank. */
+  teamNoDays: string;
+  teamCompKnowledge: string;
+  additionalComments: string;
+  players: ApplicationPlayer[];
+  /** Counted as the signup sheet counts it. */
+  returningPlayers: number;
+  /** Not rounded; null without returning players. */
+  averagePreviousDivision: number | null;
 }
 
 interface QuestionRow {
@@ -62,6 +74,7 @@ interface QuestionRow {
 interface ApplicationRow {
   team_id: string;
   form_id: string;
+  form_updated_at: string;
   answers: LeagueApplicationAnswers;
   submitted_by_player_id: string;
   submitted_at: string;
@@ -70,6 +83,7 @@ interface ApplicationRow {
   vesa_affinity_score: number | string | null;
   review_notes: string | null;
   revisit_after_placements: boolean;
+  revisit_changed_by_player_id: string | null;
   reviewed_by_player_id: string | null;
   reviewed_at: string | null;
   league_team: {
@@ -77,7 +91,19 @@ interface ApplicationRow {
     status: string;
     season_id: string;
     league_season: { signup_end_date: string; signup_prio_end_date: string };
-    league_team_players: { player: ReviewerRow }[];
+    days_unable_to_play: string;
+    comp_knowledge: string;
+    additional_comments: string | null;
+    league_team_players: {
+      apex_rank: string;
+      platform: string;
+      prev_season_division: string;
+      prev_season_team_name: string | null;
+      player: ReviewerRow & {
+        overstat_id: string | null;
+        elo: number | string | null;
+      };
+    }[];
   };
 }
 
@@ -102,15 +128,21 @@ const QUESTION_FIELDS = `
 `;
 
 const APPLICATION_FIELDS = `
-  team_id form_id answers submitted_by_player_id submitted_at updated_at
+  team_id form_id form_updated_at answers submitted_by_player_id submitted_at updated_at
   review_status vesa_affinity_score review_notes reviewed_by_player_id reviewed_at
-  revisit_after_placements
+  revisit_after_placements revisit_changed_by_player_id
   league_team {
     team_name
     status
     season_id
     league_season { signup_end_date signup_prio_end_date }
-    league_team_players(order_by: { slot: asc }) { player { ${REVIEWER_FIELDS} } }
+    days_unable_to_play
+    comp_knowledge
+    additional_comments
+    league_team_players(order_by: { slot: asc }) {
+      apex_rank platform prev_season_division prev_season_team_name
+      player { ${REVIEWER_FIELDS} overstat_id elo }
+    }
   }
 `;
 
@@ -582,6 +614,26 @@ export class LeagueApplicationRepository {
     return result.league_application_comments.map(toComment);
   }
 
+  /** Without deleted comments, or teams that have dropped. */
+  async listSeasonComments(
+    seasonId: string,
+  ): Promise<LeagueApplicationComment[]> {
+    const result = (await this.db.customQuery(`
+      query ListSeasonApplicationComments {
+        league_application_comments(
+          where: {
+            deleted_at: { _is_null: true }
+            application: { league_team: { season_id: { _eq: ${gqlLiteral(seasonId)} }, status: { _neq: "dropped" } } }
+          }
+          order_by: [{ created_at: asc }, { id: asc }]
+        ) {
+          ${COMMENT_FIELDS}
+        }
+      }
+    `)) as unknown as { league_application_comments: CommentRow[] };
+    return result.league_application_comments.map(toComment);
+  }
+
   async addComment(
     teamId: string,
     authorPlayerId: string,
@@ -714,9 +766,13 @@ function toQuestionRow(
 }
 
 function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
+  const previousDivisions = row.league_team.league_team_players.map(
+    (p) => VesaDivision[p.prev_season_division as keyof typeof VesaDivision],
+  );
   return {
     teamId: row.team_id,
     formId: row.form_id,
+    formUpdatedAt: row.form_updated_at,
     answers: row.answers,
     submittedAt: row.submitted_at,
     updatedAt: row.updated_at,
@@ -724,6 +780,7 @@ function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
     submittedByPlayerId: row.submitted_by_player_id,
     vesaAffinityScore: toScore(row.vesa_affinity_score),
     revisitAfterPlacements: row.revisit_after_placements,
+    revisitChangedByPlayerId: row.revisit_changed_by_player_id,
     reviewNotes: row.review_notes,
     reviewedByPlayerId: row.reviewed_by_player_id,
     reviewedAt: row.reviewed_at,
@@ -735,8 +792,19 @@ function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
     playerDiscordIds: row.league_team.league_team_players.map(
       (p) => p.player.discord_id,
     ),
-    players: row.league_team.league_team_players.map((p) =>
-      toReviewer(p.player)!,
-    ),
+    teamNoDays: row.league_team.days_unable_to_play,
+    teamCompKnowledge: row.league_team.comp_knowledge,
+    additionalComments: row.league_team.additional_comments ?? "",
+    players: row.league_team.league_team_players.map((p) => ({
+      ...toReviewer(p.player)!,
+      rank: p.apex_rank,
+      platform: p.platform,
+      previousSeasonDivision: p.prev_season_division,
+      previousSeasonTeamName: p.prev_season_team_name,
+      overstatId: p.player.overstat_id,
+      elo: toScore(p.player.elo),
+    })),
+    returningPlayers: countReturningPlayers(previousDivisions),
+    averagePreviousDivision: averagePreviousDivision(previousDivisions),
   };
 }

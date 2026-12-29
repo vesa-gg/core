@@ -1,3 +1,4 @@
+import type { SignupSnapshotPlayer } from "./league-signup-history";
 import type { PlayerOnOtherTeam } from "./league-teams";
 
 /**
@@ -93,8 +94,12 @@ export interface LeagueApplicationView {
 /** What reviewers see: the team's view plus the review. */
 export interface LeagueApplicationReviewView extends LeagueApplicationView {
   submittedByPlayerId: string;
+  /** The form's updatedAt when the team answered it. */
+  formUpdatedAt: string;
   /** Held to see how the team plays. Only a pending application can have it. */
   revisitAfterPlacements: boolean;
+  /** Who last set or cleared that flag. */
+  revisitChangedByPlayerId: string | null;
   vesaAffinityScore: number | null;
   reviewNotes: string | null;
   reviewedByPlayerId: string | null;
@@ -143,6 +148,22 @@ export interface ReviewerRef {
   playerId: string;
   discordId: string;
   name: string | null;
+}
+
+/** A player of an application, with what the team entered about them at signup. */
+export interface ApplicationPlayer
+  extends
+    ReviewerRef,
+    Pick<
+      SignupSnapshotPlayer,
+      | "rank"
+      | "platform"
+      | "previousSeasonDivision"
+      | "previousSeasonTeamName"
+      | "overstatId"
+    > {
+  /** The player's current ELO, not the copy saved at signup; null without one. */
+  elo: number | null;
 }
 
 /** A reviewer's comment on an application. Teams never see it. */

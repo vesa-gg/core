@@ -188,11 +188,32 @@ describe("LeagueApplicationRepository", () => {
     expect(lastQuery()).toContain('changed_by_player_id: "p1"');
   });
 
+  const playerRow = (
+    n: string,
+    division: string,
+    lastTeam: string | null,
+    elo: number | string | null = null,
+  ) => ({
+    apex_rank: "Masters",
+    platform: "pc",
+    prev_season_division: division,
+    prev_season_team_name: lastTeam,
+    player: {
+      id: `p${n}`,
+      discord_id: `d${n}`,
+      display_name: `Player ${n}`,
+      overstat_id: n === "3" ? null : `10${n}`,
+      elo,
+    },
+  });
+
   it("maps an application with its team and season", async () => {
     customQuerySpy.mockResolvedValue({
       league_team_applications_by_pk: {
         team_id: "team-uuid",
         form_id: "form-uuid",
+        form_updated_at: "2026-11-30T00:00:00Z",
+        revisit_changed_by_player_id: "p9",
         answers: { why: "fun" },
         submitted_by_player_id: "p1",
         submitted_at: "2026-12-01T00:00:00Z",
@@ -209,10 +230,13 @@ describe("LeagueApplicationRepository", () => {
             signup_end_date: "2026-12-20T00:00:00Z",
             signup_prio_end_date: "2026-12-15T00:00:00Z",
           },
+          days_unable_to_play: "",
+          comp_knowledge: "Two years of scrims",
+          additional_comments: null,
           league_team_players: [
-            { player: { discord_id: "d1" } },
-            { player: { discord_id: "d2" } },
-            { player: { discord_id: "d3" } },
+            playerRow("1", "Division2", "Old Owls", "1523.5"),
+            playerRow("2", "Division4", null),
+            playerRow("3", "None", null),
           ],
         },
       },
@@ -227,6 +251,28 @@ describe("LeagueApplicationRepository", () => {
       signupEndDate: "2026-12-20T00:00:00Z",
       signupPrioEndDate: "2026-12-15T00:00:00Z",
       playerDiscordIds: ["d1", "d2", "d3"],
+      teamNoDays: "",
+      teamCompKnowledge: "Two years of scrims",
+      additionalComments: "",
+      returningPlayers: 2,
+      averagePreviousDivision: 3,
+      formUpdatedAt: "2026-11-30T00:00:00Z",
+      revisitChangedByPlayerId: "p9",
+    });
+    expect(application?.players[1].elo).toBeNull();
+    // The player's own, read now: not the copy saved on the signup.
+    expect(lastQuery()).toMatch(/player \{[^}]*\belo\b[^}]*\}/);
+    expect(lastQuery()).not.toMatch(/apex_rank[^{]*\belo\b/);
+    expect(application?.players[0]).toEqual({
+      playerId: "p1",
+      discordId: "d1",
+      name: "Player 1",
+      rank: "Masters",
+      platform: "pc",
+      previousSeasonDivision: "Division2",
+      previousSeasonTeamName: "Old Owls",
+      overstatId: "101",
+      elo: 1523.5,
     });
   });
 
@@ -236,6 +282,36 @@ describe("LeagueApplicationRepository", () => {
 
     expect(lastQuery()).toContain('discord_id: { _eq: "d1\\"" }');
     expect(lastQuery()).toContain("order_by: { submitted_at: desc }");
+  });
+
+  it("loads a season's comments together, without deleted ones or dropped teams", async () => {
+    customQuerySpy.mockResolvedValue({
+      league_application_comments: [
+        {
+          id: "c1",
+          team_id: "t1",
+          body: "Strong in scrims",
+          created_at: "2026-12-05T00:00:00Z",
+          deleted_at: null,
+          author: { id: "p1", discord_id: "d1", display_name: "Alex" },
+        },
+      ],
+    });
+
+    expect(await repo.listSeasonComments('season"')).toEqual([
+      {
+        id: "c1",
+        teamId: "t1",
+        author: { playerId: "p1", discordId: "d1", name: "Alex" },
+        body: "Strong in scrims",
+        createdAt: "2026-12-05T00:00:00Z",
+        deletedAt: null,
+      },
+    ]);
+    expect(lastQuery()).toContain("deleted_at: { _is_null: true }");
+    expect(lastQuery()).toContain(
+      'league_team: { season_id: { _eq: "season\\"" }, status: { _neq: "dropped" } }',
+    );
   });
 
   it("writes a review only on the answers and review the reviewer loaded", async () => {
