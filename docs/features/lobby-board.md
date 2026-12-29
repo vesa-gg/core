@@ -2,7 +2,7 @@
 
 _Status: approved (2026-12-28), built (2026-12-28). Rules and details: [the spec](../specs/lobby-board.md)._
 
-_Depends on: [application review](application-review.md) (built, not merged yet), which is the only place that sets review status, and [season schedule and settings](season-schedule-and-settings.md), which names the placement days. Needed by: [signup change requests](signup-change-requests.md#pending-teams-in-a-lobby) (edits after the season starts) and [sub requests](sub-requests.md#sending-a-request-shared), and so [roster changes](roster-changes.md), which take a team's division from the board's published rounds._
+_Depends on: [application review](application-review.md) (built and merged), which is the only place that sets review status, and [season schedule and settings](season-schedule-and-settings.md), which names the placement days. Needed by: [signup change requests](signup-change-requests.md#pending-teams-in-a-lobby) (edits after the season starts) and [sub requests](sub-requests.md#sending-a-request-shared), and so [roster changes](roster-changes.md), which take a team's division from the board's published rounds._
 
 ## Problem
 

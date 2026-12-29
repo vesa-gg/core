@@ -1,6 +1,6 @@
 # 0012. The lobby board is a round per placement day, whose publishes are kept as records
 
-_Status: proposed (2026-12-28). Feature: [lobby board](../features/lobby-board.md)._
+_Status: accepted (proposed 2026-12-28, accepted 2026-12-29), built (2026-12-28). Feature: [lobby board](../features/lobby-board.md)._
 
 ## Context
 

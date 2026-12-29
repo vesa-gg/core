@@ -37,7 +37,7 @@ One decision each, with why. The detailed rules are in the specs. Read the ones 
 - [0008](adr/0008-league-rule-limits-are-flags-not-refusals.md) (accepted; built for one team per player at signup and review, the rest not yet): league rule limits are flags for admins, not refusals.
 - [0009](adr/0009-sub-and-roster-change-requests-are-checked-in-core-and-saved-to-nhost-first.md) (accepted, partly built): sub and roster change requests are checked in core and saved to Nhost first.
 - [0011](adr/0011-edits-after-the-season-starts-depend-on-review-status.md) (accepted, not built yet): after the season starts, waitlisted teams and pending teams not yet in a lobby edit their signup directly, and rejected teams and pending teams in a lobby send requests, until signups close. Supersedes 0001 once it's built.
-- [0012](adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (proposed): the lobby board is a round per placement day, whose publishes are kept as records; lobbies are rows of their own.
+- [0012](adr/0012-the-lobby-board-is-a-round-per-placement-day-with-publish-records.md) (accepted): the lobby board is a round per placement day, whose publishes are kept as records; lobbies are rows of their own.
 
 There's no 0010: it was dropped before it was merged.
 
