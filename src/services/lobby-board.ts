@@ -141,6 +141,9 @@ export class LobbyBoardService {
     private authService: AuthService,
     repo?: LobbyBoardRepository,
     private now: () => Date = () => new Date(),
+    /** Waits a random time, up to `maxMs`. */
+    private waitUpTo: (maxMs: number) => Promise<void> = (maxMs) =>
+      new Promise((resolve) => setTimeout(resolve, Math.random() * maxMs)),
   ) {
     this.repo = repo ?? new LobbyBoardRepository(db);
   }
@@ -878,9 +881,7 @@ export class LobbyBoardService {
   ): Promise<T> {
     for (let i = 0; i < tries; i++) {
       if (i > 0) {
-        // Admins saving at the same instant would otherwise collide again.
-        const wait = Math.random() * RETRY_SPREAD_MS * i;
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        await this.waitUpTo(RETRY_SPREAD_MS * i);
       }
       const result = await attempt();
       if (result) {
@@ -931,7 +932,8 @@ export class LobbyBoardService {
 /** How often a change is worked out again when the board changes under it. */
 const SAVE_TRIES = 5;
 const SEED_TRIES = 3;
-const RETRY_SPREAD_MS = 40;
+/** Longer than a save takes, or admins who collided would collide again. */
+const RETRY_SPREAD_MS = 300;
 const ALREADY_UNDONE = "That change was already undone";
 
 function boardActor(actor: Actor): BoardActor {

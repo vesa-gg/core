@@ -464,7 +464,11 @@ describe("LobbyBoardService", () => {
       changes,
     );
 
+  /** The longest each wait between tries could have been. */
+  let waits: number[];
+
   beforeEach(async () => {
+    waits = [];
     repo = new FakeRepo();
     repo.teams = [
       team("a", 9000),
@@ -478,6 +482,7 @@ describe("LobbyBoardService", () => {
       authService,
       repo,
       () => clock,
+      async (maxMs) => void waits.push(maxMs),
     );
     BOARD = (await service.getBoard(alice, SEASON)).boardId;
   });
@@ -685,6 +690,16 @@ describe("LobbyBoardService", () => {
     it("isn't held up by someone holding another team", async () => {
       await service.claimTeam(bob, BOARD, "b");
       await expect(move(alice, "a", 1)).resolves.toMatchObject({ moved: true });
+    });
+
+    it("waits longer than a save takes between tries, and longer each time", async () => {
+      let changes = 0;
+      repo.beforeSave = async () => {
+        await move(bob, "b", ++changes % 2 ? 1 : null);
+        return changes < 4;
+      };
+      await expect(move(alice, "a", 1)).resolves.toMatchObject({ moved: true });
+      expect(waits).toEqual([300, 600, 900, 1200]);
     });
 
     it("gives up when the board keeps changing", async () => {
