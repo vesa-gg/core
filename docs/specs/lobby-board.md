@@ -62,7 +62,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 
 ## Export
 
-- Copies one lobby or all of them, from the round on screen, as rows for Google Sheets (lobby, place, team, ELO, players and Discord IDs), or downloads a CSV. Cells that a spreadsheet would read as a formula are made safe.
+- Copies one lobby or all of them, from the round on screen, as rows for Google Sheets (lobby, place, team, ELO, players and Discord IDs), or downloads a CSV. Cells that a spreadsheet would read as a formula are made safe. Discord IDs in the CSV are written as `="…"`, so spreadsheets keep every digit and a copied cell is just the ID.
 - **Copy for /role-assign:** on a published round, each lobby (and "all lobbies") has a button that copies its players' Discord IDs, separated by spaces, for the bot's `/role-assign` command, which takes IDs split by spaces or commas. Discord limits a command's text to 6,000 characters (about 300 IDs), so a longer list is copied in parts, each under the limit, with a note saying how many parts there are. Players with no Discord ID are left out and listed. The same how-to as the [season Discord ID lists](../features/season-discord-id-lists.md) shows beside the button.
 
 ## Live updates and failures
