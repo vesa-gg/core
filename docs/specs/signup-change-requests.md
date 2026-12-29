@@ -2,6 +2,8 @@
 
 _Status: approved (2026-12-16) and built, except [edits after the season starts](#approved-change-edits-after-the-season-starts) (approved 2026-12-24, not built yet, waiting for the lobby board), the roster change limit and [future work](#future-work). Brief: [signup change requests](../features/signup-change-requests.md). ADRs: [0001](../adr/0001-signup-changes-after-deadline-are-requests.md), [0002](../adr/0002-changed-applications-go-back-to-review-with-history.md), [0003](../adr/0003-requests-are-guarded-by-the-version-they-were-made-against.md), [0004](../adr/0004-signup-permissions-are-split-into-scrims-and-league.md), [0005](../adr/0005-player-details-are-saved-even-when-a-signup-edit-is-refused.md), [0006](../adr/0006-only-new-players-must-be-in-the-league-discord.md), [0008](../adr/0008-league-rule-limits-are-flags-not-refusals.md), [0011](../adr/0011-edits-after-the-season-starts-depend-on-review-status.md)._
 
+What the website's pages show and say is in VESAWeb's [signup change request pages spec](https://github.com/vesa-gg/VESAWeb/blob/main/docs/specs/signup-change-requests.md).
+
 ## Changing a signup
 
 - **Before the priority deadline (inclusive):** any of the three players can change team details, the roster (including taking themselves off) and application answers. The change saves straight away.
@@ -30,7 +32,7 @@ Why it works this way is in [ADR 0002](../adr/0002-changed-applications-go-back-
 
 - Every change to a signup, whether a direct edit or an approved request, records an entry in `league_team_signup_history`. The entry holds who made it, when, how (edit or approved request), the full signup before and after, which fields changed, and the application's review status before the change.
 - When a team changes an application that has already been reviewed, it goes back to **pending**. Once built, a waitlisted team's direct save after the season starts [won't do this](#rules).
-- Before the save, the team is clearly warned, for example: "Your application was Accepted. Saving these changes sends it back for review." The team must confirm. Core tells the website when to warn (`editResetsReview`).
+- Before the save, the team is clearly warned that saving sends its application back for review, and must confirm. Core tells the website when to warn (`editResetsReview`).
 - A save or request that changes nothing is refused.
 - In the review queue, a changed application is flagged with its previous status and everything that changed since the last review, compared against the version that was last reviewed.
 - An application changed by an **approved request** keeps its review status, because an admin has already looked at the change. It is still flagged for reviewers with what changed.
@@ -45,7 +47,7 @@ Core doesn't look up the League Discord, so each client applies these rules befo
 - **Edits and requests:** only players new to the team must be in it. A player already on the saved team can stay after leaving, and keeps their saved name, so the team can still change anything and replace them. Clients refresh names from Discord when they can.
 - **Open requests:** a player the request adds isn't on the team yet, so they count as new. If they leave the Discord before an admin decides, updating the request is refused until they rejoin or are taken out.
 - **Approving a request** doesn't check. Clients flag a pending request's new players who aren't in the Discord, and the admin decides.
-- **Showing it:** a client that edits a team marks each player who isn't in the Discord: on the saved team, "they can stay"; added by the request, "they need to rejoin". If Discord can't be asked, the page or command still works without the marks.
+- **Showing it:** a client that edits a team shows which players aren't in the Discord, and whether each can stay (on the saved team) or needs to rejoin (added by the request). If Discord can't be asked, the team can still edit without it.
 - **Who follows it today:** the website (VESAWeb `fillNames` and the signup edit routes), and the Discord bot since v2.3.1. The bot no longer takes signups (`/league-signup` links to the website), but `/roster-change` adds a player to a team, so it checks them. Being available only in the League Discord isn't enough, because Discord also accepts the ID of someone who isn't in the server.
 
 ## Rules and edge cases
@@ -96,14 +98,14 @@ Before the priority deadline nothing changes: every team saves directly.
 - **Player changes sent before a team is accepted don't count toward the roster change limit,** for now. See [Counting roster changes](roster-changes.md#counting-roster-changes).
 - **The season can't start before the priority deadline.** Season setup refuses those dates, so a team is never under two rules at once.
 - **Renames:** team names lock after the season's first match day (Placement Day 1, or Week 1 if the season has no placements) for accepted teams only, for now (decided 2026-12-26). Core doesn't check it: admins apply it when deciding requests. Pending, waitlisted and rejected teams can still rename, so a team that signs up mid-season can fix its name. A pending team that's been placed in a lobby sends the rename as a request, like its other changes. Later the lock will cover any team that has played (see [future work](#future-work)).
-- **The team is told what a change will do before making it:** saved right away, sent to League admins as a request, or closed and why. My Application and the edit page both say so.
-- **If a reviewer decides while the team is editing,** the save is refused with "reload and try again", as today. After reloading, the page shows what a change does under the new status. For example, a pending team that was just rejected sees that its change will be a request.
-- **If what a change does switches while the team is editing,** core never quietly does the other thing. Nothing is saved at first. The page keeps what the team typed, says what will happen now, and does it only if the team confirms. The team doesn't have to reload, because the edit page doesn't keep a draft and it would lose its changes. This covers:
+- **The team is told what a change will do before making it:** saved right away, sent to League admins as a request, or closed and why.
+- **If a reviewer decides while the team is editing,** the save is refused with "reload and try again", as today. After reloading, the team is told what a change does under the new status. For example, a pending team that was just rejected is told that its change will be a request.
+- **If what a change does switches while the team is editing,** core never quietly does the other thing. Nothing is saved at first. The team is told what will happen now, and it happens only if the team confirms. The team doesn't lose what it typed. This covers:
   - the priority deadline passing: a direct save becomes a request (today it's sent as a request without asking);
   - the season starting: a request becomes a direct save, for a waitlisted team or a pending team that isn't placed, if it has no open request;
   - a pending team being placed in a lobby: a direct save becomes a request;
   - the team's open request being denied or withdrawn after the season starts: a change to that request becomes a direct save, for a waitlisted team or a pending team that isn't placed. (If it's approved instead, the signup has changed, so the save is refused with "reload and try again".)
-- **If editing closes while the team is editing** (an accepted team with no open request when the season starts, an accepted team whose open request is denied or withdrawn after that, or any team when signups close), the save is refused with the reason, and what the team typed stays on the page.
+- **If editing closes while the team is editing** (an accepted team with no open request when the season starts, an accepted team whose open request is denied or withdrawn after that, or any team when signups close), the save is refused with the reason, and the team doesn't lose what it typed.
 
 ### Pending teams in a lobby
 
@@ -122,7 +124,7 @@ What happens before the season starts (except when signups close first, and the 
 ### What it touches when built
 
 - Core: `LeagueService.editSignup` keeps the review status on a waitlisted team's direct save after the start, and `editResetsReview` is false for it. `LeagueService.editMode` takes the review status, whether the team has been placed in a lobby, and the signup end date, and its "closed" reasons cover the new cases. `LeagueApplicationService.editTeamApplication` (answers only) refuses every edit after the priority deadline, so it needs the same rules or should be removed if nothing uses it. An edit says whether the team was shown a direct save or a request. If that's no longer what would happen, in either direction, core saves nothing and returns an error the website can tell apart from a stale save. The priority deadline case doesn't need the lobby board, so it can ship first. Season setup (`LeagueSeasonService`) refuses a start before the priority deadline. No migration of its own (the lobby board's migration records the teams, their lobbies and the lobbies' divisions in each published round), but any existing season with those dates must be fixed.
-- Website: My Application decides "edit" from the priority deadline alone, so it needs core's edit mode after the season starts. The edit page's text says "until the priority deadline" and "placements have started", which won't fit direct saves or requests after the start. It also needs the prompt for a switch mid-edit, which keeps the form as typed and saves or sends it once confirmed.
+- Website: My Application and the edit page, as listed in [VESAWeb's spec](https://github.com/vesa-gg/VESAWeb/blob/main/docs/specs/signup-change-requests.md#not-built-yet-edits-after-the-season-starts).
 - Bot: nothing.
 - Tests: each cell of the table, a waitlisted team's direct save (stays waitlisted, flagged), a team accepted while its request is open, an open request across the season start and across signups closing, a review decided mid-edit, an open request approved, denied or withdrawn mid-edit, each switch mid-edit (prompted, then confirmed or cancelled), editing closing mid-edit, and a placed pending team that's left out of a later round or whose round is reopened.
 
@@ -132,7 +134,7 @@ What happens before the season starts (except when signups close first, and the 
 - **Lock names for any team that has played.** Once league game data can show which teams have played, the name lock covers all of them, whatever their review status, instead of only accepted teams.
 - **Proposed: block an identical roster from signing up again after a rejection.** A rejected team should edit its signup, not sign up again. The signup check (`activeLeagueTeams` in `src/db/db.ts`) ignores rejected teams, and still will once only [duplicate teams](players-on-two-teams.md#the-one-refusal) are refused, so the same three players can sign up again, even under the same name. That leaves two sheet rows that match on name and Discord IDs, so sheet backups for the new team fail with an alert. Proposal: refuse a signup whose three players match a rejected team's roster this season. Players from a rejected team can still join different teams, as #15 intended. This is a separate bugfix branch. Build it with or after [edits after the season starts](#approved-change-edits-after-the-season-starts): until then, a rejected team can't edit its signup once the season starts, and the block would lock it out.
 - **Proposed: read team ELO live.** ELO is copied onto the signup when it's saved, so it goes out of date. It would be better to query each player's current ELO when it's shown, rather than store it with the signup.
-- **Proposed: keep a draft on the edit page.** When a save is refused with "reload and try again" (a teammate saved, or a reviewer decided), reloading refills the form from the saved signup, so the team loses what it typed. New signups already keep a draft in the browser tab; the edit page should too. After the reload, it should show what changed on the saved signup since the draft was started, so sending the draft doesn't quietly undo a teammate's edit. As with new signups, a draft only comes back for the player who wrote it, and signing out clears it.
+- **Proposed: keep a draft on the edit page,** so a refused save doesn't lose what the team typed. It's in [VESAWeb's spec](https://github.com/vesa-gg/VESAWeb/blob/main/docs/specs/signup-change-requests.md#proposed-keep-a-draft-on-the-edit-page).
 
 ## Open questions
 

@@ -11,7 +11,7 @@ Core ships this folder in its package, so in a client repo it's at `node_modules
 Each feature has a one-page brief (the problem, who it's for, goals and non-goals) and, if it has many rules, a spec (every rule and edge case, data changes, rollout). **The spec is what to follow when changing code.**
 
 - **Signup change requests** ([brief](features/signup-change-requests.md), [spec](specs/signup-change-requests.md)): teams edit their signup until the priority deadline, then send requests that League admins approve or deny; change history and review status. Has an approved change that isn't built yet: edits after the season starts, which can be built now that the lobby board is.
-- **Application review** ([brief](features/application-review.md), [spec](specs/application-review.md)) (built): reviewers read, discuss and decide a season's applications together on one page, the only place that sets review status. Has an approved change whose website part isn't built yet: reviewing in a spreadsheet ([brief](features/application-review-spreadsheet.md)). Builds on signup change requests, and ships before the lobby board.
+- **Application review** ([brief](features/application-review.md), [spec](specs/application-review.md)) (built): reviewers read, discuss and decide a season's applications together on one page, the only place that sets review status. Reviewers can work across a whole season at once ([brief](features/application-review-spreadsheet.md)). How the page looks and works is in [VESAWeb's docs](https://github.com/vesa-gg/VESAWeb/blob/main/docs/specs/application-review.md). Builds on signup change requests, and ships before the lobby board.
 - **Players on two teams** ([brief](features/players-on-two-teams.md), [spec](specs/players-on-two-teams.md)) (built, except for roster changes): a player on two teams is a flag for admins instead of a refusal, and league scrim prio counts both teams. The rest ships with roster changes.
 - **Lobby board** ([brief](features/lobby-board.md), [spec](specs/lobby-board.md)) (built): League admins sort teams into lobbies together, live, in a round per placement day and one for the final divisions. Published rounds record each team's division.
 - **Season Discord ID lists** ([brief](features/season-discord-id-lists.md)) (approved, not built yet): copy a season's captains or players as Discord IDs for the bot's `/role-assign`.
@@ -43,6 +43,6 @@ There's no 0010: it was dropped before it was merged.
 
 ## Adding a feature or a doc
 
-Follow the [feature workflow](feature-workflow.md). It says which docs a piece of work needs, what goes in each, and who signs them off before code.
+Follow the [feature workflow](feature-workflow.md). It says which docs a piece of work needs, what goes in each, and who signs them off before code. How something looks on the website or in the bot [doesn't go in core's docs](feature-workflow.md#what-belongs-in-cores-docs).
 
 Other design notes (`auth-design.md`, `league-applications-plan.md`, `vesa-backend-migration-plan.md`, `REVIEWING.md`) are at core's repo root and aren't shipped in the package.
