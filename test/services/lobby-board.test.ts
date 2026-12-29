@@ -222,10 +222,31 @@ class FakeRepo extends LobbyBoardRepository {
     return false;
   }
 
+  /** Another admin's change just before one is saved. True to do it again before the next. */
+  beforeSave: (() => Promise<unknown>) | null = null;
+
+  /** Whether the board is still as it was read and, to move a team, nobody else holds it (null: any). */
+  private async canSave(
+    { boardId, updatedAt }: Pick<LobbyBoardState, "boardId" | "updatedAt">,
+    hold?: { teamId: string | null; actor: BoardActor; now: Date },
+  ) {
+    const change = this.beforeSave;
+    this.beforeSave = null;
+    if ((await change?.()) === true) this.beforeSave = change;
+    const held = [...this.find(boardId)!.claims.values()].some(
+      (claim) =>
+        hold &&
+        (hold.teamId ?? claim.teamId) === claim.teamId &&
+        claim.claimedByDiscordId !== hold.actor.discordId &&
+        new Date(claim.expiresAt) > hold.now,
+    );
+    return updatedAt === this.updatedAt && !held;
+  }
+
   override async writeMove(
-    boardId: string,
+    read: LobbyBoardState,
     actor: BoardActor,
-    _now: Date,
+    now: Date,
     change: {
       upserts: PlacementWrite[];
       removeTeamId: string | null;
@@ -233,6 +254,9 @@ class FakeRepo extends LobbyBoardRepository {
     },
     log: LogWrite,
   ) {
+    const { boardId } = read;
+    const teamId = change.releaseTeamId;
+    if (!(await this.canSave(read, { teamId, actor, now }))) return null;
     const board = this.writable(boardId);
     board.placements = board.placements.filter(
       (p) => p.teamId !== change.removeTeamId,
@@ -242,18 +266,15 @@ class FakeRepo extends LobbyBoardRepository {
     return this.addLog(boardId, actor, log);
   }
 
-  /** Runs just before a seed is saved: another admin's change. */
-  beforeSeed: (() => Promise<unknown>) | null = null;
-
   override async writeSeed(
-    { boardId, updatedAt }: Pick<LobbyBoardState, "boardId" | "updatedAt">,
+    read: LobbyBoardState,
     actor: BoardActor,
-    _now: Date,
+    now: Date,
     placements: PlacementWrite[],
     log: LogWrite,
   ) {
-    await this.beforeSeed?.();
-    if (updatedAt !== this.updatedAt) return false;
+    const { boardId } = read;
+    if (!(await this.canSave(read, { teamId: null, actor, now }))) return false;
     this.upsert(this.writable(boardId), placements);
     this.addLog(boardId, actor, log);
     return true;
@@ -265,21 +286,20 @@ class FakeRepo extends LobbyBoardRepository {
   }
 
   override async writeLobbies(
-    boardId: string,
+    read: LobbyBoardState,
     actor: BoardActor,
     _now: Date,
     change: LobbyChanges,
     log: LogWrite,
   ) {
+    const { boardId } = read;
+    if (!(await this.canSave(read))) return null;
     const board = this.writable(boardId);
     const { add, edit, removeIds } = change;
     const added = add.map((lobby) => ({
       ...lobby,
       lobbyId: this.newId("lobby"),
     }));
-    const found = edit.every((e) =>
-      board.lobbies.some((l) => l.lobbyId === e.lobbyId),
-    );
     board.lobbies = [
       ...board.lobbies
         .filter((l) => !removeIds.includes(l.lobbyId))
@@ -288,7 +308,7 @@ class FakeRepo extends LobbyBoardRepository {
     ];
     this.lobbyWrites.push(change);
     this.addLog(boardId, actor, log);
-    return found ? added : null;
+    return added;
   }
 
   lobbyWrites: LobbyChanges[] = [];
@@ -623,7 +643,7 @@ describe("LobbyBoardService", () => {
           lobbyId: "another-round's",
           afterTeamId: null,
         }),
-      ).rejects.toBeInstanceOf(LobbyBoardValidationError);
+      ).rejects.toThrow("already removed that lobby");
     });
 
     it("refuses a team from another season", async () => {
@@ -639,6 +659,45 @@ describe("LobbyBoardService", () => {
       );
       clock = new Date(clock.getTime() + 31_000);
       await expect(move(alice, "a", 1)).resolves.toMatchObject({ moved: true });
+    });
+
+    it("doesn't bring back a team someone else moved out while it renumbers the lobby", async () => {
+      await move(alice, "a", 1);
+      await move(alice, "b", 1, "a");
+      await move(alice, "c", 1, "b");
+      // No room left between a and b.
+      repo.where("b")!.rank = repo.where("a")!.rank + 1e-9;
+      repo.beforeSave = () => move(bob, "c", null);
+      await move(alice, "d", 1, "a");
+      expect(repo.lobby(1)).toEqual(["a", "d", "b"]);
+      expect(repo.where("c")).toBeNull();
+    });
+
+    it("is refused when someone starts holding the team before it's saved", async () => {
+      repo.beforeSave = () => service.claimTeam(bob, BOARD, "a");
+      await expect(move(alice, "a", 1)).rejects.toThrow(
+        "Bob is moving this team",
+      );
+      expect(repo.where("a")).toBeNull();
+      expect(repo.board.claims.get("a")?.claimedByName).toBe("Bob");
+    });
+
+    it("isn't held up by someone holding another team", async () => {
+      await service.claimTeam(bob, BOARD, "b");
+      await expect(move(alice, "a", 1)).resolves.toMatchObject({ moved: true });
+    });
+
+    it("gives up when the board keeps changing", async () => {
+      let tries = 0;
+      repo.beforeSave = async () => {
+        await move(bob, "b", ++tries % 2 ? 1 : null);
+        return true;
+      };
+      await expect(move(alice, "a", 1)).rejects.toThrow(
+        "The board changed, try again",
+      );
+      expect(tries).toBe(5);
+      expect(repo.where("a")).toBeNull();
     });
 
     it("releases the mover's own claim", async () => {
@@ -812,6 +871,21 @@ describe("LobbyBoardService", () => {
       );
     });
 
+    it("is refused when the team is moved or held before it's saved", async () => {
+      await service.setLobbyCount(alice, BOARD, 2);
+      const { logId } = await move(alice, "a", 1);
+      repo.beforeSave = () => service.claimTeam(bob, BOARD, "a");
+      await expect(service.undo(alice, BOARD, logId!)).rejects.toThrow(
+        "Bob is moving this team",
+      );
+      await service.releaseTeam(bob, BOARD, "a");
+      repo.beforeSave = () => move(bob, "a", 2);
+      await expect(service.undo(alice, BOARD, logId!)).rejects.toThrow(
+        "Team a has moved since",
+      );
+      expect(repo.lobby(2)).toEqual(["a"]);
+    });
+
     it("undoes an entry only once", async () => {
       const { logId } = await move(alice, "a", 1);
       await service.undo(alice, BOARD, logId!);
@@ -958,9 +1032,8 @@ describe("LobbyBoardService", () => {
 
     it("keeps both of two edits made at once", async () => {
       const id = repo.lobbyId(1);
-      const stale = await repo.getBoard(BOARD);
-      await service.editLobby(alice, BOARD, id, { name: "Lobby 1.5a" });
-      jest.spyOn(repo, "getBoard").mockResolvedValueOnce(stale);
+      repo.beforeSave = () =>
+        service.editLobby(alice, BOARD, id, { name: "Lobby 1.5a" });
       await service.editLobby(alice, BOARD, id, { division: "Division2" });
       expect(repo.board.lobbies.find((l) => l.lobbyId === id)).toMatchObject({
         name: "Lobby 1.5a",
@@ -968,15 +1041,39 @@ describe("LobbyBoardService", () => {
       });
     });
 
-    it("says so when someone else removed the lobby during an edit", async () => {
+    it.each(["edit", "remove"] as const)(
+      "refuses to %s a lobby someone else just removed, and logs only the removal",
+      async (change) => {
+        const id = repo.lobbyId(3);
+        repo.beforeSave = () => service.removeLobby(alice, BOARD, id);
+        const logged = repo.log.length;
+        const refused =
+          change === "edit"
+            ? service.editLobby(alice, BOARD, id, { name: "x" })
+            : service.removeLobby(alice, BOARD, id);
+        await expect(refused).rejects.toThrow(
+          "Someone else has already removed that lobby",
+        );
+        expect(repo.names()).toEqual(["Lobby 1", "Lobby 2"]);
+        expect(repo.log.slice(logged).map((e) => e.details)).toEqual([
+          { change: "remove", name: "Lobby 3" },
+        ]);
+      },
+    );
+
+    it("won't remove a lobby someone else just put a team in", async () => {
       const id = repo.lobbyId(3);
-      const stale = await repo.getBoard(BOARD);
-      await service.removeLobby(alice, BOARD, id);
-      jest.spyOn(repo, "getBoard").mockResolvedValueOnce(stale);
-      await expect(
-        service.editLobby(alice, BOARD, id, { name: "x" }),
-      ).rejects.toThrow("Someone else removed that lobby first");
-      expect(repo.names()).toEqual(["Lobby 1", "Lobby 2"]);
+      repo.beforeSave = () => move(bob, "a", 3);
+      await expect(service.removeLobby(alice, BOARD, id)).rejects.toThrow(
+        "Move the teams out of Lobby 3 first",
+      );
+    });
+
+    it("counts from the lobbies there are when two admins set the count at once", async () => {
+      repo.beforeSave = () => service.setLobbyCount(alice, BOARD, 5);
+      const { changed } = await service.setLobbyCount(alice, BOARD, 5);
+      expect(changed).toBe(false);
+      expect(repo.names()).toHaveLength(5);
     });
 
     it("refuses an empty or endless name, and a division that doesn't exist", async () => {
@@ -1043,10 +1140,7 @@ describe("LobbyBoardService", () => {
       await move(alice, "a", 1);
       await move(alice, "b", 1);
       setTeam("b", { reviewStatus: "waitlisted" });
-      repo.beforeSeed = async () => {
-        repo.beforeSeed = null;
-        await move(bob, "b", null);
-      };
+      repo.beforeSave = () => move(bob, "b", null);
       const result = await service.seedByElo(alice, BOARD);
       expect(result).toMatchObject({ placed: 3, added: 2 });
       expect(repo.where("b")).toBeNull();
@@ -1054,9 +1148,21 @@ describe("LobbyBoardService", () => {
       expect(repo.log.filter((e) => e.action === "seed")).toHaveLength(1);
     });
 
+    it("is refused when someone starts holding a team before it's saved", async () => {
+      await move(alice, "a", 1);
+      repo.beforeSave = () => service.claimTeam(bob, BOARD, "a");
+      await expect(service.seedByElo(alice, BOARD)).rejects.toThrow(
+        "Bob is moving a team",
+      );
+      expect(repo.log.at(-1)!.action).toBe("move");
+    });
+
     it("gives up after three tries, leaving the board alone", async () => {
       let tries = 0;
-      repo.beforeSeed = () => move(bob, "a", ++tries % 2 ? 1 : null);
+      repo.beforeSave = async () => {
+        await move(bob, "a", ++tries % 2 ? 1 : null);
+        return true;
+      };
       await expect(service.seedByElo(alice, BOARD)).rejects.toThrow(
         "The board changed, try again",
       );

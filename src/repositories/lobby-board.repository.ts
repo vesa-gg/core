@@ -71,6 +71,9 @@ type BoardRef = Pick<
   "boardId" | "seasonId" | "round" | "kind" | "matchDayId"
 >;
 
+/** A board as it was read, for a write that must not miss a change since. */
+type BoardRead = BoardRef & Pick<LobbyBoardState, "updatedAt">;
+
 export type PlacementDay = { id: string; number: number };
 
 /** A team as a move needs it: which season it's in, and whether it can be placed. */
@@ -540,11 +543,12 @@ export class LobbyBoardRepository {
   /**
    * Saves a move: the placements written (the moved team, plus its lobby
    * renumbered if it ran out of room between ranks), or the team taken off
-   * the board; the mover's claim released; and the log entry. One
-   * transaction. Returns the log entry's id.
+   * the board; the mover's claim released; and the log entry. Returns the log
+   * entry's id; null, with nothing written, when the board has changed since
+   * it was read or someone else holds the team.
    */
   async writeMove(
-    boardId: string,
+    board: BoardRead,
     actor: BoardActor,
     now: Date,
     change: {
@@ -553,69 +557,71 @@ export class LobbyBoardRepository {
       releaseTeamId: string;
     },
     log: LogWrite,
-  ): Promise<string> {
-    const stamp = now.toISOString();
+  ): Promise<string | null> {
+    const boardId = gqlLiteral(board.boardId);
     const remove = change.removeTeamId
       ? `remove: delete_league_lobby_placements(
           where: {
-            board_id: { _eq: ${gqlLiteral(boardId)} }
+            board_id: { _eq: ${boardId} }
             team_id: { _eq: ${gqlLiteral(change.removeTeamId)} }
           }
         ) { affected_rows }`
       : "";
-    const result = (await this.db.customQuery(`
-      mutation WriteLobbyMove {
-        ${touchBoard(boardId, stamp)}
-        ${remove}
-        ${upsertPlacements(boardId, change.upserts, actor, stamp)}
-        release: delete_league_lobby_claims(
-          where: {
-            board_id: { _eq: ${gqlLiteral(boardId)} }
-            team_id: { _eq: ${gqlLiteral(change.releaseTeamId)} }
-            claimed_by_discord_id: { _eq: ${gqlLiteral(actor.discordId)} }
-          }
-        ) { affected_rows }
-        ${insertLog(boardId, actor, log)}
-      }
-    `)) as unknown as { log: { id: string } };
-    return result.log.id;
+    const stamp = now.toISOString();
+    const result = await this.changeBoard(
+      board,
+      { updated_at: stamp },
+      `${unchanged(board)} ${notHeldByOthers(actor, now, change.releaseTeamId)}`,
+      `${remove}
+      ${upsertPlacements(board.boardId, change.upserts, actor, stamp)}
+      release: delete_league_lobby_claims(
+        where: {
+          board_id: { _eq: ${boardId} }
+          team_id: { _eq: ${gqlLiteral(change.releaseTeamId)} }
+          claimed_by_discord_id: { _eq: ${gqlLiteral(actor.discordId)} }
+        }
+      ) { affected_rows }`,
+      logFields(actor, log),
+    );
+    return result && result.log.id;
   }
 
   /**
-   * Saves a seeded board, only if nothing on it has changed since it was
-   * read: every write to a board sets its updated_at. False when something
-   * has.
+   * Saves a seeded board. False, with nothing written, when the board has
+   * changed since it was read or someone else holds a team.
    */
   async writeSeed(
-    board: BoardRef & Pick<LobbyBoardState, "updatedAt">,
+    board: BoardRead,
     actor: BoardActor,
     now: Date,
     placements: PlacementWrite[],
     log: LogWrite,
   ): Promise<boolean> {
     const stamp = now.toISOString();
-    return this.changeBoard(
+    const result = await this.changeBoard(
       board,
       { updated_at: stamp },
-      `updated_at: { _eq: ${gqlLiteral(board.updatedAt)} }`,
+      `${unchanged(board)} ${notHeldByOthers(actor, now)}`,
       upsertPlacements(board.boardId, placements, actor, stamp),
       logFields(actor, log),
     );
+    return result !== null;
   }
 
   /**
    * Adds, changes and removes lobbies, with the log entry. A change writes
-   * only the fields it names, so two edits of one lobby don't undo each
-   * other. Returns the added lobbies, with the ids the database gave them;
-   * null when a lobby to change was removed in the meantime.
+   * only the fields it names. Returns the added lobbies, with the ids the
+   * database gave them; null, with nothing written, when the board has
+   * changed since it was read.
    */
   async writeLobbies(
-    boardId: string,
+    board: BoardRead,
     actor: BoardActor,
     now: Date,
     change: LobbyChanges,
     log: LogWrite,
   ): Promise<BoardLobby[] | null> {
+    const { boardId } = board;
     const remove = change.removeIds.length
       ? `remove: delete_league_lobby_board_lobbies(
           where: {
@@ -641,20 +647,14 @@ export class LobbyBoardRepository {
           _set: ${gqlLiteral(fields)}
         ) { affected_rows }`,
     );
-    const result = (await this.db.customQuery(`
-      mutation WriteLobbies {
-        ${touchBoard(boardId, now.toISOString())}
-        ${remove}
-        ${add}
-        ${edits.join("\n")}
-        ${insertLog(boardId, actor, log)}
-      }
-    `)) as unknown as Record<string, { affected_rows: number }> & {
-      add?: { returning: LobbyRow[] };
-    };
-    return change.edit.every((_, i) => result[`edit${i}`].affected_rows > 0)
-      ? (result.add?.returning ?? []).map(toLobby)
-      : null;
+    const result = await this.changeBoard<{ add?: { returning: LobbyRow[] } }>(
+      board,
+      { updated_at: now.toISOString() },
+      unchanged(board),
+      [remove, add, ...edits].join("\n"),
+      logFields(actor, log),
+    );
+    return result && (result.add?.returning ?? []).map(toLobby);
   }
 
   /**
@@ -672,7 +672,7 @@ export class LobbyBoardRepository {
   ): Promise<boolean> {
     const stamp = now.toISOString();
     const published = to === "published";
-    return this.changeBoard(
+    const result = await this.changeBoard(
       board,
       {
         status: to,
@@ -687,54 +687,59 @@ export class LobbyBoardRepository {
       ) { affected_rows }`,
       logFields(actor, log),
     );
+    return result !== null;
   }
 
   /**
    * Sets a board's columns only if it still matches `where`, with a log entry
-   * and `writes` (mutation fields), in one transaction. False, with nothing
+   * and `writes` (mutation fields), in one transaction. Null, with nothing
    * written, when it no longer matches.
    *
-   * It's an upsert of a board that exists, so that the log entry can be
-   * nested in it: Hasura refuses the whole mutation when the board's `where`
-   * doesn't match.
+   * It's written as a log entry with its board nested in it, as an upsert of
+   * a board that exists: Hasura refuses the whole mutation when the board's
+   * `where` doesn't match, which a plain update doesn't.
    */
-  private async changeBoard(
+  private async changeBoard<T = unknown>(
     board: BoardRef,
     set: { [key: string]: GqlInput },
     where: string,
     writes: string,
     log: { [key: string]: GqlInput },
-  ): Promise<boolean> {
-    const object = {
+  ): Promise<(T & { log: { id: string } }) | null> {
+    const row = {
       id: board.boardId,
       season_id: board.seasonId,
       round: board.round,
       kind: board.kind,
       match_day_id: board.matchDayId,
       ...set,
-      log: { data: [log] },
     };
+    const entry = Object.entries(log).map(
+      ([column, value]) => `${column}: ${gqlLiteral(value)}`,
+    );
     try {
-      await this.db.customQuery(`
+      return (await this.db.customQuery(`
         mutation ChangeLobbyBoard {
-          board: insert_league_lobby_boards_one(
-            object: ${gqlLiteral(object)}
-            on_conflict: {
-              constraint: league_lobby_boards_pkey
-              update_columns: [${Object.keys(set).join(", ")}]
-              where: { ${where} }
+          log: insert_league_lobby_board_log_one(object: {
+            ${entry.join("\n")}
+            board: {
+              data: ${gqlLiteral(row)}
+              on_conflict: {
+                constraint: league_lobby_boards_pkey
+                update_columns: [${Object.keys(set).join(", ")}]
+                where: { ${where} }
+              }
             }
-          ) { id }
+          }) { id }
           ${writes}
         }
-      `);
-      return true;
+      `)) as unknown as T & { log: { id: string } };
     } catch (err) {
       if (
-        violates(err, "cannot proceed to insert array relations") &&
+        violates(err, "cannot proceed to insert object relation") &&
         violates(err, "affects zero rows")
       ) {
-        return false;
+        return null;
       }
       throw err;
     }
@@ -860,16 +865,23 @@ function lobbyFields(lobby: NewLobby): { [key: string]: GqlInput } {
   };
 }
 
-function touchBoard(boardId: string, stamp: string): string {
-  return `board: update_league_lobby_boards_by_pk(
-    pk_columns: { id: ${gqlLiteral(boardId)} }
-    _set: { updated_at: ${gqlLiteral(stamp)} }
-  ) { id }`;
+/** Matches a board nothing has written to since it was read: every write sets its updated_at. */
+function unchanged(board: BoardRead): string {
+  return `updated_at: { _eq: ${gqlLiteral(board.updatedAt)} }`;
 }
 
-function insertLog(boardId: string, actor: BoardActor, log: LogWrite): string {
-  const object = { board_id: boardId, ...logFields(actor, log) };
-  return `log: insert_league_lobby_board_log_one(object: ${gqlLiteral(object)}) { id }`;
+/** Matches a board where nobody else is holding the team, or any team. */
+function notHeldByOthers(
+  actor: BoardActor,
+  now: Date,
+  teamId?: string,
+): string {
+  const team = teamId ? `team_id: { _eq: ${gqlLiteral(teamId)} }` : "";
+  return `_not: { claims: {
+    ${team}
+    claimed_by_discord_id: { _neq: ${gqlLiteral(actor.discordId)} }
+    expires_at: { _gt: ${gqlLiteral(now.toISOString())} }
+  } }`;
 }
 
 /** A log entry's columns, without the board (for a nested insert). */

@@ -318,7 +318,9 @@ export class LobbyBoardService {
     await this.requireAdmin(actor);
     let moved = false;
     try {
-      const result = await this.placeTeam(actor, input);
+      const result = await this.retry(SAVE_TRIES, () =>
+        this.placeTeam(actor, input),
+      );
       moved = result.moved;
       return result;
     } finally {
@@ -329,10 +331,11 @@ export class LobbyBoardService {
     }
   }
 
+  /** One try at a move. Null when the board changed before it was saved. */
   private async placeTeam(
     actor: Actor,
     input: MoveTeamInput,
-  ): Promise<MoveResult> {
+  ): Promise<MoveResult | null> {
     const board = await this.draftBoard(input.boardId);
     const team = await this.teamOnSeason(input.teamId, board.seasonId);
     const target =
@@ -368,7 +371,7 @@ export class LobbyBoardService {
 
     const logId = await this.write(() =>
       this.repo.writeMove(
-        board.boardId,
+        board,
         boardActor(actor),
         this.now(),
         {
@@ -390,7 +393,9 @@ export class LobbyBoardService {
         },
       ),
     );
-    return { moved: true, logId, lobbyId: target?.lobbyId ?? null, rank };
+    return logId
+      ? { moved: true, logId, lobbyId: target?.lobbyId ?? null, rank }
+      : null;
   }
 
   /**
@@ -404,6 +409,15 @@ export class LobbyBoardService {
     logId: string,
   ): Promise<MoveResult> {
     await this.requireAdmin(actor);
+    return this.retry(SAVE_TRIES, () => this.undoMove(actor, boardId, logId));
+  }
+
+  /** One try at an undo. Null when the board changed before it was saved. */
+  private async undoMove(
+    actor: Actor,
+    boardId: string,
+    logId: string,
+  ): Promise<MoveResult | null> {
     const entry = await this.repo.getLogEntry(logId);
     if (!entry || entry.boardId !== boardId) {
       throw new LobbyBoardValidationError("No such change on this board");
@@ -454,7 +468,7 @@ export class LobbyBoardService {
 
     const newLogId = await this.write(() =>
       this.repo.writeMove(
-        boardId,
+        board,
         boardActor(actor),
         this.now(),
         {
@@ -477,12 +491,14 @@ export class LobbyBoardService {
         },
       ),
     );
-    return {
-      moved: true,
-      logId: newLogId,
-      lobbyId: back?.lobbyId ?? null,
-      rank: back?.rank ?? null,
-    };
+    return newLogId
+      ? {
+          moved: true,
+          logId: newLogId,
+          lobbyId: back?.lobbyId ?? null,
+          rank: back?.rank ?? null,
+        }
+      : null;
   }
 
   /**
@@ -506,16 +522,16 @@ export class LobbyBoardService {
         `Lobby count must be a whole number from 1 to ${MAX_LOBBIES}`,
       );
     }
-    const board = await this.draftBoard(boardId);
-    const { lobbies } = board;
-    const kept = lobbies.slice(0, lobbyCount);
-    const removed = lobbies.slice(lobbyCount);
-    refuseIfOccupied(board, removed);
-    const added = addLobbies(lobbies, board.kind, lobbyCount - lobbies.length);
-    return this.saveLobbies(actor, board, [...kept, ...added], {
-      change: "count",
-      from: lobbies.length,
-      to: lobbyCount,
+    return this.changeLobbies(actor, boardId, (board) => {
+      const { lobbies, kind } = board;
+      refuseIfOccupied(board, lobbies.slice(lobbyCount));
+      return {
+        lobbies: [
+          ...lobbies.slice(0, lobbyCount),
+          ...addLobbies(lobbies, kind, lobbyCount - lobbies.length),
+        ],
+        details: { change: "count", from: lobbies.length, to: lobbyCount },
+      };
     });
   }
 
@@ -530,34 +546,27 @@ export class LobbyBoardService {
     afterLobbyId: string | null,
   ): Promise<LobbiesResult> {
     await this.requireHead(actor);
-    const board = await this.draftBoard(boardId);
-    if (board.lobbies.length >= MAX_LOBBIES) {
-      throw new LobbyBoardValidationError(
-        `A round can have at most ${MAX_LOBBIES} lobbies`,
-      );
-    }
-    const index =
-      afterLobbyId === null
-        ? 0
-        : board.lobbies.indexOf(findLobby(board, afterLobbyId)) + 1;
-    const lobby: NewLobby = {
-      rank: 0,
-      name: defaultLobbyName(
-        board.kind,
-        index + 1,
-        board.lobbies.map((l) => l.name),
-      ),
-      division: defaultDivision(index + 1),
-    };
-    return this.saveLobbies(
-      actor,
-      board,
-      insertAt(board.lobbies, lobby, index),
-      {
-        change: "add",
-        name: lobby.name,
-      },
-    );
+    return this.changeLobbies(actor, boardId, ({ kind, ...board }) => {
+      if (board.lobbies.length >= MAX_LOBBIES) {
+        throw new LobbyBoardValidationError(
+          `A round can have at most ${MAX_LOBBIES} lobbies`,
+        );
+      }
+      const index =
+        afterLobbyId === null
+          ? 0
+          : board.lobbies.indexOf(findLobby(board, afterLobbyId)) + 1;
+      const taken = board.lobbies.map((l) => l.name);
+      const lobby: NewLobby = {
+        rank: 0,
+        name: defaultLobbyName(kind, index + 1, taken),
+        division: defaultDivision(index + 1),
+      };
+      return {
+        lobbies: insertAt(board.lobbies, lobby, index),
+        details: { change: "add", name: lobby.name },
+      };
+    });
   }
 
   /** Renames a lobby or changes the division it counts as. Head of League only. */
@@ -582,26 +591,25 @@ export class LobbyBoardService {
         `A lobby must count as Division 1 to ${LEAGUE_DIVISIONS.length}`,
       );
     }
-    const board = await this.draftBoard(boardId);
-    const lobby = findLobby(board, lobbyId);
-    const edited = {
-      ...lobby,
-      name: name ?? lobby.name,
-      division: changes.division ?? lobby.division,
-    };
-    return this.saveLobbies(
-      actor,
-      board,
-      board.lobbies.map((l) => (l === lobby ? edited : l)),
-      {
-        change: "edit",
-        name: lobby.name,
-        ...(edited.name !== lobby.name && { newName: edited.name }),
-        ...(edited.division !== lobby.division && {
-          division: edited.division,
-        }),
-      },
-    );
+    return this.changeLobbies(actor, boardId, (board) => {
+      const lobby = findLobby(board, lobbyId);
+      const edited = {
+        ...lobby,
+        name: name ?? lobby.name,
+        division: changes.division ?? lobby.division,
+      };
+      return {
+        lobbies: board.lobbies.map((l) => (l === lobby ? edited : l)),
+        details: {
+          change: "edit",
+          name: lobby.name,
+          ...(edited.name !== lobby.name && { newName: edited.name }),
+          ...(edited.division !== lobby.division && {
+            division: edited.division,
+          }),
+        },
+      };
+    });
   }
 
   /** Swaps a lobby with the one above or below it; its teams go with it. Head of League only. */
@@ -612,17 +620,15 @@ export class LobbyBoardService {
     direction: "up" | "down",
   ): Promise<LobbiesResult> {
     await this.requireHead(actor);
-    const board = await this.draftBoard(boardId);
-    const lobby = findLobby(board, lobbyId);
-    const others = board.lobbies.filter((l) => l !== lobby);
-    const index = board.lobbies.indexOf(lobby) + (direction === "up" ? -1 : 1);
-    if (index < 0 || index > others.length) {
-      return { changed: false, lobbies: board.lobbies };
-    }
-    return this.saveLobbies(actor, board, insertAt(others, lobby, index), {
-      change: "move",
-      name: lobby.name,
-      direction,
+    return this.changeLobbies(actor, boardId, ({ lobbies }) => {
+      const lobby = findLobby({ lobbies }, lobbyId);
+      const others = lobbies.filter((l) => l !== lobby);
+      const index = lobbies.indexOf(lobby) + (direction === "up" ? -1 : 1);
+      const possible = index >= 0 && index <= others.length;
+      return {
+        lobbies: possible ? insertAt(others, lobby, index) : lobbies,
+        details: { change: "move", name: lobby.name, direction },
+      };
     });
   }
 
@@ -633,18 +639,17 @@ export class LobbyBoardService {
     lobbyId: string,
   ): Promise<LobbiesResult> {
     await this.requireHead(actor);
-    const board = await this.draftBoard(boardId);
-    const lobby = findLobby(board, lobbyId);
-    refuseIfOccupied(board, [lobby]);
-    if (board.lobbies.length === 1) {
-      throw new LobbyBoardStateError("A round needs at least one lobby");
-    }
-    return this.saveLobbies(
-      actor,
-      board,
-      board.lobbies.filter((l) => l !== lobby),
-      { change: "remove", name: lobby.name },
-    );
+    return this.changeLobbies(actor, boardId, (board) => {
+      const lobby = findLobby(board, lobbyId);
+      refuseIfOccupied(board, [lobby]);
+      if (board.lobbies.length === 1) {
+        throw new LobbyBoardStateError("A round needs at least one lobby");
+      }
+      return {
+        lobbies: board.lobbies.filter((l) => l !== lobby),
+        details: { change: "remove", name: lobby.name },
+      };
+    });
   }
 
   /**
@@ -654,7 +659,7 @@ export class LobbyBoardService {
    */
   async seedByElo(actor: Actor, boardId: string): Promise<SeedResult> {
     await this.requireAdmin(actor);
-    for (let tries = 0; tries < SEED_TRIES; tries++) {
+    return this.retry(SEED_TRIES, async () => {
       const board = await this.draftBoard(boardId);
       const now = this.now();
       const holder = board.claims.find(
@@ -684,11 +689,8 @@ export class LobbyBoardService {
           details: result,
         }),
       );
-      if (saved) {
-        return result;
-      }
-    }
-    throw new LobbyBoardStateError("The board changed, try again");
+      return saved ? result : null;
+    });
   }
 
   /**
@@ -808,52 +810,84 @@ export class LobbyBoardService {
     return team;
   }
 
-  /** Writes what differs between the board's lobbies and `lobbies`, given in order. */
-  private async saveLobbies(
+  /**
+   * Changes the round's lobbies: `change` gives them in order, from the board
+   * as it is. Writes what differs.
+   */
+  private changeLobbies(
     actor: Actor,
-    board: LobbyBoardState,
-    lobbies: (BoardLobby | NewLobby)[],
-    details: { [key: string]: GqlInput },
+    boardId: string,
+    change: (board: LobbyBoardState) => {
+      lobbies: (BoardLobby | NewLobby)[];
+      details: { [key: string]: GqlInput };
+    },
   ): Promise<LobbiesResult> {
-    const add: NewLobby[] = [];
-    const kept: BoardLobby[] = [];
-    const edit: LobbyChanges["edit"] = [];
-    for (const lobby of lobbies) {
-      if (!("lobbyId" in lobby)) {
-        add.push(lobby);
-        continue;
+    return this.retry(SAVE_TRIES, async () => {
+      const board = await this.draftBoard(boardId);
+      const { lobbies, details } = change(board);
+      const add: NewLobby[] = [];
+      const kept: BoardLobby[] = [];
+      const edit: LobbyChanges["edit"] = [];
+      for (const lobby of lobbies) {
+        if (!("lobbyId" in lobby)) {
+          add.push(lobby);
+          continue;
+        }
+        kept.push(lobby);
+        const now = findLobby(board, lobby.lobbyId);
+        const { lobbyId, rank, name, division } = lobby;
+        const changes = {
+          ...(rank !== now.rank && { rank }),
+          ...(name !== now.name && { name }),
+          ...(division !== now.division && { division }),
+        };
+        if (Object.keys(changes).length) {
+          edit.push({ lobbyId, ...changes });
+        }
       }
-      kept.push(lobby);
-      const now = findLobby(board, lobby.lobbyId);
-      const { lobbyId, rank, name, division } = lobby;
-      const changes = {
-        ...(rank !== now.rank && { rank }),
-        ...(name !== now.name && { name }),
-        ...(division !== now.division && { division }),
-      };
-      if (Object.keys(changes).length) {
-        edit.push({ lobbyId, ...changes });
+      const removeIds = board.lobbies
+        .filter((l) => !kept.some((lobby) => lobby.lobbyId === l.lobbyId))
+        .map((l) => l.lobbyId);
+      if (!add.length && !edit.length && !removeIds.length) {
+        return { changed: false, lobbies: board.lobbies };
+      }
+      const added = await this.write(() =>
+        this.repo.writeLobbies(
+          board,
+          boardActor(actor),
+          this.now(),
+          { add, edit, removeIds },
+          { action: "lobbies", details },
+        ),
+      );
+      return (
+        added && { changed: true, lobbies: sortLobbies([...kept, ...added]) }
+      );
+    });
+  }
+
+  /**
+   * Makes a change that is saved only if the board is still as it was read.
+   * `attempt` reads the board, checks the change against it and saves it, or
+   * gives null when something changed in between; then it's tried again from
+   * the new board, so a check that no longer holds refuses it.
+   */
+  private async retry<T>(
+    tries: number,
+    attempt: () => Promise<T | null>,
+  ): Promise<T> {
+    for (let i = 0; i < tries; i++) {
+      if (i > 0) {
+        // Admins saving at the same instant would otherwise collide again.
+        const wait = Math.random() * RETRY_SPREAD_MS * i;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+      const result = await attempt();
+      if (result) {
+        return result;
       }
     }
-    const removeIds = board.lobbies
-      .filter((l) => !kept.some((lobby) => lobby.lobbyId === l.lobbyId))
-      .map((l) => l.lobbyId);
-    if (!add.length && !edit.length && !removeIds.length) {
-      return { changed: false, lobbies: board.lobbies };
-    }
-    const added = await this.write(() =>
-      this.repo.writeLobbies(
-        board.boardId,
-        boardActor(actor),
-        this.now(),
-        { add, edit, removeIds },
-        { action: "lobbies", details },
-      ),
-    );
-    if (!added) {
-      throw new LobbyBoardStateError("Someone else removed that lobby first");
-    }
-    return { changed: true, lobbies: sortLobbies([...kept, ...added]) };
+    throw new LobbyBoardStateError("The board changed, try again");
   }
 
   private refuseIfHeldByOther(
@@ -894,18 +928,25 @@ export class LobbyBoardService {
   }
 }
 
-/** How often a seed sorts again when the board changes under it. */
+/** How often a change is worked out again when the board changes under it. */
+const SAVE_TRIES = 5;
 const SEED_TRIES = 3;
+const RETRY_SPREAD_MS = 40;
 const ALREADY_UNDONE = "That change was already undone";
 
 function boardActor(actor: Actor): BoardActor {
   return { discordId: actor.id, name: actor.displayName };
 }
 
-function findLobby(board: LobbyBoardState, lobbyId: string): BoardLobby {
+function findLobby(
+  board: Pick<LobbyBoardState, "lobbies">,
+  lobbyId: string,
+): BoardLobby {
   const lobby = board.lobbies.find((l) => l.lobbyId === lobbyId);
   if (!lobby) {
-    throw new LobbyBoardValidationError("That lobby isn't in this round");
+    throw new LobbyBoardStateError(
+      "Someone else has already removed that lobby",
+    );
   }
   return lobby;
 }

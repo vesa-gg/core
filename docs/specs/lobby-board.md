@@ -69,7 +69,10 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 
 - Live updates are relayed through the Worker, as on the [application review](application-review.md) page: the browser never subscribes to Hasura itself, the Worker rechecks Discord roles every 5 minutes, and heartbeats catch a connection that dies silently.
 - The board updates within a few seconds for everyone when anyone moves, holds, publishes, starts a round or saves a review. If the connection drops, the page says so and keeps retrying; every write is checked by core, so nothing is lost.
-- Two admins grab one team: one wins, and the other is told who has it. Two moves at once: each writes only its own team. A move racing a publish: a database trigger refuses it. Two "start next round" at once: one wins.
+- Two admins grab one team: one wins, and the other is told who has it. Two "start next round" at once: one wins. A move racing a publish: a database trigger refuses it.
+- A move, an undo, a seed or a change to the lobbies is saved only if the board hasn't changed since it was read. If it has, it's worked out again from the new board, so both admins' changes count. It's refused if it's no longer possible, for example because someone else removed that lobby. After five tries (three for a seed) it stops, changes nothing and says "The board changed, try again".
+- Holds are checked again as a move, an undo or a seed is saved, so a hold that starts just before counts.
+- The history entry is saved together with the change: a refused change leaves none.
 - Someone who loses `league_admin` mid-session: they can still open and change the board for up to a minute, because the Worker caches Discord roles for 60 seconds. After that every request is refused. The live board stops within about 6 minutes: the Worker rechecks roles every 5 minutes, and a check can still see the cached ones.
 
 ## Data

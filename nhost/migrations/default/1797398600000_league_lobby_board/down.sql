@@ -7,3 +7,4 @@ DROP TABLE IF EXISTS public.league_lobby_board_lobbies;
 DROP TABLE IF EXISTS public.league_lobby_boards;
 DROP FUNCTION IF EXISTS public.league_lobby_board_record();
 DROP FUNCTION IF EXISTS public.league_lobby_board_frozen();
+DROP FUNCTION IF EXISTS public.league_lobby_board_touched();

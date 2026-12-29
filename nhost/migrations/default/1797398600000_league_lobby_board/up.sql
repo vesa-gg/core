@@ -190,6 +190,21 @@ CREATE TRIGGER league_lobby_board_lobbies_frozen
     BEFORE INSERT OR UPDATE OR DELETE ON public.league_lobby_board_lobbies
     FOR EACH ROW EXECUTE FUNCTION public.league_lobby_board_frozen();
 
+-- Core saves a change only if the board's updated_at is still the one it
+-- read. The database sets it, once the row is locked, so that no two changes
+-- share one, whatever the writers' clocks say.
+CREATE FUNCTION public.league_lobby_board_touched() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.updated_at = clock_timestamp();
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER league_lobby_boards_touched
+    BEFORE UPDATE ON public.league_lobby_boards
+    FOR EACH ROW EXECUTE FUNCTION public.league_lobby_board_touched();
+
 -- Publishing writes the round's record, in the same transaction.
 CREATE FUNCTION public.league_lobby_board_record() RETURNS trigger
     LANGUAGE plpgsql AS $$
