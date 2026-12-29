@@ -49,7 +49,8 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 ## Seed by ELO
 
 - Re-sorts the round by combined ELO, strongest in Lobby 1, after asking. Teams already in a lobby keep a place, but may move within their lobby or to another one. They never go back to a list.
-- Unsorted (accepted) teams then fill the spots left, strongest first. Teams that don't fit stay unsorted. Waitlisted and pending teams are only seeded if they're already placed.
+- Fills the remaining spots with unplaced accepted and pending teams, strongest first. Teams that don't fit stay on their lists. Waitlisted teams are included only if already placed. Rejected and dropped teams are never used to fill a spot.
+- Unplaced teams with no ELO are left out, and admins place them by hand.
 - A placed team that has dropped or been rejected is re-sorted like the others, and stays flagged until an admin moves it.
 - A placed team with no ELO stays in its lobby; the others are sorted around it.
 - Refused while someone else is holding a team.

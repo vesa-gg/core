@@ -1189,11 +1189,16 @@ describe("LobbyBoardService", () => {
       expect(repo.log.some((e) => e.action === "seed")).toBe(false);
     });
 
-    it("fills the lobbies with accepted teams by ELO, keeping placed teams placed", async () => {
+    it("fills the lobbies with accepted and pending teams by ELO, keeping placed teams placed", async () => {
       repo.teams.push(
         team("gone", 99999, { teamStatus: "dropped" }),
         team("wait", 99999, { reviewStatus: "waitlisted" }),
-        ...Array.from({ length: 40 }, (_, i) => team(`x${i}`, 100 + i)),
+        team("unknown", null),
+        ...Array.from({ length: 40 }, (_, i) =>
+          team(`x${i}`, 100 + i, {
+            reviewStatus: i % 2 ? "accepted" : "pending",
+          }),
+        ),
       );
       await service.setLobbyCount(alice, BOARD, 2);
       await move(alice, "wait", 2);
@@ -1202,6 +1207,7 @@ describe("LobbyBoardService", () => {
       expect(repo.lobby(1).slice(0, 5)).toEqual(["wait", "a", "b", "c", "d"]);
       expect(repo.lobby(2)).toHaveLength(20);
       expect(repo.where("gone")).toBeNull();
+      expect(repo.where("unknown")).toBeNull();
       expect(repo.log.at(-1)).toMatchObject({
         action: "seed",
         details: result,

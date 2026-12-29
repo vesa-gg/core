@@ -94,6 +94,13 @@ export function teamList(
   }
 }
 
+/** The teams the suggested lobby count and seeding are for. */
+function isAcceptedOrPending(
+  team: Pick<LobbyBoardTeam, "teamStatus" | "reviewStatus">,
+): boolean {
+  return ["unsorted", "pending"].includes(teamList(team));
+}
+
 /** Whether a team can be put in a lobby: every team but rejected and dropped ones. */
 export function isPlaceable(
   team: Pick<LobbyBoardTeam, "teamStatus" | "reviewStatus">,
@@ -468,9 +475,9 @@ export interface SeedPlacement {
  *
  * - Teams already in a lobby keep a place, whatever their status, but may
  *   move. With more of them than the lobbies hold, the last lobby overfills.
- * - Accepted teams that aren't in one take the spots left, strongest first.
- *   The rest of them stay unsorted (`left`), and so do waitlisted and pending
- *   teams.
+ * - Accepted and pending teams that aren't in one take the spots left,
+ *   strongest first; `left` counts those that don't fit. Teams with no ELO
+ *   are left out, for admins to place by hand.
  * - A placed team with no ELO stays in its lobby, at the same place in it as
  *   far as possible; the others are sorted around it.
  */
@@ -494,7 +501,12 @@ export function seedByElo(
   );
   const spots = room.reduce((sum, n) => sum + n, 0) - movable.length;
   const waiting = teams
-    .filter((team) => !placed.has(team.teamId) && teamList(team) === "unsorted")
+    .filter(
+      (team) =>
+        !placed.has(team.teamId) &&
+        isAcceptedOrPending(team) &&
+        team.combinedElo !== null,
+    )
     .sort(compareTeamsBySkill);
   const added = waiting.slice(0, Math.max(0, spots));
   const queue = [...movable, ...added]
@@ -528,9 +540,7 @@ export function seedByElo(
 export function suggestedLobbyCount(
   teams: Pick<LobbyBoardTeam, "teamStatus" | "reviewStatus">[],
 ): number {
-  const counted = teams.filter((team) =>
-    ["unsorted", "pending"].includes(teamList(team)),
-  ).length;
+  const counted = teams.filter(isAcceptedOrPending).length;
   return Math.min(MAX_LOBBIES, Math.max(1, Math.floor(counted / LOBBY_SIZE)));
 }
 

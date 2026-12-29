@@ -87,9 +87,9 @@ export interface ClaimResult {
 export interface SeedResult {
   /** Every team in a lobby after seeding. */
   placed: number;
-  /** Accepted teams the seed brought in from the unsorted list. */
+  /** Accepted and pending teams the seed brought in from their lists. */
   added: number;
-  /** Accepted teams that didn't fit in the lobbies and stay unsorted. */
+  /** Accepted and pending teams with an ELO that didn't fit in the lobbies. */
   left: number;
   lobbyCount: number;
 }
@@ -654,8 +654,8 @@ export class LobbyBoardService {
 
   /**
    * Re-sorts the round by combined ELO and fills the spots left with accepted
-   * teams (rules: seedByElo in the models). Refused while anyone else holds a
-   * team. When the board changes meanwhile, it sorts again from the new board.
+   * and pending teams (rules: seedByElo in the models). Refused while anyone
+   * else holds a team. When the board changes meanwhile, it sorts again from the new board.
    */
   async seedByElo(actor: Actor, boardId: string): Promise<SeedResult> {
     await this.requireAdmin(actor);

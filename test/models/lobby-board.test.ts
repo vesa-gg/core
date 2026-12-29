@@ -299,7 +299,7 @@ describe("seedByElo", () => {
     expect(seed.placements[20]).toEqual(placed("t20", "l2"));
   });
 
-  it("only brings in accepted teams; unknown ELO goes last, in signup order", () => {
+  it("brings in accepted and pending teams by ELO, and leaves out teams with none", () => {
     const seed = seedByElo(
       [
         team("low", 3000),
@@ -307,14 +307,14 @@ describe("seedByElo", () => {
         team("dropped", 9999, { teamStatus: "dropped" }),
         team("rejected", 9999, { reviewStatus: "rejected" }),
         team("waiting", 9999, { reviewStatus: "waitlisted" }),
-        team("undecided", 9999, { reviewStatus: "pending" }),
-        team("late", null, { submittedAt: "2026-12-05T00:00:00Z" }),
-        team("early", null, { submittedAt: "2026-12-02T00:00:00Z" }),
+        team("undecided", 5000, { reviewStatus: "pending" }),
+        team("unknown", null),
+        team("unknown pending", null, { reviewStatus: "pending" }),
       ],
       lobbies(1),
       [],
     );
-    expect(inLobby(seed, "l1")).toEqual(["top", "low", "early", "late"]);
+    expect(inLobby(seed, "l1")).toEqual(["top", "undecided", "low"]);
     expect(seed.left).toBe(0);
   });
 
