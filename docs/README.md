@@ -43,6 +43,6 @@ There's no 0010: it was dropped before it was merged.
 
 ## Adding a feature or a doc
 
-Follow the [feature workflow](feature-workflow.md). It says which docs a piece of work needs, what goes in each, and who signs them off before code.
+Follow the [feature workflow](feature-workflow.md). It says which docs a piece of work needs, what goes in each, and who signs them off before code. How something looks on the website or in the bot [doesn't go in core's docs](feature-workflow.md#what-belongs-in-cores-docs).
 
 Other design notes (`auth-design.md`, `league-applications-plan.md`, `vesa-backend-migration-plan.md`, `REVIEWING.md`) are at core's repo root and aren't shipped in the package.

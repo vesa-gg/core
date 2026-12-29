@@ -10,7 +10,14 @@ How a feature goes from an idea to code, for anyone building one, with or withou
 | Small feature | Yes | No, the brief lists its few rules | Only for a real choice |
 | Big feature | Yes | Yes, once the brief passes about a page and a half or needs a table of rules | Only for a real choice |
 
-Rules core covers are documented here, in core. A decision that's only about one client (the website or the bot) goes in that repo's `docs/adr/`.
+### What belongs in core's docs
+
+**Core's docs say what is presented, not how.** Data, permissions and rules belong here, including what someone can see and do. Layout, columns, sorting and filter controls, buttons, wording on screen and navigation belong in the docs of the repo that shows them: the website or the bot.
+
+- **Belongs in core:** "Reviewers see which players are also on another active team."
+- **Belongs in the client:** "A blue label under the team name shows it, and clicking the label opens the other team."
+
+A feature that needs both gets a brief in each repo, linked to each other. A decision that's only about one client goes in that repo's `docs/adr/`.
 
 ## 1. Brief: is this worth doing?
 
