@@ -371,10 +371,25 @@ describe("seedByElo", () => {
 });
 
 describe("suggestedLobbyCount", () => {
+  const teams = (count: number, overrides: Partial<LobbyBoardTeam> = {}) =>
+    Array.from({ length: count }, (_, i) => team(`t${i}`, 1000, overrides));
+
   it("is the number of full lobbies, at least one", () => {
-    expect(suggestedLobbyCount(185)).toBe(9);
-    expect(suggestedLobbyCount(0)).toBe(1);
-    expect(suggestedLobbyCount(5000)).toBe(50);
+    expect(suggestedLobbyCount(teams(185))).toBe(9);
+    expect(suggestedLobbyCount([])).toBe(1);
+    expect(suggestedLobbyCount(teams(5000))).toBe(50);
+  });
+
+  it("counts accepted and pending teams, and no others", () => {
+    expect(
+      suggestedLobbyCount([
+        ...teams(30),
+        ...teams(30, { reviewStatus: "pending" }),
+        ...teams(40, { reviewStatus: "waitlisted" }),
+        ...teams(40, { reviewStatus: "rejected" }),
+        ...teams(40, { reviewStatus: "pending", teamStatus: "dropped" }),
+      ]),
+    ).toBe(3);
   });
 });
 

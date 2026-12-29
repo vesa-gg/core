@@ -35,7 +35,7 @@ export interface LobbyBoardPlayer {
   playerId: string;
   displayName: string;
   discordId: string;
-  /** ELO recorded at signup, else the player's current ELO, else null. */
+  /** The player's current ELO, not the one saved at signup. Null when they have none. */
   elo: number | null;
   apexRank: string | null;
   platform: string | null;
@@ -522,14 +522,16 @@ export function seedByElo(
 
 /**
  * The lobby count to start a season with: as many full lobbies as the
- * accepted teams fill, at least one. Only a starting point; Head of League
- * sets the real count, usually lower, to keep a healthy waitlist.
+ * accepted and pending teams fill, at least one. Only a starting point; Head
+ * of League sets the real count, usually lower, to keep a healthy waitlist.
  */
-export function suggestedLobbyCount(acceptedTeams: number): number {
-  return Math.min(
-    MAX_LOBBIES,
-    Math.max(1, Math.floor(acceptedTeams / LOBBY_SIZE)),
-  );
+export function suggestedLobbyCount(
+  teams: Pick<LobbyBoardTeam, "teamStatus" | "reviewStatus">[],
+): number {
+  const counted = teams.filter((team) =>
+    ["unsorted", "pending"].includes(teamList(team)),
+  ).length;
+  return Math.min(MAX_LOBBIES, Math.max(1, Math.floor(counted / LOBBY_SIZE)));
 }
 
 /**

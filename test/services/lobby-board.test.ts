@@ -494,11 +494,14 @@ describe("LobbyBoardService", () => {
       );
     });
 
-    it("makes placement day 1 on first load, suggesting a lobby per 20 accepted teams", async () => {
+    it("makes placement day 1 on first load, suggesting a lobby per 20 accepted or pending teams", async () => {
       repo.boards = [];
       repo.log = [];
       repo.teams = [
-        ...Array.from({ length: 41 }, (_, i) => team(`t${i}`, 1000 + i)),
+        ...Array.from({ length: 21 }, (_, i) => team(`t${i}`, 1000 + i)),
+        ...Array.from({ length: 20 }, (_, i) =>
+          team(`p${i}`, 1000, { reviewStatus: "pending" }),
+        ),
         ...Array.from({ length: 30 }, (_, i) =>
           team(`w${i}`, 1000, { reviewStatus: "waitlisted" }),
         ),

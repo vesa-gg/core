@@ -21,7 +21,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 
 ## Lobbies
 
-- Each round has its own lobby count, which carries over to the next round. Head of League sets it. The board suggests one lobby per 20 accepted teams, and shows a table of counts with spots and teams left waiting (counting teams that signed up, except dropped and rejected ones). The real count is usually lower, to keep a healthy waitlist.
+- Each round has its own lobby count, which carries over to the next round. Head of League sets it. The suggested lobby count is one lobby per 20 teams that are accepted or pending. The board also shows a table of counts with spots and teams left waiting (counting teams that signed up, except dropped and rejected ones). The real count is usually lower, to keep a healthy waitlist.
 - A lobby holds 20 teams. A fuller lobby shows a red count but isn't blocked.
 - Lobbies are in order, the strongest first. Each lobby has a **name** and the **division it counts as** ([sub requests](sub-requests.md#sending-a-request-shared) use it). Head of League can set both. By default, placement lobbies are named "Lobby N" and final ones "Division N", and the Nth lobby counts as Division N, capped at Division 8, core's lowest.
 - When a round is copied, default names change to suit it: "Lobby 2" becomes "Division 2" in Final divisions, and "Division 2" becomes "Lobby 2" if a placement round is copied from it. Names Head of League chose stay, and so do the divisions lobbies count as.
@@ -32,6 +32,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 ## Who is on the board
 
 - Every team that signed up for the season is on the board. Teams not in a lobby are listed in signup order, not by ELO, since ELO is often missing when sorting starts. They're grouped as **Unsorted** (accepted), **Waitlist**, **Pending**, **Rejected** and **Dropped**.
+- A team's combined ELO uses each player's current ELO when the board is read, not the ELO saved at signup.
 - Accepted, waitlisted and pending teams can be placed. Rejected and dropped teams can't.
 - A placed team keeps its review status badge. If its status changes (on the review page) or it drops, it stays where it is, flagged, until an admin moves it. A dropped or rejected team goes back to its list when the next round is copied.
 - A season with no application form has no review statuses: every team that hasn't dropped is Unsorted.

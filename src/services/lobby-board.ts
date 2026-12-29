@@ -165,16 +165,13 @@ export class LobbyBoardService {
     let { rounds, placementDays } = await this.repo.getRounds(seasonId);
     if (rounds.length === 0) {
       const { kind, matchDayId } = nextLobbyRound([], placementDays)!;
-      const accepted = season.teams.filter(
-        (team) => teamList(team) === "unsorted",
-      ).length;
       await this.repo.createRound(
         {
           seasonId,
           round: 1,
           kind,
           matchDayId,
-          lobbies: addLobbies([], kind, suggestedLobbyCount(accepted)).map(
+          lobbies: addLobbies([], kind, suggestedLobbyCount(season.teams)).map(
             (lobby) => ({ ...lobby, teams: [] }),
           ),
         },
