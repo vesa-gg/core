@@ -75,6 +75,7 @@ describe("LeagueApplicationService", () => {
       additionalComments: "",
       players: [],
       returningPlayers: 0,
+      averagePreviousDivision: null,
       ...overrides,
     };
   }

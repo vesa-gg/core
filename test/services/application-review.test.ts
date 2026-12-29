@@ -64,6 +64,7 @@ const stored = (
   additionalComments: "",
   players: [],
   returningPlayers: 0,
+  averagePreviousDivision: null,
   ...overrides,
 });
 
@@ -460,6 +461,9 @@ describe("Application review", () => {
       await expect(service.listComments(admin, "owls")).rejects.toThrow(
         LeagueApplicationAccessError,
       );
+      await expect(service.listSeasonComments(admin, "s1")).rejects.toThrow(
+        LeagueApplicationAccessError,
+      );
       await expect(
         service.getApplicationForReview(admin, "owls"),
       ).rejects.toThrow(LeagueApplicationAccessError);
@@ -473,6 +477,7 @@ describe("Application review", () => {
         () => service.addComment(reviewer, "owls", "Hi"),
         () => service.deleteComment(reviewer, "c1"),
         () => service.listComments(admin, "owls"),
+        () => service.listSeasonComments(admin, "s1"),
         () => service.getReviewLog(admin, "owls"),
         () => service.getSignupHistory(admin, "owls"),
         () => service.listReviewSeasons(admin),

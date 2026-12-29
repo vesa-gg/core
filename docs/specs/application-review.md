@@ -1,6 +1,6 @@
 # Spec: application review
 
-_Status: approved (2026-12-26) and built. Brief: [application review](../features/application-review.md). Builds on [signup change requests](signup-change-requests.md), which owns review status, `league_team_signup_history` and the "changed since review" flag. ADR: 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), for relaying the live list through the Worker._
+_Status: approved (2026-12-26) and built, except [the spreadsheet](#approved-change-the-spreadsheet) (approved 2026-12-29), whose website part isn't built yet. Brief: [application review](../features/application-review.md). Builds on [signup change requests](signup-change-requests.md), which owns review status, `league_team_signup_history` and the "changed since review" flag. ADR: 0003 in VESAWeb (`docs/adr/0003-live-review-list-is-relayed-by-the-worker.md`), for relaying the live list through the Worker._
 
 ## Who
 
@@ -27,8 +27,9 @@ Core checks the permission on every call. The website only decides what to show.
 
 - **Team and players**, first, because they're entered on the signup form's own first step rather than as application questions:
   - Competitive Experience, Scheduling Conflicts and Anything Else?, under the names the signup form uses.
-  - For each player: Rank, Previous VESA Division, Previous Season Team Name, Platform, Overstat Link, and ELO. The ELO is the player's current one, not the copy saved at signup.
+  - For each player: Rank, Previous VESA Division, Previous Season Team Name, Platform and Overstat Link.
   - How many of the three are returning players: those whose Previous VESA Division isn't "None", counted as on the signup sheet.
+  - Their average previous division: over returning players only, with Division 1 the strongest, and none when nobody is returning. Core doesn't round it, so teams sort on the exact value; the page shows one decimal.
 - Answers in form order, with follow-ups shown only when their condition is met (same rules as My Application).
 - What changed since the last review, its previous status, and the team's full signup history: as defined in [signup change requests](signup-change-requests.md#review-status-and-history). This spec doesn't change those rules.
 - Comments and the review log, merged with the submission and the signup history into one timeline, oldest first.
@@ -102,6 +103,19 @@ One migration, `1797000000500_league_application_reviews`:
 - `league_application_review_log`, as above.
 - `league_application_comments`: team, author, body, `created_at`, `deleted_at`. A check keeps the two in step: a comment has text or a `deleted_at`, never both or neither.
 - Hasura metadata for the new columns, tables and relationships.
+
+## Approved change: the spreadsheet
+
+_Approved (2026-12-29). Core's part is built, the website's isn't yet. The rules are in the [brief](../features/application-review-spreadsheet.md); once the website is built, they replace the rules here that they change._
+
+- Two sheets replace [the review list](#the-review-list), and each application opens on its own page.
+- The VESA affinity score isn't shown anywhere, and nothing sorts by it. [Setting a review](#setting-a-review) sends the stored score back unchanged, so none is lost.
+- Notes and comments show in the sheets, and the search covers both.
+
+How the page gets the text:
+
+- It loads every comment of the season at once (`listSeasonComments`), without deleted ones or teams that have dropped. Notes already come with the applications.
+- The live list still carries no text, because it sends every team again on each change. When a team's `commentsChangedAt` moves, the page loads that team's comments again; when its `reviewedAt` moves, that application, for its note.
 
 ## Rules and edge cases
 

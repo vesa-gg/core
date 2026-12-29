@@ -188,12 +188,7 @@ describe("LeagueApplicationRepository", () => {
     expect(lastQuery()).toContain('changed_by_player_id: "p1"');
   });
 
-  const playerRow = (
-    n: string,
-    division: string,
-    lastTeam: string | null,
-    elo: number | string | null,
-  ) => ({
+  const playerRow = (n: string, division: string, lastTeam: string | null) => ({
     apex_rank: "Masters",
     platform: "pc",
     prev_season_division: division,
@@ -203,7 +198,6 @@ describe("LeagueApplicationRepository", () => {
       discord_id: `d${n}`,
       display_name: `Player ${n}`,
       overstat_id: n === "3" ? null : `10${n}`,
-      elo,
     },
   });
 
@@ -232,9 +226,9 @@ describe("LeagueApplicationRepository", () => {
           comp_knowledge: "Two years of scrims",
           additional_comments: null,
           league_team_players: [
-            playerRow("1", "Division2", "Old Owls", "1523.5"),
-            playerRow("2", "Division4", null, null),
-            playerRow("3", "None", null, 1200),
+            playerRow("1", "Division2", "Old Owls"),
+            playerRow("2", "Division4", null),
+            playerRow("3", "None", null),
           ],
         },
       },
@@ -253,6 +247,7 @@ describe("LeagueApplicationRepository", () => {
       teamCompKnowledge: "Two years of scrims",
       additionalComments: "",
       returningPlayers: 2,
+      averagePreviousDivision: 3,
     });
     expect(application?.players[0]).toEqual({
       playerId: "p1",
@@ -263,15 +258,7 @@ describe("LeagueApplicationRepository", () => {
       previousSeasonDivision: "Division2",
       previousSeasonTeamName: "Old Owls",
       overstatId: "101",
-      elo: 1523.5,
     });
-    expect(application?.players.map((p) => p.elo)).toEqual([
-      1523.5,
-      null,
-      1200,
-    ]);
-    // The player's current ELO, not the copy on the signup.
-    expect(lastQuery()).toMatch(/player \{[^}]*\belo\b[^}]*\}/);
   });
 
   it("finds a player's applications by Discord ID", async () => {
@@ -280,6 +267,36 @@ describe("LeagueApplicationRepository", () => {
 
     expect(lastQuery()).toContain('discord_id: { _eq: "d1\\"" }');
     expect(lastQuery()).toContain("order_by: { submitted_at: desc }");
+  });
+
+  it("loads a season's comments together, without deleted ones or dropped teams", async () => {
+    customQuerySpy.mockResolvedValue({
+      league_application_comments: [
+        {
+          id: "c1",
+          team_id: "t1",
+          body: "Strong in scrims",
+          created_at: "2026-12-05T00:00:00Z",
+          deleted_at: null,
+          author: { id: "p1", discord_id: "d1", display_name: "Alex" },
+        },
+      ],
+    });
+
+    expect(await repo.listSeasonComments('season"')).toEqual([
+      {
+        id: "c1",
+        teamId: "t1",
+        author: { playerId: "p1", discordId: "d1", name: "Alex" },
+        body: "Strong in scrims",
+        createdAt: "2026-12-05T00:00:00Z",
+        deletedAt: null,
+      },
+    ]);
+    expect(lastQuery()).toContain("deleted_at: { _is_null: true }");
+    expect(lastQuery()).toContain(
+      'league_team: { season_id: { _eq: "season\\"" }, status: { _neq: "dropped" } }',
+    );
   });
 
   it("writes a review only on the answers and review the reviewer loaded", async () => {

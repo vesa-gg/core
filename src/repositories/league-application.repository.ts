@@ -19,7 +19,11 @@ import {
   ReviewBoardRow,
   ReviewLogEntry,
 } from "../models/league-application";
-import { countReturningPlayers, VesaDivision } from "../models/league-models";
+import {
+  averagePreviousDivision,
+  countReturningPlayers,
+  VesaDivision,
+} from "../models/league-models";
 import { LeagueTeamRoster } from "../models/league-teams";
 import { SignupEditRequest } from "./league-data.repository";
 import {
@@ -49,6 +53,8 @@ export interface StoredLeagueApplication extends LeagueApplicationReviewView {
   players: ApplicationPlayer[];
   /** Counted as the signup sheet counts it. */
   returningPlayers: number;
+  /** Not rounded; null without returning players. */
+  averagePreviousDivision: number | null;
 }
 
 interface QuestionRow {
@@ -93,7 +99,6 @@ interface ApplicationRow {
       prev_season_team_name: string | null;
       player: ReviewerRow & {
         overstat_id: string | null;
-        elo: number | string | null;
       };
     }[];
   };
@@ -133,7 +138,7 @@ const APPLICATION_FIELDS = `
     additional_comments
     league_team_players(order_by: { slot: asc }) {
       apex_rank platform prev_season_division prev_season_team_name
-      player { ${REVIEWER_FIELDS} overstat_id elo }
+      player { ${REVIEWER_FIELDS} overstat_id }
     }
   }
 `;
@@ -606,6 +611,26 @@ export class LeagueApplicationRepository {
     return result.league_application_comments.map(toComment);
   }
 
+  /** Without deleted comments, or teams that have dropped. */
+  async listSeasonComments(
+    seasonId: string,
+  ): Promise<LeagueApplicationComment[]> {
+    const result = (await this.db.customQuery(`
+      query ListSeasonApplicationComments {
+        league_application_comments(
+          where: {
+            deleted_at: { _is_null: true }
+            application: { league_team: { season_id: { _eq: ${gqlLiteral(seasonId)} }, status: { _neq: "dropped" } } }
+          }
+          order_by: [{ created_at: asc }, { id: asc }]
+        ) {
+          ${COMMENT_FIELDS}
+        }
+      }
+    `)) as unknown as { league_application_comments: CommentRow[] };
+    return result.league_application_comments.map(toComment);
+  }
+
   async addComment(
     teamId: string,
     authorPlayerId: string,
@@ -738,6 +763,9 @@ function toQuestionRow(
 }
 
 function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
+  const previousDivisions = row.league_team.league_team_players.map(
+    (p) => VesaDivision[p.prev_season_division as keyof typeof VesaDivision],
+  );
   return {
     teamId: row.team_id,
     formId: row.form_id,
@@ -769,13 +797,8 @@ function toStoredApplication(row: ApplicationRow): StoredLeagueApplication {
       previousSeasonDivision: p.prev_season_division,
       previousSeasonTeamName: p.prev_season_team_name,
       overstatId: p.player.overstat_id,
-      elo: toScore(p.player.elo),
     })),
-    returningPlayers: countReturningPlayers(
-      row.league_team.league_team_players.map(
-        (p) =>
-          VesaDivision[p.prev_season_division as keyof typeof VesaDivision],
-      ),
-    ),
+    returningPlayers: countReturningPlayers(previousDivisions),
+    averagePreviousDivision: averagePreviousDivision(previousDivisions),
   };
 }

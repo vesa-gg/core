@@ -422,6 +422,19 @@ export class LeagueApplicationService {
     return this.repository.listComments(teamId);
   }
 
+  /**
+   * Every comment on a season's applications, oldest first, without deleted
+   * ones or teams that have dropped. The live list's `commentsChangedAt` says
+   * whose comments to load again after that.
+   */
+  async listSeasonComments(
+    actor: PermissionSubject,
+    seasonId: string,
+  ): Promise<LeagueApplicationComment[]> {
+    await this.requireReviewer(actor);
+    return this.repository.listSeasonComments(seasonId);
+  }
+
   async addComment(
     actor: Actor,
     teamId: string,
