@@ -40,7 +40,7 @@ describe("LobbyBoardRepository", () => {
               slot: 1,
               apex_rank: "Master",
               platform: "PC",
-              prev_season_division: "Div 1",
+              prev_season_division: "Division1",
               player: {
                 id: "p1",
                 display_name: "One",
@@ -52,7 +52,7 @@ describe("LobbyBoardRepository", () => {
               slot: 2,
               apex_rank: "Diamond",
               platform: "PC",
-              prev_season_division: "Div 2",
+              prev_season_division: "Division4",
               player: {
                 id: "p2",
                 display_name: "Two",
@@ -64,7 +64,7 @@ describe("LobbyBoardRepository", () => {
               slot: 3,
               apex_rank: "Gold",
               platform: "PSN",
-              prev_season_division: "N/A",
+              prev_season_division: "None",
               player: {
                 id: "p3",
                 display_name: "Three",
@@ -108,7 +108,10 @@ describe("LobbyBoardRepository", () => {
       // Scaled up from the two players' ELO that's known.
       combinedElo: 4350,
       eloKnown: 2,
+      averagePreviousDivision: 2.5,
     });
+    // Nobody on it to average.
+    expect(teams[1].averagePreviousDivision).toBeNull();
     expect(teams[0].players.map((p) => p.elo)).toEqual([1700, 1200, null]);
     // Current ELO only: the one saved at signup isn't even read.
     expect(lastQuery()).toContain("slot apex_rank");

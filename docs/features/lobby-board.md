@@ -29,7 +29,7 @@ Sorting teams into lobbies by skill is the slowest part of setting up a season. 
 
 **Nice to have**
 
-- Seed by ELO, as a starting draft.
+- Seed by ELO or by previous division, as a starting draft.
 - Export a lobby or all of them for Google Sheets.
 - Copy a published lobby's Discord IDs for the bot's `/role-assign` command.
 - A hint for which lobby a team fits by ELO.

@@ -16,6 +16,7 @@ import {
   rankBetween,
   roundLabel,
   seedByElo,
+  seedByPreviousDivision,
   sortLobbies,
   suggestedLobbyCount,
   teamList,
@@ -33,6 +34,7 @@ const team = (
   affinityScore: null,
   combinedElo: elo,
   eloKnown: elo === null ? 0 : 3,
+  averagePreviousDivision: null,
   players: [],
   submittedAt: "2026-12-01T00:00:00Z",
   ...overrides,
@@ -367,6 +369,71 @@ describe("seedByElo", () => {
     expect(inLobby(seed, "l1")).toHaveLength(20);
     expect(inLobby(seed, "l2")).toHaveLength(23);
     expect(seed).toMatchObject({ added: 0, left: 1 });
+  });
+});
+
+describe("seedByPreviousDivision", () => {
+  // Its rules are seedByElo's, tested above. ELO is set to the opposite here, so it can't be what sorts.
+  const from = (
+    teamId: string,
+    division: number | null,
+    overrides: Partial<LobbyBoardTeam> = {},
+  ) =>
+    team(teamId, division === null ? 9999 : division * 1000, {
+      averagePreviousDivision: division,
+      ...overrides,
+    });
+  const at = (teamId: string, lobbyId: string, rank: number) => ({
+    teamId,
+    lobbyId,
+    rank,
+  });
+  const ids = (
+    seed: ReturnType<typeof seedByPreviousDivision>,
+    lobbyId: string,
+  ) => lobbyOrder(seed.placements, lobbyId).map((p) => p.teamId);
+
+  it("puts the lowest average first, ties in signup order, and leaves out teams with no returning players", () => {
+    const seed = seedByPreviousDivision(
+      [
+        from("fourth", 4),
+        from("late", 2.5, { submittedAt: "2026-12-05T00:00:00Z" }),
+        from("early", 2.5, { submittedAt: "2026-12-02T00:00:00Z" }),
+        from("first", 1, { reviewStatus: "pending" }),
+        from("third", 8 / 3),
+        from("new", null),
+        from("new pending", null, { reviewStatus: "pending" }),
+        from("dropped", 1, { teamStatus: "dropped" }),
+        from("rejected", 1, { reviewStatus: "rejected" }),
+        from("waiting", 1, { reviewStatus: "waitlisted" }),
+      ],
+      lobbies(1),
+      [],
+    );
+    expect(ids(seed, "l1")).toEqual([
+      "first",
+      "early",
+      "late",
+      "third",
+      "fourth",
+    ]);
+    expect(seed).toMatchObject({ added: 5, left: 0, noReturning: 2 });
+  });
+
+  it("re-sorts placed teams, but keeps one with no returning players in its lobby", () => {
+    const seed = seedByPreviousDivision(
+      [
+        from("a", 7),
+        from("new", null),
+        from("b", 1, { reviewStatus: "waitlisted" }),
+        ...Array.from({ length: 40 }, (_, i) => from(`x${i}`, 3)),
+      ],
+      lobbies(2),
+      [at("a", "l1", 1), at("new", "l1", 2), at("b", "l2", 1)],
+    );
+    expect(ids(seed, "l1").slice(0, 3)).toEqual(["b", "new", "x0"]);
+    expect(ids(seed, "l2").at(-1)).toBe("a");
+    expect(seed).toMatchObject({ added: 37, left: 3, noReturning: 0 });
   });
 });
 

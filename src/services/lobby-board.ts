@@ -27,6 +27,8 @@ import {
   RANK_STEP,
   rankBetween,
   seedByElo,
+  seedByPreviousDivision,
+  SeedPlacement,
   sortLobbies,
   suggestedLobbyCount,
   TeamLobbyDivision,
@@ -84,16 +86,26 @@ export interface ClaimResult {
   claim: LobbyClaim;
 }
 
-export interface SeedResult {
+interface SeedCounts {
   /** Every team in a lobby after seeding. */
   placed: number;
   /** Accepted and pending teams the seed brought in from their lists. */
   added: number;
-  /** Accepted and pending teams with an ELO that didn't fit in the lobbies. */
+  /** Accepted and pending teams that could be sorted but didn't fit in the lobbies. */
   left: number;
+  lobbyCount: number;
+}
+
+export interface SeedResult extends SeedCounts {
   /** Accepted and pending teams left out for having no ELO, to place by hand. */
   noElo: number;
-  lobbyCount: number;
+}
+
+export interface PreviousDivisionSeedResult extends SeedCounts {
+  /** What the round was sorted by; a log entry without it was by ELO. */
+  by: "previousDivision";
+  /** Accepted and pending teams left out for having no returning players, to place by hand. */
+  noReturning: number;
 }
 
 export interface LobbiesResult {
@@ -660,6 +672,25 @@ export class LobbyBoardService {
    * else holds a team. When the board changes meanwhile, it sorts again from the new board.
    */
   async seedByElo(actor: Actor, boardId: string): Promise<SeedResult> {
+    return this.seed(actor, boardId, seedByElo);
+  }
+
+  /** The same by average previous division, for when players' ELO isn't known. */
+  async seedByPreviousDivision(
+    actor: Actor,
+    boardId: string,
+  ): Promise<PreviousDivisionSeedResult> {
+    return this.seed(actor, boardId, (...board) => ({
+      by: "previousDivision" as const,
+      ...seedByPreviousDivision(...board),
+    }));
+  }
+
+  private async seed<T extends { placements: SeedPlacement[] }>(
+    actor: Actor,
+    boardId: string,
+    sort: (...board: Parameters<typeof seedByElo>) => T,
+  ): Promise<Omit<T, "placements"> & { placed: number; lobbyCount: number }> {
     await this.requireAdmin(actor);
     return this.retry(SEED_TRIES, async () => {
       const board = await this.draftBoard(boardId);
@@ -674,16 +705,14 @@ export class LobbyBoardService {
         );
       }
       const teams = await this.seasonTeams(board.seasonId);
-      const { placements, added, left, noElo } = seedByElo(
+      const { placements, ...counts } = sort(
         teams,
         board.lobbies,
         board.placements,
       );
       const result = {
         placed: placements.length,
-        added,
-        left,
-        noElo,
+        ...counts,
         lobbyCount: board.lobbies.length,
       };
       const saved = await this.write(() =>

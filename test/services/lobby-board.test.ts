@@ -61,6 +61,7 @@ const team = (
   affinityScore: null,
   combinedElo,
   eloKnown: 3,
+  averagePreviousDivision: null,
   players: [],
   submittedAt: "2026-12-01T00:00:00Z",
   ...overrides,
@@ -1234,6 +1235,50 @@ describe("LobbyBoardService", () => {
       await expect(service.seedByElo(player, BOARD)).rejects.toBeInstanceOf(
         UnauthorizedError,
       );
+    });
+  });
+
+  describe("seedByPreviousDivision", () => {
+    beforeEach(() => {
+      setTeam("a", { averagePreviousDivision: 5 });
+      setTeam("b", { averagePreviousDivision: 1.5 });
+      setTeam("c", { averagePreviousDivision: 3 });
+      setTeam("d", { averagePreviousDivision: null });
+    });
+
+    it("sorts by previous division and logs what it sorted by", async () => {
+      await move(alice, "a", 1);
+      const result = {
+        by: "previousDivision",
+        placed: 3,
+        added: 2,
+        left: 0,
+        noReturning: 1,
+        lobbyCount: repo.board.lobbies.length,
+      };
+      expect(await service.seedByPreviousDivision(bob, BOARD)).toEqual(result);
+      expect(repo.lobby(1)).toEqual(["b", "c", "a"]);
+      expect(repo.where("d")).toBeNull();
+      expect(repo.log.at(-1)).toMatchObject({
+        action: "seed",
+        details: result,
+      });
+    });
+
+    it("sorts again when a team moves meanwhile, and waits for a held one", async () => {
+      repo.beforeSave = () => move(bob, "d", 1);
+      await service.seedByPreviousDivision(alice, BOARD);
+      expect(repo.lobby(1)).toEqual(["d", "b", "c", "a"]);
+      await service.claimTeam(bob, BOARD, "a");
+      await expect(
+        service.seedByPreviousDivision(alice, BOARD),
+      ).rejects.toThrow("Bob is moving a team");
+    });
+
+    it("is for league admins only", async () => {
+      await expect(
+        service.seedByPreviousDivision(player, BOARD),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
     });
   });
 
