@@ -1,3 +1,4 @@
+import { averagePreviousDivision, VesaDivision } from "../models/league-models";
 import { DB } from "../db/db";
 import { GqlInput, gqlLiteral } from "../db/graphql-literal";
 import { ApplicationReviewStatus } from "../models/league-application";
@@ -985,6 +986,10 @@ function toNumber(value: number | string | null | undefined): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
+function toDivision(name: string | null): VesaDivision {
+  return VesaDivision[name as keyof typeof VesaDivision] ?? VesaDivision.None;
+}
+
 function toTeam(row: TeamRow, takesApplications: boolean): LobbyBoardTeam {
   const players = row.league_team_players.map((member) => ({
     playerId: member.player.id,
@@ -1003,6 +1008,9 @@ function toTeam(row: TeamRow, takesApplications: boolean): LobbyBoardTeam {
     reviewStatus: application?.review_status ?? null,
     affinityScore: toNumber(application?.vesa_affinity_score),
     ...combinedElo(players.map((player) => player.elo)),
+    averagePreviousDivision: averagePreviousDivision(
+      players.map((player) => toDivision(player.prevSeasonDivision)),
+    ),
     players,
     submittedAt: row.submitted_at,
   };

@@ -3,7 +3,7 @@
  * skill, the strongest first, several at once. Rules: docs/specs/lobby-board.md.
  *
  * This file holds the shapes and the pure rules the service and the website
- * share: rounds, team lists, rank arithmetic, lobby defaults and ELO seeding.
+ * share: rounds, team lists, rank arithmetic, lobby defaults and seeding.
  */
 import { ApplicationReviewStatus } from "./league-application";
 import {
@@ -59,6 +59,8 @@ export interface LobbyBoardTeam {
   combinedElo: number | null;
   /** How many of the players have a known ELO. */
   eloKnown: number;
+  /** averagePreviousDivision of the players: 1 is the strongest, null when nobody has played before. */
+  averagePreviousDivision: number | null;
   players: LobbyBoardPlayer[];
   submittedAt: string;
 }
@@ -452,6 +454,22 @@ export function compareTeamsBySkill(
   return compareSignupOrder(a, b);
 }
 
+/**
+ * Lowest average previous division first, Division 1 being the strongest;
+ * teams with no returning players last. Ties go in signup order.
+ */
+export function compareTeamsByPreviousDivision(
+  a: LobbyBoardTeam,
+  b: LobbyBoardTeam,
+): number {
+  if (a.averagePreviousDivision !== b.averagePreviousDivision) {
+    if (a.averagePreviousDivision === null) return 1;
+    if (b.averagePreviousDivision === null) return -1;
+    return a.averagePreviousDivision - b.averagePreviousDivision;
+  }
+  return compareSignupOrder(a, b);
+}
+
 /** Signup order: first to sign up first. */
 export function compareSignupOrder(
   a: { submittedAt: string; teamName: string },
@@ -469,18 +487,7 @@ export interface SeedPlacement {
   rank: number;
 }
 
-/**
- * Re-sorts a round by combined ELO, the strongest in the first lobby,
- * LOBBY_SIZE to a lobby.
- *
- * - Teams already in a lobby keep a place, whatever their status, but may
- *   move. With more of them than the lobbies hold, the last lobby overfills.
- * - Accepted and pending teams that aren't in one take the spots left,
- *   strongest first; `left` counts those that don't fit. Teams with no ELO
- *   are left out, for admins to place by hand; `noElo` counts them.
- * - A placed team with no ELO stays in its lobby, at the same place in it as
- *   far as possible; the others are sorted around it.
- */
+/** Re-sorts a round by combined ELO (rules: seedLobbies). `noElo` counts the teams left out for having none. */
 export function seedByElo(
   teams: LobbyBoardTeam[],
   lobbies: BoardLobby[],
@@ -491,13 +498,73 @@ export function seedByElo(
   left: number;
   noElo: number;
 } {
+  const { unrated, ...seed } = seedLobbies(
+    teams,
+    lobbies,
+    placements,
+    (team) => team.combinedElo !== null,
+    compareTeamsBySkill,
+  );
+  return { ...seed, noElo: unrated };
+}
+
+/**
+ * Re-sorts a round by average previous division (rules: seedLobbies).
+ * `noReturning` counts the teams left out for having no returning players.
+ */
+export function seedByPreviousDivision(
+  teams: LobbyBoardTeam[],
+  lobbies: BoardLobby[],
+  placements: { teamId: string; lobbyId: string; rank: number }[],
+): {
+  placements: SeedPlacement[];
+  added: number;
+  left: number;
+  noReturning: number;
+} {
+  const { unrated, ...seed } = seedLobbies(
+    teams,
+    lobbies,
+    placements,
+    (team) => team.averagePreviousDivision !== null,
+    compareTeamsByPreviousDivision,
+  );
+  return { ...seed, noReturning: unrated };
+}
+
+/**
+ * Re-sorts a round with the strongest teams, by `compare`, in the first lobby,
+ * LOBBY_SIZE to a lobby.
+ *
+ * - Teams already in a lobby keep a place, whatever their status, but may
+ *   move. With more of them than the lobbies hold, the last lobby overfills.
+ * - Accepted and pending teams that aren't in one take the spots left,
+ *   strongest first; `left` counts those that don't fit. Teams that aren't
+ *   rated (no ELO, say) are left out, for admins to place by hand; `unrated`
+ *   counts them.
+ * - A placed team that isn't rated stays in its lobby, at the same place in it as
+ *   far as possible; the others are sorted around it.
+ */
+function seedLobbies(
+  teams: LobbyBoardTeam[],
+  lobbies: BoardLobby[],
+  placements: { teamId: string; lobbyId: string; rank: number }[],
+  isRated: (team: LobbyBoardTeam) => boolean,
+  compare: (a: LobbyBoardTeam, b: LobbyBoardTeam) => number,
+): {
+  placements: SeedPlacement[];
+  added: number;
+  left: number;
+  unrated: number;
+} {
   const byId = new Map(teams.map((team) => [team.teamId, team]));
   const placed = new Set(placements.map((p) => p.teamId));
   const order = sortLobbies(lobbies);
   const pinned = order.map(({ lobbyId }) =>
-    lobbyOrder(placements, lobbyId).flatMap(({ teamId }, index) =>
-      byId.get(teamId)?.combinedElo === null ? [{ teamId, index }] : [],
-    ),
+    lobbyOrder(placements, lobbyId).flatMap(({ teamId }, index) => {
+      const team = byId.get(teamId);
+      return team && !isRated(team) ? [{ teamId, index }] : [];
+    }),
   );
   const pinnedIds = new Set(pinned.flat().map((p) => p.teamId));
   const room = pinned.map((stay) => Math.max(0, LOBBY_SIZE - stay.length));
@@ -508,13 +575,9 @@ export function seedByElo(
   const unplaced = teams.filter(
     (team) => !placed.has(team.teamId) && isAcceptedOrPending(team),
   );
-  const waiting = unplaced
-    .filter((team) => team.combinedElo !== null)
-    .sort(compareTeamsBySkill);
+  const waiting = unplaced.filter(isRated).sort(compare);
   const added = waiting.slice(0, Math.max(0, spots));
-  const queue = [...movable, ...added]
-    .sort(compareTeamsBySkill)
-    .map((team) => team.teamId);
+  const queue = [...movable, ...added].sort(compare).map((team) => team.teamId);
 
   const seeded = order.flatMap(({ lobbyId }, i) => {
     const last = i === order.length - 1;
@@ -532,7 +595,7 @@ export function seedByElo(
     placements: seeded,
     added: added.length,
     left: waiting.length - added.length,
-    noElo: unplaced.length - waiting.length,
+    unrated: unplaced.length - waiting.length,
   };
 }
 

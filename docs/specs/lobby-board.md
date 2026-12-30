@@ -4,7 +4,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 
 ## Who can do what
 
-- **League admins (`league_admin`):** open the board, move teams, undo moves, seed by ELO, export.
+- **League admins (`league_admin`):** open the board, move teams, undo moves, seed by ELO or previous division, export.
 - **Head of League (`manage_seasons`):** also sets each round's lobby count, lobby names and divisions, publishes, reopens and starts the next round.
 - The link to a team's review shows only to someone with `league_application_reviewer`, as the [review spec](application-review.md#opening-a-review-from-the-lobby-board) says.
 - Teams and players can't see the board, and publishing makes nothing public.
@@ -55,6 +55,13 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 - A placed team with no ELO stays in its lobby; the others are sorted around it.
 - Refused while someone else is holding a team.
 - If someone moves a team or changes the lobbies while the seed is running, it saves nothing, reads the board again and re-sorts it, so their change counts. If that happens three times in a row, the seed stops, leaves the board as it is and says "The board changed, try again".
+
+## Seed by previous division
+
+- Re-sorts the round by the team's average previous division, best first, with ties in signup order. The average is the one the [review page](application-review.md) shows: over returning players only, with Division 1 the best.
+- It follows the same rules as Seed by ELO: placed teams keep a place, unplaced accepted and pending teams fill the open spots, and waitlisted teams count only if already placed. Rejected and dropped teams never fill a spot.
+- A team with no returning players stays in its lobby if it's placed, and is left for admins to place by hand if it isn't.
+- It's refused, and tried again, in the same cases as Seed by ELO. The history says which of the two was used.
 
 ## Publish and reopen
 
