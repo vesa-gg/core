@@ -35,7 +35,7 @@ export interface LobbyBoardPlayer {
   playerId: string;
   displayName: string;
   discordId: string;
-  /** ELO recorded at signup, else the player's current ELO, else null. */
+  /** The player's current ELO, not the one saved at signup. Null when they have none. */
   elo: number | null;
   apexRank: string | null;
   platform: string | null;
@@ -92,6 +92,13 @@ export function teamList(
     default:
       return "unsorted";
   }
+}
+
+/** The teams the suggested lobby count and seeding are for. */
+function isAcceptedOrPending(
+  team: Pick<LobbyBoardTeam, "teamStatus" | "reviewStatus">,
+): boolean {
+  return ["unsorted", "pending"].includes(teamList(team));
 }
 
 /** Whether a team can be put in a lobby: every team but rejected and dropped ones. */
@@ -468,9 +475,9 @@ export interface SeedPlacement {
  *
  * - Teams already in a lobby keep a place, whatever their status, but may
  *   move. With more of them than the lobbies hold, the last lobby overfills.
- * - Accepted teams that aren't in one take the spots left, strongest first.
- *   The rest of them stay unsorted (`left`), and so do waitlisted and pending
- *   teams.
+ * - Accepted and pending teams that aren't in one take the spots left,
+ *   strongest first; `left` counts those that don't fit. Teams with no ELO
+ *   are left out, for admins to place by hand; `noElo` counts them.
  * - A placed team with no ELO stays in its lobby, at the same place in it as
  *   far as possible; the others are sorted around it.
  */
@@ -478,7 +485,12 @@ export function seedByElo(
   teams: LobbyBoardTeam[],
   lobbies: BoardLobby[],
   placements: { teamId: string; lobbyId: string; rank: number }[],
-): { placements: SeedPlacement[]; added: number; left: number } {
+): {
+  placements: SeedPlacement[];
+  added: number;
+  left: number;
+  noElo: number;
+} {
   const byId = new Map(teams.map((team) => [team.teamId, team]));
   const placed = new Set(placements.map((p) => p.teamId));
   const order = sortLobbies(lobbies);
@@ -493,8 +505,11 @@ export function seedByElo(
     (team) => placed.has(team.teamId) && !pinnedIds.has(team.teamId),
   );
   const spots = room.reduce((sum, n) => sum + n, 0) - movable.length;
-  const waiting = teams
-    .filter((team) => !placed.has(team.teamId) && teamList(team) === "unsorted")
+  const unplaced = teams.filter(
+    (team) => !placed.has(team.teamId) && isAcceptedOrPending(team),
+  );
+  const waiting = unplaced
+    .filter((team) => team.combinedElo !== null)
     .sort(compareTeamsBySkill);
   const added = waiting.slice(0, Math.max(0, spots));
   const queue = [...movable, ...added]
@@ -517,19 +532,20 @@ export function seedByElo(
     placements: seeded,
     added: added.length,
     left: waiting.length - added.length,
+    noElo: unplaced.length - waiting.length,
   };
 }
 
 /**
  * The lobby count to start a season with: as many full lobbies as the
- * accepted teams fill, at least one. Only a starting point; Head of League
- * sets the real count, usually lower, to keep a healthy waitlist.
+ * accepted and pending teams fill, at least one. Only a starting point; Head
+ * of League sets the real count, usually lower, to keep a healthy waitlist.
  */
-export function suggestedLobbyCount(acceptedTeams: number): number {
-  return Math.min(
-    MAX_LOBBIES,
-    Math.max(1, Math.floor(acceptedTeams / LOBBY_SIZE)),
-  );
+export function suggestedLobbyCount(
+  teams: Pick<LobbyBoardTeam, "teamStatus" | "reviewStatus">[],
+): number {
+  const counted = teams.filter(isAcceptedOrPending).length;
+  return Math.min(MAX_LOBBIES, Math.max(1, Math.floor(counted / LOBBY_SIZE)));
 }
 
 /**

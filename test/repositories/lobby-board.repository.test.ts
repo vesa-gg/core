@@ -38,7 +38,6 @@ describe("LobbyBoardRepository", () => {
           league_team_players: [
             {
               slot: 1,
-              elo: 1500,
               apex_rank: "Master",
               platform: "PC",
               prev_season_division: "Div 1",
@@ -51,7 +50,6 @@ describe("LobbyBoardRepository", () => {
             },
             {
               slot: 2,
-              elo: null,
               apex_rank: "Diamond",
               platform: "PC",
               prev_season_division: "Div 2",
@@ -64,7 +62,6 @@ describe("LobbyBoardRepository", () => {
             },
             {
               slot: 3,
-              elo: null,
               apex_rank: "Gold",
               platform: "PSN",
               prev_season_division: "N/A",
@@ -108,11 +105,13 @@ describe("LobbyBoardRepository", () => {
       teamId: "t1",
       reviewStatus: "accepted",
       affinityScore: 8.5,
-      // Signup ELO first, then the player's own; scaled up from two known.
-      combinedElo: 4050,
+      // Scaled up from the two players' ELO that's known.
+      combinedElo: 4350,
       eloKnown: 2,
     });
-    expect(teams[0].players.map((p) => p.elo)).toEqual([1500, 1200, null]);
+    expect(teams[0].players.map((p) => p.elo)).toEqual([1700, 1200, null]);
+    // Current ELO only: the one saved at signup isn't even read.
+    expect(lastQuery()).toContain("slot apex_rank");
     expect(teams[1].reviewStatus).toBe("waitlisted");
     expect(teams[2]).toMatchObject({
       teamStatus: "dropped",

@@ -157,7 +157,6 @@ interface TeamRow {
   } | null;
   league_team_players: {
     slot: number;
-    elo: number | string | null;
     apex_rank: string | null;
     platform: string | null;
     prev_season_division: string | null;
@@ -211,7 +210,7 @@ const SEASON_TEAMS = `
         id team_name status submitted_at
         application { review_status vesa_affinity_score }
         league_team_players(order_by: { slot: asc }) {
-          slot elo apex_rank platform prev_season_division
+          slot apex_rank platform prev_season_division
           player { id display_name discord_id elo }
         }
       }
@@ -991,7 +990,7 @@ function toTeam(row: TeamRow, takesApplications: boolean): LobbyBoardTeam {
     playerId: member.player.id,
     displayName: member.player.display_name,
     discordId: member.player.discord_id,
-    elo: toNumber(member.elo) ?? toNumber(member.player.elo),
+    elo: toNumber(member.player.elo),
     apexRank: member.apex_rank,
     platform: member.platform,
     prevSeasonDivision: member.prev_season_division,

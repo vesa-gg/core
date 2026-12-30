@@ -87,10 +87,12 @@ export interface ClaimResult {
 export interface SeedResult {
   /** Every team in a lobby after seeding. */
   placed: number;
-  /** Accepted teams the seed brought in from the unsorted list. */
+  /** Accepted and pending teams the seed brought in from their lists. */
   added: number;
-  /** Accepted teams that didn't fit in the lobbies and stay unsorted. */
+  /** Accepted and pending teams with an ELO that didn't fit in the lobbies. */
   left: number;
+  /** Accepted and pending teams left out for having no ELO, to place by hand. */
+  noElo: number;
   lobbyCount: number;
 }
 
@@ -165,16 +167,13 @@ export class LobbyBoardService {
     let { rounds, placementDays } = await this.repo.getRounds(seasonId);
     if (rounds.length === 0) {
       const { kind, matchDayId } = nextLobbyRound([], placementDays)!;
-      const accepted = season.teams.filter(
-        (team) => teamList(team) === "unsorted",
-      ).length;
       await this.repo.createRound(
         {
           seasonId,
           round: 1,
           kind,
           matchDayId,
-          lobbies: addLobbies([], kind, suggestedLobbyCount(accepted)).map(
+          lobbies: addLobbies([], kind, suggestedLobbyCount(season.teams)).map(
             (lobby) => ({ ...lobby, teams: [] }),
           ),
         },
@@ -657,8 +656,8 @@ export class LobbyBoardService {
 
   /**
    * Re-sorts the round by combined ELO and fills the spots left with accepted
-   * teams (rules: seedByElo in the models). Refused while anyone else holds a
-   * team. When the board changes meanwhile, it sorts again from the new board.
+   * and pending teams (rules: seedByElo in the models). Refused while anyone
+   * else holds a team. When the board changes meanwhile, it sorts again from the new board.
    */
   async seedByElo(actor: Actor, boardId: string): Promise<SeedResult> {
     await this.requireAdmin(actor);
@@ -675,7 +674,7 @@ export class LobbyBoardService {
         );
       }
       const teams = await this.seasonTeams(board.seasonId);
-      const { placements, added, left } = seedByElo(
+      const { placements, added, left, noElo } = seedByElo(
         teams,
         board.lobbies,
         board.placements,
@@ -684,6 +683,7 @@ export class LobbyBoardService {
         placed: placements.length,
         added,
         left,
+        noElo,
         lobbyCount: board.lobbies.length,
       };
       const saved = await this.write(() =>

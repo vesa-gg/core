@@ -293,13 +293,13 @@ describe("seedByElo", () => {
       team(`t${String(i).padStart(2, "0")}`, 10000 - i),
     );
     const seed = seedByElo(teams, lobbies(2), []);
-    expect(seed).toMatchObject({ added: 40, left: 5 });
+    expect(seed).toMatchObject({ added: 40, left: 5, noElo: 0 });
     expect(seed.placements).toHaveLength(40);
     expect(seed.placements[0]).toEqual(placed("t00", "l1"));
     expect(seed.placements[20]).toEqual(placed("t20", "l2"));
   });
 
-  it("only brings in accepted teams; unknown ELO goes last, in signup order", () => {
+  it("brings in accepted and pending teams by ELO, and leaves out teams with none", () => {
     const seed = seedByElo(
       [
         team("low", 3000),
@@ -307,15 +307,15 @@ describe("seedByElo", () => {
         team("dropped", 9999, { teamStatus: "dropped" }),
         team("rejected", 9999, { reviewStatus: "rejected" }),
         team("waiting", 9999, { reviewStatus: "waitlisted" }),
-        team("undecided", 9999, { reviewStatus: "pending" }),
-        team("late", null, { submittedAt: "2026-12-05T00:00:00Z" }),
-        team("early", null, { submittedAt: "2026-12-02T00:00:00Z" }),
+        team("undecided", 5000, { reviewStatus: "pending" }),
+        team("unknown", null),
+        team("unknown pending", null, { reviewStatus: "pending" }),
       ],
       lobbies(1),
       [],
     );
-    expect(inLobby(seed, "l1")).toEqual(["top", "low", "early", "late"]);
-    expect(seed.left).toBe(0);
+    expect(inLobby(seed, "l1")).toEqual(["top", "undecided", "low"]);
+    expect(seed).toMatchObject({ added: 3, left: 0, noElo: 2 });
   });
 
   it("re-sorts placed teams of any status, and never sends one back to a list", () => {
@@ -371,10 +371,25 @@ describe("seedByElo", () => {
 });
 
 describe("suggestedLobbyCount", () => {
+  const teams = (count: number, overrides: Partial<LobbyBoardTeam> = {}) =>
+    Array.from({ length: count }, (_, i) => team(`t${i}`, 1000, overrides));
+
   it("is the number of full lobbies, at least one", () => {
-    expect(suggestedLobbyCount(185)).toBe(9);
-    expect(suggestedLobbyCount(0)).toBe(1);
-    expect(suggestedLobbyCount(5000)).toBe(50);
+    expect(suggestedLobbyCount(teams(185))).toBe(9);
+    expect(suggestedLobbyCount([])).toBe(1);
+    expect(suggestedLobbyCount(teams(5000))).toBe(50);
+  });
+
+  it("counts accepted and pending teams, and no others", () => {
+    expect(
+      suggestedLobbyCount([
+        ...teams(30),
+        ...teams(30, { reviewStatus: "pending" }),
+        ...teams(40, { reviewStatus: "waitlisted" }),
+        ...teams(40, { reviewStatus: "rejected" }),
+        ...teams(40, { reviewStatus: "pending", teamStatus: "dropped" }),
+      ]),
+    ).toBe(3);
   });
 });
 
