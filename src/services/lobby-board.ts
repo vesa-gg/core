@@ -91,6 +91,8 @@ export interface SeedResult {
   added: number;
   /** Accepted and pending teams with an ELO that didn't fit in the lobbies. */
   left: number;
+  /** Accepted and pending teams left out for having no ELO, to place by hand. */
+  noElo: number;
   lobbyCount: number;
 }
 
@@ -672,7 +674,7 @@ export class LobbyBoardService {
         );
       }
       const teams = await this.seasonTeams(board.seasonId);
-      const { placements, added, left } = seedByElo(
+      const { placements, added, left, noElo } = seedByElo(
         teams,
         board.lobbies,
         board.placements,
@@ -681,6 +683,7 @@ export class LobbyBoardService {
         placed: placements.length,
         added,
         left,
+        noElo,
         lobbyCount: board.lobbies.length,
       };
       const saved = await this.write(() =>

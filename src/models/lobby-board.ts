@@ -477,7 +477,7 @@ export interface SeedPlacement {
  *   move. With more of them than the lobbies hold, the last lobby overfills.
  * - Accepted and pending teams that aren't in one take the spots left,
  *   strongest first; `left` counts those that don't fit. Teams with no ELO
- *   are left out, for admins to place by hand.
+ *   are left out, for admins to place by hand; `noElo` counts them.
  * - A placed team with no ELO stays in its lobby, at the same place in it as
  *   far as possible; the others are sorted around it.
  */
@@ -485,7 +485,12 @@ export function seedByElo(
   teams: LobbyBoardTeam[],
   lobbies: BoardLobby[],
   placements: { teamId: string; lobbyId: string; rank: number }[],
-): { placements: SeedPlacement[]; added: number; left: number } {
+): {
+  placements: SeedPlacement[];
+  added: number;
+  left: number;
+  noElo: number;
+} {
   const byId = new Map(teams.map((team) => [team.teamId, team]));
   const placed = new Set(placements.map((p) => p.teamId));
   const order = sortLobbies(lobbies);
@@ -500,13 +505,11 @@ export function seedByElo(
     (team) => placed.has(team.teamId) && !pinnedIds.has(team.teamId),
   );
   const spots = room.reduce((sum, n) => sum + n, 0) - movable.length;
-  const waiting = teams
-    .filter(
-      (team) =>
-        !placed.has(team.teamId) &&
-        isAcceptedOrPending(team) &&
-        team.combinedElo !== null,
-    )
+  const unplaced = teams.filter(
+    (team) => !placed.has(team.teamId) && isAcceptedOrPending(team),
+  );
+  const waiting = unplaced
+    .filter((team) => team.combinedElo !== null)
     .sort(compareTeamsBySkill);
   const added = waiting.slice(0, Math.max(0, spots));
   const queue = [...movable, ...added]
@@ -529,6 +532,7 @@ export function seedByElo(
     placements: seeded,
     added: added.length,
     left: waiting.length - added.length,
+    noElo: unplaced.length - waiting.length,
   };
 }
 

@@ -293,7 +293,7 @@ describe("seedByElo", () => {
       team(`t${String(i).padStart(2, "0")}`, 10000 - i),
     );
     const seed = seedByElo(teams, lobbies(2), []);
-    expect(seed).toMatchObject({ added: 40, left: 5 });
+    expect(seed).toMatchObject({ added: 40, left: 5, noElo: 0 });
     expect(seed.placements).toHaveLength(40);
     expect(seed.placements[0]).toEqual(placed("t00", "l1"));
     expect(seed.placements[20]).toEqual(placed("t20", "l2"));
@@ -315,7 +315,7 @@ describe("seedByElo", () => {
       [],
     );
     expect(inLobby(seed, "l1")).toEqual(["top", "undecided", "low"]);
-    expect(seed.left).toBe(0);
+    expect(seed).toMatchObject({ added: 3, left: 0, noElo: 2 });
   });
 
   it("re-sorts placed teams of any status, and never sends one back to a list", () => {

@@ -1202,7 +1202,13 @@ describe("LobbyBoardService", () => {
       );
       await service.setLobbyCount(alice, BOARD, 2);
       await move(alice, "wait", 2);
-      const result = { placed: 40, added: 39, left: 5, lobbyCount: 2 };
+      const result = {
+        placed: 40,
+        added: 39,
+        left: 5,
+        noElo: 1,
+        lobbyCount: 2,
+      };
       expect(await service.seedByElo(bob, BOARD)).toEqual(result);
       expect(repo.lobby(1).slice(0, 5)).toEqual(["wait", "a", "b", "c", "d"]);
       expect(repo.lobby(2)).toHaveLength(20);
