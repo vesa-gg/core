@@ -1,4 +1,3 @@
-import type { LobbyRound } from "../../src/models/lobby-board";
 import { LEAGUE_DIVISIONS } from "../../src/models/league-schedule";
 import {
   BoardLobby,
@@ -6,12 +5,15 @@ import {
   copiedLobbyName,
   defaultDivision,
   defaultLobbyName,
+  earlierLobbies,
   isPlaceable,
   LobbyBoardTeam,
+  LobbyRound,
   lobbyOrder,
   MIN_RANK_GAP,
   nextLobbyRound,
   placeInLobby,
+  PublishedLobby,
   RANK_STEP,
   rankBetween,
   roundLabel,
@@ -35,8 +37,14 @@ const team = (
   combinedElo: elo,
   eloKnown: elo === null ? 0 : 3,
   averagePreviousDivision: null,
+  returningPlayers: 0,
   players: [],
   submittedAt: "2026-12-01T00:00:00Z",
+  teamNoDays: "Open schedule",
+  teamCompKnowledge: "",
+  additionalComments: "",
+  review: null,
+  publishedLobbies: [],
   ...overrides,
 });
 
@@ -480,5 +488,32 @@ describe("combinedElo", () => {
       combinedElo: null,
       eloKnown: 0,
     });
+  });
+});
+
+describe("earlierLobbies", () => {
+  const round = (boardId: string) =>
+    ({ boardId, kind: "placement", label: boardId }) as LobbyRound;
+  const lobby = (boardId: string): PublishedLobby => ({
+    boardId,
+    kind: "placement",
+    label: boardId,
+    lobbyId: "l1",
+    lobbyName: "Lobby 1",
+    division: LEAGUE_DIVISIONS[0],
+  });
+
+  it("gives only the rounds before this one", () => {
+    const rounds = ["b1", "b2", "b3"].map(round);
+    const publishedLobbies = ["b1", "b2", "b3"].map(lobby);
+    const earlier = (boardId: string) =>
+      earlierLobbies({ publishedLobbies }, rounds, boardId).map(
+        (l) => l.boardId,
+      );
+    expect(earlier("b1")).toEqual([]);
+    // Published itself, but not earlier.
+    expect(earlier("b2")).toEqual(["b1"]);
+    expect(earlier("b3")).toEqual(["b1", "b2"]);
+    expect(earlier("other")).toEqual([]);
   });
 });

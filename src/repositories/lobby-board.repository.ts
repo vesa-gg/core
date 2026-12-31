@@ -1,7 +1,14 @@
-import { averagePreviousDivision, VesaDivision } from "../models/league-models";
+import {
+  averagePreviousDivision,
+  countReturningPlayers,
+  VesaDivision,
+} from "../models/league-models";
 import { DB } from "../db/db";
 import { GqlInput, gqlLiteral } from "../db/graphql-literal";
-import { ApplicationReviewStatus } from "../models/league-application";
+import {
+  ApplicationReviewStatus,
+  ReviewBoardRow,
+} from "../models/league-application";
 import { LeagueDivisionName } from "../models/league-schedule";
 import {
   BoardLobby,
@@ -19,10 +26,12 @@ import {
   LobbyRoundKind,
   NewLobby,
   nextLobbyRound,
+  PublishedLobby,
   roundLabel,
   sortLobbies,
   TeamLobbyDivision,
 } from "../models/lobby-board";
+import { REVIEW_ROW_FIELDS, ReviewTeamRow, toReviewRows } from "./review-board";
 
 /** A placement to write: the team's lobby and rank. */
 export interface PlacementWrite {
@@ -114,6 +123,17 @@ interface RoundRow {
   status: LobbyBoardStatus;
 }
 
+interface PublishedRoundRow extends RoundRow {
+  publications: {
+    teams: {
+      team_id: string;
+      lobby_id: string;
+      lobby_name: string;
+      division: LeagueDivisionName;
+    }[];
+  }[];
+}
+
 interface BoardRow extends RoundRow {
   season_id: string;
   published_at: string | null;
@@ -147,24 +167,22 @@ interface LogRow {
   created_at: string;
 }
 
-interface TeamRow {
-  id: string;
-  team_name: string;
-  status: string;
+interface TeamRow extends ReviewTeamRow {
   submitted_at: string;
-  application: {
-    review_status: ApplicationReviewStatus;
-    vesa_affinity_score: number | string | null;
-  } | null;
+  days_unable_to_play: string;
+  comp_knowledge: string;
+  additional_comments: string | null;
   league_team_players: {
     slot: number;
     apex_rank: string | null;
     platform: string | null;
     prev_season_division: string | null;
+    prev_season_team_name: string | null;
     player: {
       id: string;
       display_name: string;
       discord_id: string;
+      overstat_id: string | null;
       elo: number | string | null;
     };
   }[];
@@ -207,13 +225,19 @@ const LIVE_BOARD = `
 const SEASON_TEAMS = `
     league_seasons_by_pk(id: $seasonId) {
       name application_form_id
+      lobby_boards(order_by: { match_day: { number: asc_nulls_last } }) {
+        ${ROUND_FIELDS}
+        publications(order_by: { published_at: desc }, limit: 1) {
+          teams(order_by: { team_id: asc }) { team_id lobby_id lobby_name division }
+        }
+      }
       league_teams(order_by: [{ submitted_at: asc }, { id: asc }]) {
         id team_name status submitted_at
-        application { review_status vesa_affinity_score }
+        days_unable_to_play comp_knowledge additional_comments
         league_team_players(order_by: { slot: asc }) {
-          slot apex_rank platform prev_season_division
-          player { id display_name discord_id elo }
-        }
+          slot apex_rank platform prev_season_division prev_season_team_name
+          player { id display_name discord_id overstat_id elo }
+        }${REVIEW_ROW_FIELDS}
       }
     }`;
 
@@ -230,7 +254,7 @@ export const LOBBY_BOARD_SUBSCRIPTION = `
 
 /**
  * A season's teams for the board, live, with a `$seasonId: uuid!` variable:
- * review statuses, new signups, drops and roster changes. Used like
+ * reviews, signups, drops, roster changes and published rounds. Used like
  * LOBBY_BOARD_SUBSCRIPTION, mapped with toLobbyBoardSeasonTeams. Apart from
  * the board, because it's far bigger and changes far less often.
  */
@@ -262,6 +286,7 @@ export function toLobbyBoardSeasonTeams(data: unknown): LobbyBoardSeasonTeams {
       league_seasons_by_pk?: {
         name: string;
         application_form_id: string | null;
+        lobby_boards: PublishedRoundRow[];
         league_teams: TeamRow[];
       } | null;
     }
@@ -270,10 +295,18 @@ export function toLobbyBoardSeasonTeams(data: unknown): LobbyBoardSeasonTeams {
     throw new Error("No such season");
   }
   const takesApplications = row.application_form_id !== null;
+  const reviews = new Map(
+    takesApplications
+      ? toReviewRows(row.league_teams).map((review) => [review.teamId, review])
+      : [],
+  );
+  const published = publishedLobbies(row.lobby_boards);
   return {
     seasonName: row.name,
     takesApplications,
-    teams: row.league_teams.map((team) => toTeam(team, takesApplications)),
+    teams: row.league_teams.map((team) =>
+      toTeam(team, reviews.get(team.id) ?? null, published.get(team.id) ?? []),
+    ),
   };
 }
 
@@ -990,7 +1023,34 @@ function toDivision(name: string | null): VesaDivision {
   return VesaDivision[name as keyof typeof VesaDivision] ?? VesaDivision.None;
 }
 
-function toTeam(row: TeamRow, takesApplications: boolean): LobbyBoardTeam {
+/** Each team's lobbies in the published rounds, in the order the rounds are given. */
+function publishedLobbies(
+  rounds: PublishedRoundRow[],
+): Map<string, PublishedLobby[]> {
+  const byTeam = new Map<string, PublishedLobby[]>();
+  for (const row of rounds) {
+    const { boardId, kind, label } = toRound(row);
+    for (const team of row.publications[0]?.teams ?? []) {
+      const lobbies = byTeam.get(team.team_id) ?? [];
+      lobbies.push({
+        boardId,
+        kind,
+        label,
+        lobbyId: team.lobby_id,
+        lobbyName: team.lobby_name,
+        division: team.division,
+      });
+      byTeam.set(team.team_id, lobbies);
+    }
+  }
+  return byTeam;
+}
+
+function toTeam(
+  row: TeamRow,
+  review: ReviewBoardRow | null,
+  published: PublishedLobby[],
+): LobbyBoardTeam {
   const players = row.league_team_players.map((member) => ({
     playerId: member.player.id,
     displayName: member.player.display_name,
@@ -999,19 +1059,27 @@ function toTeam(row: TeamRow, takesApplications: boolean): LobbyBoardTeam {
     apexRank: member.apex_rank,
     platform: member.platform,
     prevSeasonDivision: member.prev_season_division,
+    prevSeasonTeamName: member.prev_season_team_name,
+    overstatId: member.player.overstat_id,
   }));
-  const application = takesApplications ? row.application : null;
+  const previousDivisions = players.map((player) =>
+    toDivision(player.prevSeasonDivision),
+  );
   return {
     teamId: row.id,
     teamName: row.team_name,
     teamStatus: row.status,
-    reviewStatus: application?.review_status ?? null,
-    affinityScore: toNumber(application?.vesa_affinity_score),
+    reviewStatus: review?.reviewStatus ?? null,
+    affinityScore: review?.vesaAffinityScore ?? null,
     ...combinedElo(players.map((player) => player.elo)),
-    averagePreviousDivision: averagePreviousDivision(
-      players.map((player) => toDivision(player.prevSeasonDivision)),
-    ),
+    averagePreviousDivision: averagePreviousDivision(previousDivisions),
+    returningPlayers: countReturningPlayers(previousDivisions),
     players,
     submittedAt: row.submitted_at,
+    teamNoDays: row.days_unable_to_play,
+    teamCompKnowledge: row.comp_knowledge,
+    additionalComments: row.additional_comments ?? "",
+    review,
+    publishedLobbies: published,
   };
 }
