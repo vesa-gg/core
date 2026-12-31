@@ -39,6 +39,20 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 - In a season with a form, a team that has no application is Unsorted too, with a "No application" badge.
 - Each card shows the team, its combined ELO (`~` when a player has none), its players, and their previous divisions, and links to its review. The reviewers' affinity score isn't on it (see [the review spreadsheet](../features/application-review-spreadsheet.md)). Review status updates on the board without a reload after a review is saved.
 
+## What the board gets about each team
+
+_Approved and built (2026-12-31), released with the next core version. Brief: [sorting aids](../features/lobby-board-sorting-aids.md)._
+
+- Core sends every league admin everything it has about each team, and the website decides what to show:
+  - **From signup:** scheduling conflicts in the team's own words, competitive experience, additional comments, and each player's rank, platform, previous division, previous team and Overstat ID.
+  - **Worked out by core:** combined ELO, how many players are returning, and their average previous division, the same as on the [review page](application-review.md).
+  - **From reviews:** everything in the team's row of the [review list](application-review.md#the-review-list): status, score, who reviewed it and when, changed since review, revisit after placements, open change request, players on two teams, and the comment count.
+  - **From earlier rounds:** the lobby the team was in, with the lobby's name and division, for each round before this one that has been published. It's from the round's latest publish record, so a round that's been reopened keeps showing what was last published. A round the team wasn't placed in is left out.
+- Form answers, review notes and comments aren't sent with the board, because it sends every team again on each change. They load when a team's application is opened, which needs `league_application_reviewer`.
+- A team with no application has no review details. In a season with no application form, no team has.
+- A dropped team keeps its details, but isn't counted for players on two teams.
+- All of it updates live, like the review status.
+
 ## Sorting
 
 - Drag a card into a lobby, between two cards or back to its list, or use the card's move menu (keyboard and touch).
@@ -97,6 +111,7 @@ _Status: approved and built (2026-12-28). Brief: [lobby board](../features/lobby
 
 ## Future work
 
+- [Undoing a seed](../features/lobby-board-undo-seed.md).
 - Writing the Rosters sheet "DIV n" tabs from a published round, or assigning Discord roles straight from the board instead of through `/role-assign`.
 - Scrim MMR as another skill signal.
 - Sub requests on a placement day taking the division from that day's round (on the sub requests branch).
