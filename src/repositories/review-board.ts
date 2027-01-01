@@ -59,19 +59,13 @@ export function toScore(value: number | string | null): number | null {
   return value === null ? null : Number(value);
 }
 
-// Every team, not only those with an application: a player can be on two
-// teams when only one of them has one.
-const BOARD = `
-    league_teams(
-      where: { season_id: { _eq: $seasonId }, status: { _neq: "dropped" } }
-      order_by: [{ submitted_at: asc }, { id: asc }]
-    ) {
-      id
-      team_name
+/**
+ * What toReviewRows needs of a league_teams row, besides its name, status and
+ * players. The lobby board reads it too, so both pages show the same facts. No
+ * notes, comments or answers: these lists send every team again on each change.
+ */
+export const REVIEW_ROW_FIELDS = `
       league_season { signup_prio_end_date start_date }
-      league_team_players(order_by: { slot: asc }) {
-        player { discord_id display_name }
-      }
       league_signup_edit_requests(where: { status: { _eq: "pending" } }) { id }
       league_team_signup_history(
         order_by: [{ changed_at: desc }, { id: desc }]
@@ -85,7 +79,21 @@ const BOARD = `
           aggregate { count }
         }
         comments_aggregate { aggregate { max { created_at deleted_at } } }
-      }
+      }`;
+
+// Every team, not only those with an application: a player can be on two
+// teams when only one of them has one.
+const BOARD = `
+    league_teams(
+      where: { season_id: { _eq: $seasonId }, status: { _neq: "dropped" } }
+      order_by: [{ submitted_at: asc }, { id: asc }]
+    ) {
+      id
+      team_name
+      status
+      league_team_players(order_by: { slot: asc }) {
+        player { discord_id display_name }
+      }${REVIEW_ROW_FIELDS}
     }`;
 
 export function reviewBoardQuery(seasonId: string): string {
@@ -106,9 +114,10 @@ export const REVIEW_BOARD_SUBSCRIPTION = `
   }
 `;
 
-interface BoardTeamRow {
+export interface ReviewTeamRow {
   id: string;
   team_name: string;
+  status: string;
   league_season: { signup_prio_end_date: string; start_date: string };
   league_team_players: {
     player: { discord_id: string; display_name: string | null };
@@ -137,21 +146,31 @@ interface BoardTeamRow {
 
 /** Maps one result (its `data`) of reviewBoardQuery or REVIEW_BOARD_SUBSCRIPTION. */
 export function toReviewBoardRows(data: unknown): ReviewBoardRow[] {
-  const teams = (data as { league_teams?: BoardTeamRow[] } | null)
+  const teams = (data as { league_teams?: ReviewTeamRow[] } | null)
     ?.league_teams;
   if (!Array.isArray(teams)) {
     throw new Error("Unexpected review board result");
   }
-  const rosters = teams.map((team): LeagueTeamRoster => ({
-    teamId: team.id,
-    teamName: team.team_name,
-    reviewStatus: team.application?.review_status ?? null,
-    players: team.league_team_players.map(({ player }) => ({
-      discordId: player.discord_id,
-      name: player.display_name,
-    })),
-  }));
-  return teams.flatMap((team, i): ReviewBoardRow[] => {
+  return toReviewRows(teams);
+}
+
+/**
+ * The review row of each team with an application. `teams` are all of the
+ * season's: a player is on two teams only if neither has dropped.
+ */
+export function toReviewRows(teams: ReviewTeamRow[]): ReviewBoardRow[] {
+  const rosters = teams
+    .filter((team) => team.status !== "dropped")
+    .map((team): LeagueTeamRoster => ({
+      teamId: team.id,
+      teamName: team.team_name,
+      reviewStatus: team.application?.review_status ?? null,
+      players: team.league_team_players.map(({ player }) => ({
+        discordId: player.discord_id,
+        name: player.display_name,
+      })),
+    }));
+  return teams.flatMap((team): ReviewBoardRow[] => {
     const { application } = team;
     if (!application) {
       return [];
@@ -184,11 +203,14 @@ export function toReviewBoardRows(data: unknown): ReviewBoardRow[] {
         commentCount: application.posted.aggregate.count,
         commentsChangedAt: latest(created_at, deleted_at),
         openRequestId: team.league_signup_edit_requests[0]?.id ?? null,
-        playersOnOtherTeams: findPlayersOnOtherTeams(
-          rosters,
-          rosters[i].players.map((player) => player.discordId),
-          team.id,
-        ),
+        playersOnOtherTeams:
+          team.status === "dropped"
+            ? []
+            : findPlayersOnOtherTeams(
+                rosters,
+                team.league_team_players.map(({ player }) => player.discord_id),
+                team.id,
+              ),
       },
     ];
   });

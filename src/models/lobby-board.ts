@@ -5,7 +5,7 @@
  * This file holds the shapes and the pure rules the service and the website
  * share: rounds, team lists, rank arithmetic, lobby defaults and seeding.
  */
-import { ApplicationReviewStatus } from "./league-application";
+import { ApplicationReviewStatus, ReviewBoardRow } from "./league-application";
 import {
   LEAGUE_DIVISIONS,
   LeagueDivisionName,
@@ -40,9 +40,14 @@ export interface LobbyBoardPlayer {
   apexRank: string | null;
   platform: string | null;
   prevSeasonDivision: string | null;
+  prevSeasonTeamName: string | null;
+  overstatId: string | null;
 }
 
-/** A team on the board, with what admins sort by. */
+/**
+ * A team on the board, with everything core has about it except its answers,
+ * review note and comments, which load when its application is opened.
+ */
 export interface LobbyBoardTeam {
   teamId: string;
   teamName: string;
@@ -61,8 +66,33 @@ export interface LobbyBoardTeam {
   eloKnown: number;
   /** averagePreviousDivision of the players: 1 is the strongest, null when nobody has played before. */
   averagePreviousDivision: number | null;
+  /** How many of the players have been on a VESA roster before. */
+  returningPlayers: number;
   players: LobbyBoardPlayer[];
   submittedAt: string;
+  /** The team's scheduling conflicts, in its own words. "Open schedule" when it left them blank. */
+  teamNoDays: string;
+  teamCompKnowledge: string;
+  additionalComments: string;
+  /** Its row in the review list. Null whenever reviewStatus is. */
+  review: ReviewBoardRow | null;
+  /**
+   * Its lobby in every published round, in round order, from each round's
+   * latest publish record. A round it wasn't placed in is left out. For the
+   * ones before a round, see earlierLobbies.
+   */
+  publishedLobbies: PublishedLobby[];
+}
+
+/** The lobby a team was in when a round was last published. */
+export interface PublishedLobby extends Pick<
+  LobbyRound,
+  "boardId" | "kind" | "label"
+> {
+  lobbyId: string;
+  /** The lobby's name and division when it was published. */
+  lobbyName: string;
+  division: LeagueDivisionName;
 }
 
 /** The lists teams are in while they aren't in a lobby, in the order shown. */
@@ -282,6 +312,19 @@ export function nextLobbyRound(
     copies: rounds[before - 1] ?? rounds[0] ?? null,
     late: rounds.length > before,
   };
+}
+
+/** A team's published lobbies from the rounds before this one. `rounds` are in order. */
+export function earlierLobbies(
+  team: Pick<LobbyBoardTeam, "publishedLobbies">,
+  rounds: LobbyRound[],
+  boardId: string,
+): PublishedLobby[] {
+  const order = rounds.map((round) => round.boardId);
+  const earlier = order.slice(0, Math.max(order.indexOf(boardId), 0));
+  return team.publishedLobbies.filter((lobby) =>
+    earlier.includes(lobby.boardId),
+  );
 }
 
 /** The Nth lobby counts as Division N, and any past the lowest as the lowest. */

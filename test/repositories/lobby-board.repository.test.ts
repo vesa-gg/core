@@ -1,6 +1,8 @@
 import {
+  LOBBY_BOARD_TEAMS_SUBSCRIPTION,
   LobbyBoardRepository,
   toLobbyBoardLive,
+  toLobbyBoardSeasonTeams,
 } from "../../src/repositories/lobby-board.repository";
 import { DbMock } from "../mocks/db.mock";
 
@@ -21,87 +23,93 @@ describe("LobbyBoardRepository", () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it("maps the season's teams with ELO and review status", async () => {
-    const season = {
+  const player = (
+    id: string,
+    division = "None",
+    elo: number | string | null = null,
+  ) => ({
+    apex_rank: "Master",
+    platform: "PC",
+    prev_season_division: division,
+    prev_season_team_name: division === "None" ? null : `Old ${id}`,
+    player: {
+      id: `p-${id}`,
+      display_name: id.toUpperCase(),
+      discord_id: id,
+      overstat_id: `os-${id}`,
+      elo,
+    },
+  });
+
+  const application = (review_status: string, overrides: object = {}) => ({
+    submitted_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+    review_status,
+    vesa_affinity_score: null,
+    revisit_after_placements: false,
+    reviewed_at: null,
+    reviewed_by: null,
+    posted: { aggregate: { count: 0 } },
+    comments_aggregate: {
+      aggregate: { max: { created_at: null, deleted_at: null } },
+    },
+    ...overrides,
+  });
+
+  const seasonTeam = (
+    id: string,
+    review: object | null,
+    players: object[] = [],
+    overrides: object = {},
+  ) => ({
+    id,
+    team_name: `Team ${id}`,
+    status: "pending",
+    submitted_at: "2026-12-01T00:00:00Z",
+    days_unable_to_play: "Open schedule",
+    comp_knowledge: "",
+    additional_comments: null,
+    league_season: {
+      signup_prio_end_date: "2026-12-15T00:00:00Z",
+      start_date: "2026-12-20T00:00:00Z",
+    },
+    league_signup_edit_requests: [],
+    league_team_signup_history: [],
+    application: review,
+    league_team_players: players,
+    ...overrides,
+  });
+
+  const season = (teams: object[], overrides: object = {}) => ({
+    league_seasons_by_pk: {
       name: "S16",
-      application_form_id: "form-1" as string | null,
-      league_teams: [
-        {
-          id: "t1",
-          team_name: "Alpha",
-          status: "pending",
-          submitted_at: "2026-12-01T00:00:00Z",
-          application: {
-            review_status: "accepted",
-            vesa_affinity_score: "8.5",
-          },
-          league_team_players: [
-            {
-              slot: 1,
-              apex_rank: "Master",
-              platform: "PC",
-              prev_season_division: "Division1",
-              player: {
-                id: "p1",
-                display_name: "One",
-                discord_id: "d1",
-                elo: 1700,
-              },
-            },
-            {
-              slot: 2,
-              apex_rank: "Diamond",
-              platform: "PC",
-              prev_season_division: "Division4",
-              player: {
-                id: "p2",
-                display_name: "Two",
-                discord_id: "d2",
-                elo: "1200",
-              },
-            },
-            {
-              slot: 3,
-              apex_rank: "Gold",
-              platform: "PSN",
-              prev_season_division: "None",
-              player: {
-                id: "p3",
-                display_name: "Three",
-                discord_id: "d3",
-                elo: null,
-              },
-            },
-          ],
-        },
-        {
-          id: "t2",
-          team_name: "Bravo",
-          status: "pending",
-          submitted_at: "2026-12-02T00:00:00Z",
-          application: {
-            review_status: "waitlisted",
-            vesa_affinity_score: null,
-          },
-          league_team_players: [],
-        },
-        {
-          id: "t3",
-          team_name: "Charlie",
-          status: "dropped",
-          submitted_at: "2026-12-03T00:00:00Z",
-          application: null,
-          league_team_players: [],
-        },
-      ],
-    };
-    customQuerySpy.mockResolvedValue({ league_seasons_by_pk: season });
+      application_form_id: "form-1",
+      lobby_boards: [],
+      league_teams: teams,
+      ...overrides,
+    },
+  });
+
+  it("maps the season's teams with ELO and review status", async () => {
+    const teams = [
+      seasonTeam(
+        "t1",
+        application("accepted", { vesa_affinity_score: "8.5" }),
+        [
+          player("one", "Division1", 1700),
+          player("two", "Division4", "1200"),
+          player("three"),
+        ],
+      ),
+      seasonTeam("t2", application("waitlisted")),
+      seasonTeam("t3", null, [], { status: "dropped" }),
+    ];
+    customQuerySpy.mockResolvedValue(season(teams));
 
     const view = (await repo.getSeasonTeams("s1"))!;
     expect(lastQuery()).toContain('league_seasons_by_pk(id: "s1")');
     expect(view).toMatchObject({ seasonName: "S16", takesApplications: true });
-    const { teams } = view;
-    expect(teams[0]).toMatchObject({
+    expect(view.teams[0]).toMatchObject({
       teamId: "t1",
       reviewStatus: "accepted",
       affinityScore: 8.5,
@@ -109,29 +117,150 @@ describe("LobbyBoardRepository", () => {
       combinedElo: 4350,
       eloKnown: 2,
       averagePreviousDivision: 2.5,
+      returningPlayers: 2,
     });
     // Nobody on it to average.
-    expect(teams[1].averagePreviousDivision).toBeNull();
-    expect(teams[0].players.map((p) => p.elo)).toEqual([1700, 1200, null]);
+    expect(view.teams[1]).toMatchObject({
+      reviewStatus: "waitlisted",
+      averagePreviousDivision: null,
+      returningPlayers: 0,
+    });
+    expect(view.teams[0].players.map((p) => p.elo)).toEqual([1700, 1200, null]);
     // Current ELO only: the one saved at signup isn't even read.
     expect(lastQuery()).toContain("slot apex_rank");
-    expect(teams[1].reviewStatus).toBe("waitlisted");
-    expect(teams[2]).toMatchObject({
+    expect(view.teams[2]).toMatchObject({
       teamStatus: "dropped",
       reviewStatus: null,
+      review: null,
     });
 
-    // A season without a form has no review statuses.
-    season.application_form_id = null;
+    // A season without a form has no review details.
+    customQuerySpy.mockResolvedValue(
+      season(teams, { application_form_id: null }),
+    );
     const formless = (await repo.getSeasonTeams("s1"))!;
     expect(formless.takesApplications).toBe(false);
     expect(formless.teams[0]).toMatchObject({
       reviewStatus: null,
       affinityScore: null,
+      review: null,
     });
 
     customQuerySpy.mockResolvedValue({ league_seasons_by_pk: null });
     expect(await repo.getSeasonTeams("nope")).toBeNull();
+  });
+
+  it("maps a team's signup and review details", () => {
+    const { teams } = toLobbyBoardSeasonTeams(
+      season([
+        seasonTeam(
+          "t1",
+          application("pending", {
+            reviewed_at: "2026-12-02T00:00:00Z",
+            reviewed_by: { id: "p", discord_id: "d", display_name: "Alex" },
+            revisit_after_placements: true,
+            posted: { aggregate: { count: 2 } },
+          }),
+          [player("one", "Division1")],
+          {
+            days_unable_to_play: "No Tuesdays",
+            comp_knowledge: "Two seasons",
+            additional_comments: "Hi",
+            league_signup_edit_requests: [{ id: "req-1" }],
+            league_team_signup_history: [
+              { changed_at: "2026-12-03T00:00:00Z", source: "team_edit" },
+            ],
+          },
+        ),
+        seasonTeam("t2", null),
+      ]),
+    );
+    expect(teams[0]).toMatchObject({
+      teamNoDays: "No Tuesdays",
+      teamCompKnowledge: "Two seasons",
+      additionalComments: "Hi",
+      players: [{ prevSeasonTeamName: "Old one", overstatId: "os-one" }],
+      review: {
+        reviewedAt: "2026-12-02T00:00:00Z",
+        reviewedBy: { name: "Alex" },
+        changedSinceReview: true,
+        revisitAfterPlacements: true,
+        openRequestId: "req-1",
+        commentCount: 2,
+      },
+    });
+    // A blank comment, and no application.
+    expect(teams[1]).toMatchObject({ additionalComments: "", review: null });
+  });
+
+  it("counts only teams that haven't dropped for players on two teams", () => {
+    const { teams } = toLobbyBoardSeasonTeams(
+      season([
+        seasonTeam("t1", application("accepted"), [player("one")]),
+        seasonTeam("t2", application("accepted"), [player("one")], {
+          status: "dropped",
+        }),
+        seasonTeam("t3", application("accepted"), [player("two")]),
+        seasonTeam("t4", application("pending"), [player("two")]),
+      ]),
+    );
+    expect(
+      teams.map((team) =>
+        team.review!.playersOnOtherTeams.map((other) => other.team.teamName),
+      ),
+    ).toEqual([[], [], ["Team t4"], ["Team t3"]]);
+  });
+
+  it("gives each team its lobby in every published round, in round order", () => {
+    const placed = (team_id: string, number: number) => ({
+      team_id,
+      lobby_id: `l${number}`,
+      lobby_name: `Lobby ${number}`,
+      division: `Division${number}`,
+    });
+    const round = (id: string, number: number | null, teams?: object[]) => ({
+      id,
+      round: 1,
+      kind: number === null ? "divisions" : "placement",
+      match_day_id: null,
+      match_day: number === null ? null : { number },
+      status: "draft",
+      publications: teams ? [{ teams }] : [],
+    });
+    const { teams } = toLobbyBoardSeasonTeams(
+      season([seasonTeam("t1", null), seasonTeam("t2", null)], {
+        lobby_boards: [
+          round("b1", 1, [placed("t1", 2), placed("t2", 1)]),
+          round("b2", 2, [placed("t1", 1)]),
+          round("b3", null),
+        ],
+      }),
+    );
+    expect(
+      teams.map((team) =>
+        team.publishedLobbies.map((lobby) => [lobby.boardId, lobby.lobbyName]),
+      ),
+    ).toEqual([
+      [
+        ["b1", "Lobby 2"],
+        ["b2", "Lobby 1"],
+      ],
+      [["b1", "Lobby 1"]],
+    ]);
+    expect(teams[0].publishedLobbies[0]).toEqual({
+      boardId: "b1",
+      kind: "placement",
+      label: "Placement Day 1",
+      lobbyId: "l2",
+      lobbyName: "Lobby 2",
+      division: "Division2",
+    });
+  });
+
+  it("leaves answers, notes and comments out of what it sends live", () => {
+    expect(LOBBY_BOARD_TEAMS_SUBSCRIPTION).not.toMatch(
+      /\banswers\b|review_notes|\bbody\b/,
+    );
   });
 
   it("maps a live board, with the round's name from the schedule", () => {

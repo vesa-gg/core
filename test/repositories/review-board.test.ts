@@ -27,6 +27,7 @@ const team = (
 ) => ({
   id,
   team_name: id.toUpperCase(),
+  status: "pending",
   league_season: {
     signup_prio_end_date: "2026-12-15T00:00:00Z",
     start_date: "2026-12-20T00:00:00Z",

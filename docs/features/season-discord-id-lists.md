@@ -1,6 +1,6 @@
 # Season Discord ID lists
 
-_Status: approved by Jacob (2026-12-28), not built yet. Small feature: no spec, the rules are below._
+_Status: approved (2026-12-28), not built yet. Small feature: no spec, the rules are below._
 
 _Depends on: nothing new. Uses the season's signups and review statuses._
 
@@ -42,4 +42,4 @@ League admins give every captain, and every player, of a season a Discord role w
 
 ## Open questions
 
-None. Answered by Jacob, 28 December 2026.
+None.
